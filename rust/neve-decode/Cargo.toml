@@ -1,0 +1,25 @@
+[package]
+name = "neve-decode"
+version = "0.1.0"
+edition = "2021"
+description = "Independent decoder for the Neve compressed ERA5 format (E5CM month packs, E5C1 blobs, EWD1 rain blobs)"
+license = "MIT"
+publish = false
+
+[lib]
+name = "neve_decode"
+path = "src/lib.rs"
+
+[[bin]]
+name = "neve-decode"
+path = "src/bin/neve-decode.rs"
+
+[dependencies]
+zstd = { version = "0.13", default-features = false }
+serde_json = "1"
+clap = { version = "4", features = ["derive"] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1

@@ -1,0 +1,468 @@
+//! The hierarchical-interpolation payload codecs: `hier` (neve/hier.py), `hier2`
+//! (neve/hier2.py, the production codec) and `varbound` (neve/varbound.py: hier2 with
+//! per-value rules and a per-grid-point bound map).
+//!
+//! The three share one traversal; `MODE` selects the differences at compile time.
+//! Every floating-point expression is written in the same order as the Python/numba
+//! source (no fused multiply-add, no reassociation), which is what makes the output
+//! bit-identical.
+
+use crate::rc::{self, Decoder, Prob, ResLayout};
+
+pub const HIER: u8 = 0;
+pub const HIER2: u8 = 1;
+pub const VARBOUND: u8 = 2;
+
+const NL: usize = 7; // levels
+const NP: usize = 3; // passes: hour, lat, lon
+const NG: usize = 10; // roughness buckets
+const S: usize = 16; // anchor stride (_stride() is 16 for every shape)
+
+/// Model layout. hier/hier2: NC = 7*3*10 + 1 = 211 contexts (anchor context 210).
+/// varbound: NCB = 210, NC = 2*210 + 2 = 422 (coarse/fine copies, anchor 420,
+/// refinement 421).
+struct Layout {
+    nc: usize,
+    res: ResLayout,
+    nprob: usize,
+}
+
+const fn layout(mode: u8) -> Layout {
+    let ncb = NL * NP * NG;
+    let nc = if mode == VARBOUND {
+        ncb * 2 + 2
+    } else {
+        ncb + 1
+    };
+    let s0 = nc;
+    let e0 = s0 + nc;
+    let m0 = e0 + nc * 64;
+    Layout {
+        nc,
+        res: ResLayout {
+            s0,
+            nsign: 1,
+            e0,
+            m0,
+        },
+        nprob: m0 + 64 * 64,
+    }
+}
+
+#[inline(always)]
+fn gb(g: f64) -> usize {
+    if g < 0.1 {
+        0
+    } else if g < 0.25 {
+        1
+    } else if g < 0.5 {
+        2
+    } else if g < 1.0 {
+        3
+    } else if g < 2.0 {
+        4
+    } else if g < 4.0 {
+        5
+    } else if g < 8.0 {
+        6
+    } else if g < 16.0 {
+        7
+    } else if g < 40.0 {
+        8
+    } else {
+        9
+    }
+}
+
+/// Neighbours at -3h (a), -h (b), +h (c), +3h (d) -> (cubic-ish, linear-ish).
+#[inline(always)]
+fn interp(a: f64, b: f64, c: f64, d: f64, has_a: bool, has_c: bool, has_d: bool) -> (f64, f64) {
+    if has_c {
+        let lin = 0.5 * (b + c);
+        let cub = if has_a && has_d {
+            (-a + 9.0 * b + 9.0 * c - d) / 16.0
+        } else if has_a {
+            (-a + 6.0 * b + 3.0 * c) / 8.0
+        } else if has_d {
+            (3.0 * b + 6.0 * c - d) / 8.0
+        } else {
+            lin
+        };
+        return (cub, lin);
+    }
+    if has_a {
+        return (1.5 * b - 0.5 * a, b);
+    }
+    (b, b)
+}
+
+/// Value rules (closed intervals with their own bound).
+#[derive(Clone, Debug, Default)]
+pub struct Rules {
+    pub lo: Vec<f64>,
+    pub hi: Vec<f64>,
+    pub eb: Vec<f64>,
+}
+
+#[inline(always)]
+fn minbound(a: f64, b: f64, eb: f64, r: &Rules) -> f64 {
+    let mut m = eb;
+    for k in 0..r.lo.len() {
+        if r.lo[k] <= b && r.hi[k] >= a && r.eb[k] < m {
+            m = r.eb[k];
+        }
+    }
+    m
+}
+
+struct Ctx<'a, 'b> {
+    d: Decoder<'b>,
+    p: Vec<Prob>,
+    lay: Layout,
+    mask: &'a [bool],
+    lo: f64,
+    hi: f64,
+    rules: &'a Rules,
+}
+
+impl<'a, 'b> Ctx<'a, 'b> {
+    /// `_code_point` of hier / hier2: snap the prediction to the limits, fill a
+    /// missing point with it, else read the residual and clamp.
+    #[inline(always)]
+    fn point(
+        &mut self,
+        x: &mut [f64],
+        i: usize,
+        mut pred: f64,
+        c: usize,
+        eb: f64,
+        step: f64,
+    ) -> f64 {
+        if pred < self.lo + eb {
+            pred = self.lo;
+        }
+        if pred > self.hi - eb {
+            pred = self.hi;
+        }
+        if self.mask[i] {
+            x[i] = pred;
+            return pred;
+        }
+        let r = rc::residual(&mut self.d, &mut self.p, &self.lay.res, c, 0);
+        let mut v = pred + r as f64 * step;
+        if v < self.lo {
+            v = self.lo;
+        }
+        if v > self.hi {
+            v = self.hi;
+        }
+        x[i] = v;
+        v
+    }
+
+    /// `_code_point` of varbound: `eb` is the bound at this grid point.
+    #[inline(always)]
+    fn point_vb(&mut self, x: &mut [f64], i: usize, mut pred: f64, mut c: usize, eb: f64) -> f64 {
+        let ncb = NL * NP * NG;
+        let e = minbound(pred - 2.0 * eb, pred + 2.0 * eb, eb, self.rules);
+        if c < ncb && e < eb {
+            c += ncb;
+        }
+        if pred < self.lo + e {
+            pred = self.lo;
+        }
+        if pred > self.hi - e {
+            pred = self.hi;
+        }
+        if self.mask[i] {
+            x[i] = pred;
+            return pred;
+        }
+        let step = 2.0 * e;
+        let r = rc::residual(&mut self.d, &mut self.p, &self.lay.res, c, 0);
+        let mut v = pred + r as f64 * step;
+        if v < self.lo {
+            v = self.lo;
+        }
+        if v > self.hi {
+            v = self.hi;
+        }
+        let pad = e * 1e-6 + v.abs() * 1e-12;
+        let need = minbound(v - e - pad, v + e + pad, eb, self.rules);
+        if need < e {
+            let s2 = 2.0 * need;
+            let r2 = rc::residual(&mut self.d, &mut self.p, &self.lay.res, self.lay.nc - 1, 0);
+            v += r2 as f64 * s2;
+            if v < self.lo {
+                v = self.lo;
+            }
+            if v > self.hi {
+                v = self.hi;
+            }
+        }
+        x[i] = v;
+        v
+    }
+}
+
+/// Decode a hier / hier2 / varbound payload into `x` (len T*Y*X, row-major
+/// (hour, lat, lon)). `lo`/`hi` are the stored limits (may be infinite); `mask` true =
+/// missing (filled with the prediction, as the Python decoder does). `ebmap` (varbound
+/// only): bound per (y, x), already min()-ed with eb. Returns bytes consumed.
+#[allow(clippy::too_many_arguments)]
+pub fn decode<const MODE: u8>(
+    payload: &[u8],
+    shape: (usize, usize, usize),
+    mask: &[bool],
+    eb: f64,
+    lo: f64,
+    hi: f64,
+    rules: &Rules,
+    ebmap: Option<&[f64]>,
+    x: &mut [f64],
+) -> usize {
+    let (tn, yn, xn) = shape;
+    let yx = yn * xn;
+    let n = tn * yx;
+    assert_eq!(x.len(), n);
+    assert_eq!(mask.len(), n);
+    // the Python wrappers pass max(lo, -1e308) and min(hi, 1e308)
+    let lo = lo.max(-1e308);
+    let hi = hi.min(1e308);
+    let per = xn == 1440 && xn % S == 0;
+    let lay = layout(MODE);
+    let nprob = lay.nprob;
+    let mut cx = Ctx {
+        d: Decoder::new(payload),
+        p: rc::probs(nprob),
+        lay,
+        mask,
+        lo,
+        hi,
+        rules,
+    };
+    let step = 2.0 * eb;
+    let ebpt = |y: usize, xx: usize| -> f64 {
+        match ebmap {
+            Some(m) => m[y * xn + xx],
+            None => eb,
+        }
+    };
+    let idx = |t: usize, y: usize, xx: usize| -> usize { t * yx + y * xn + xx };
+
+    // anchors: raster order on the coarse grid, previous anchor as prediction
+    let anc = if MODE == VARBOUND {
+        cx.lay.nc - 2
+    } else {
+        cx.lay.nc - 1
+    };
+    for t in (0..tn).step_by(S) {
+        for y in (0..yn).step_by(S) {
+            for xx in (0..xn).step_by(S) {
+                let pr = if xx >= S {
+                    x[idx(t, y, xx - S)]
+                } else if y >= S {
+                    x[idx(t, y - S, xx)]
+                } else if t >= S {
+                    x[idx(t - S, y, xx)]
+                } else if lo > -1e300 {
+                    lo
+                } else {
+                    0.0
+                };
+                let i = idx(t, y, xx);
+                if MODE == VARBOUND {
+                    cx.point_vb(x, i, pr, anc, ebpt(y, xx));
+                } else {
+                    cx.point(x, i, pr, anc, eb, step);
+                }
+            }
+        }
+    }
+
+    let g = Grid {
+        tn,
+        yn,
+        xn,
+        yx,
+        per,
+    };
+    let mut st = Stats {
+        errc: [0.0; NL * NP],
+        errl: [0.0; NL * NP],
+        ee: [[1e-3; 3]; NL * NP],
+    };
+    let mut s = S;
+    let mut lvl = 0usize;
+    while s >= 2 {
+        let h = s / 2;
+        let li0 = lvl.min(NL - 1) * NP;
+        level_pass::<MODE, 0>(&mut cx, x, &g, h, s, li0, eb, step, ebmap, &mut st);
+        level_pass::<MODE, 1>(&mut cx, x, &g, h, s, li0 + 1, eb, step, ebmap, &mut st);
+        level_pass::<MODE, 2>(&mut cx, x, &g, h, s, li0 + 2, eb, step, ebmap, &mut st);
+        s = h;
+        lvl += 1;
+    }
+    cx.d.position()
+}
+
+struct Grid {
+    tn: usize,
+    yn: usize,
+    xn: usize,
+    yx: usize,
+    per: bool,
+}
+
+/// Per (level, pass) statistics. hier: running |err| of cubic and linear; hier2 and
+/// varbound: decayed running |err| of cubic, linear and continuity, starting at 1e-3.
+struct Stats {
+    errc: [f64; NL * NP],
+    errl: [f64; NL * NP],
+    ee: [[f64; 3]; NL * NP],
+}
+
+/// The four neighbours of flat index `i` along the pass axis at distances -3h, -h,
+/// +h, +3h (a, b, c, d); unavailable ones read as 0.0. `xx` is the column (for the
+/// longitude wrap of whole-globe blobs).
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn fetch<const PASS: usize>(
+    x: &[f64],
+    i: usize,
+    xx: usize,
+    h: usize,
+    g: &Grid,
+    has_a: bool,
+    has_c: bool,
+    has_d: bool,
+) -> (f64, f64, f64, f64) {
+    if PASS == 2 && g.per {
+        let row = i - xx;
+        let xn = g.xn;
+        return (
+            x[row + (xx + xn * 4 - 3 * h) % xn],
+            x[row + xx - h],
+            x[row + (xx + h) % xn],
+            x[row + (xx + 3 * h) % xn],
+        );
+    }
+    let st = match PASS {
+        0 => g.yx,
+        1 => g.xn,
+        _ => 1,
+    };
+    let b = x[i - h * st];
+    let c = if has_c { x[i + h * st] } else { 0.0 };
+    let a = if has_a { x[i - 3 * h * st] } else { 0.0 };
+    let d = if has_d { x[i + 3 * h * st] } else { 0.0 };
+    (a, b, c, d)
+}
+
+/// One pass of one level: PASS 0 fills hours, 1 latitudes, 2 longitudes.
+#[allow(clippy::too_many_arguments)]
+fn level_pass<const MODE: u8, const PASS: usize>(
+    cx: &mut Ctx,
+    x: &mut [f64],
+    g: &Grid,
+    h: usize,
+    s: usize,
+    li: usize,
+    eb: f64,
+    step: f64,
+    ebmap: Option<&[f64]>,
+    st: &mut Stats,
+) {
+    let (t0, ts, y0, ys, x0, xs) = match PASS {
+        0 => (h, s, 0, s, 0, s),
+        1 => (0, h, h, s, 0, s),
+        _ => (0, h, 0, h, h, s),
+    };
+    let (tn, yn, xn, yx) = (g.tn, g.yn, g.xn, g.yx);
+    let mut t = t0;
+    while t < tn {
+        let mut y = y0;
+        while y < yn {
+            let mut xx = x0;
+            while xx < xn {
+                let i = t * yx + y * xn + xx;
+                let (u, n) = match PASS {
+                    0 => (t, tn),
+                    1 => (y, yn),
+                    _ => (xx, xn),
+                };
+                let wrap = PASS == 2 && g.per;
+                let has_c = wrap || u + h < n;
+                let has_a = wrap || u >= 3 * h;
+                let has_d = wrap || u + 3 * h < n;
+                let (a, b, c, d) = fetch::<PASS>(x, i, xx, h, g, has_a, has_c, has_d);
+                let (cub, lin) = interp(a, b, c, d, has_a, has_c, has_d);
+                if MODE == HIER {
+                    let pred = if st.errc[li] <= st.errl[li] { cub } else { lin };
+                    let gg = if has_c {
+                        ((b - c).abs() * 0.5 + (cub - lin).abs() * 2.0) / step
+                    } else {
+                        (cub - lin).abs() / step + 1.0
+                    };
+                    let cc = li * NG + gb(gg);
+                    let v = cx.point(x, i, pred, cc, eb, step);
+                    if !cx.mask[i] {
+                        st.errc[li] += (v - cub).abs();
+                        st.errl[li] += (v - lin).abs();
+                    }
+                } else {
+                    // continuity: this point an earlier hour, moved by how the same
+                    // interpolation changed over that time
+                    let cont = PASS > 0 && t >= h;
+                    let mut tc = 0.0f64;
+                    if cont {
+                        let ip = i - h * yx;
+                        let (a2, b2, c2, d2) = fetch::<PASS>(x, ip, xx, h, g, has_a, has_c, has_d);
+                        let (cub2, _) = interp(a2, b2, c2, d2, has_a, has_c, has_d);
+                        tc = x[ip] + (cub - cub2);
+                    }
+                    let e = &st.ee[li];
+                    let w0 = 1.0 / (e[0] * e[0]);
+                    let w1 = 1.0 / (e[1] * e[1]);
+                    let mut pred = w0 * cub + w1 * lin;
+                    let mut ws = w0 + w1;
+                    if cont {
+                        let w2 = 1.0 / (e[2] * e[2]);
+                        pred += w2 * tc;
+                        ws += w2;
+                    }
+                    pred /= ws;
+                    let mut gg = if has_c {
+                        ((b - c).abs() * 0.5 + (cub - lin).abs() * 2.0) / step
+                    } else {
+                        (cub - lin).abs() / step + 1.0
+                    };
+                    if cont {
+                        gg = 0.5 * gg + (tc - cub).abs() / step;
+                    }
+                    let cc = li * NG + gb(gg);
+                    let v = if MODE == VARBOUND {
+                        let ebp = match ebmap {
+                            Some(m) => m[y * xn + xx],
+                            None => eb,
+                        };
+                        cx.point_vb(x, i, pred, cc, ebp)
+                    } else {
+                        cx.point(x, i, pred, cc, eb, step)
+                    };
+                    if !cx.mask[i] {
+                        let e = &mut st.ee[li];
+                        e[0] = 0.98 * e[0] + 0.02 * (v - cub).abs() + 1e-12;
+                        e[1] = 0.98 * e[1] + 0.02 * (v - lin).abs() + 1e-12;
+                        if cont {
+                            e[2] = 0.98 * e[2] + 0.02 * (v - tc).abs() + 1e-12;
+                        }
+                    }
+                }
+                xx += xs;
+            }
+            y += ys;
+        }
+        t += ts;
+    }
+}

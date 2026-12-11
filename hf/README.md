@@ -1,0 +1,199 @@
+---
+license: cc-by-4.0
+pretty_name: "Névé ERA5: hourly global surface weather, 1979-present, error-bounded"
+tags:
+  - era5
+  - reanalysis
+  - weather
+  - climate
+  - copernicus
+  - ecmwf
+  - geospatial
+  - compression
+  - error-bounded
+viewer: false
+---
+
+# Névé ERA5
+
+**Hourly global surface weather from ERA5, 1979 to the present, on the full 0.25° grid,
+compressed with a guaranteed error bound at every point and hour.** 18 surface variables,
+three precision profiles (compact, standard, fine), from about 0.25 TB to 2.5 TB for the
+whole record instead of tens of terabytes.
+
+> **Status: pilot.** This repository currently holds a pilot month (January 2025) of the
+> variables whose format is settled. The full record and the remaining variables (cloud
+> cover, surface pressure, rain) follow with version 1. Nothing here is final yet.
+
+A *névé* is snow that has been compressed but has not yet turned to ice: smaller, still
+recognisably snow, not the original. That is what this dataset is: not lossless, but never
+further from ERA5 than it says.
+
+## What is in it
+
+| | |
+|---|---|
+| Source | ERA5 hourly single levels (ECMWF / Copernicus Climate Change Service), read from Google's ARCO-ERA5 store |
+| Grid | 0.25° regular latitude-longitude, 721 x 1440, 90° N to 90° S, 0° to 359.75° E |
+| Time | hourly, 1979-01-01 onwards, updated daily (recent days are ERA5T, see below) |
+| Variables | 18 surface variables, listed below |
+| Format | month files (one variable, one precision, one month), read tile by tile; see "Reading" |
+
+Why 1979: it is the start of the modern satellite era, when ERA5 assimilates enough
+observations to be consistent over time. ERA5 from 1940 exists but is less constrained;
+it may be added later as a separate, flagged set.
+
+## Profiles and error bounds
+
+Every decoded value is within the stated bound of the ERA5 value, at every grid point and
+every hour, exactly (no extra allowance for float32 rounding). Each profile picks one
+precision tier per variable; files are shared between profiles, and you can also mix
+tiers yourself (say, temperature from fine and wind from compact).
+
+| Variable | ERA5 name | compact | standard | fine |
+|---|---|---|---|---|
+| `t2m` | 2m_temperature | ±1 K | ±0.1 K | ±0.01 K |
+| `d2m` | 2m_dewpoint_temperature | ±1 K | ±0.1 K | ±0.01 K |
+| `skt` | skin_temperature | ±1 K | ±0.1 K | ±0.01 K |
+| `sst` | sea_surface_temperature | ±0.1 K | ±0.01 K | ±0.01 K |
+| `u10` | 10m_u_component_of_wind | ±1 m/s | ±0.1 m/s | ±0.01 m/s |
+| `v10` | 10m_v_component_of_wind | ±1 m/s | ±0.1 m/s | ±0.01 m/s |
+| `u100` | 100m_u_component_of_wind | ±1 m/s | ±0.1 m/s | ±0.01 m/s |
+| `v100` | 100m_v_component_of_wind | ±1 m/s | ±0.1 m/s | ±0.01 m/s |
+| `i10fg` | instantaneous_10m_wind_gust | ±1 m/s | ±0.1 m/s | ±0.01 m/s |
+| `msl` | mean_sea_level_pressure | ±1 hPa | ±0.05 hPa | ±0.01 hPa |
+| `sp` | surface_pressure | ±1 hPa | ±0.05 hPa | ±0.01 hPa |
+| `tcc` | total_cloud_cover | ±0.1 | ±0.01 | ±0.001 |
+| `tp` | total_precipitation (hourly) | ±0.1 mm | ±0.1 mm | ±0.01 mm |
+| `sd` | snow_depth | ±1 mm w.e. | ±0.1 mm w.e. | ±0.01 mm w.e. |
+| `tcwv` | total_column_water_vapour | ±1 kg/m² | ±0.1 kg/m² | ±0.01 kg/m² |
+| `ssrd` | surface_solar_radiation_downwards (hourly mean) | ±10 W/m² | ±1 W/m² | ±0.1 W/m² |
+| `cape` | convective_available_potential_energy | ±50 J/kg | ±10 J/kg | ±1 J/kg |
+| `swh` | significant_height_of_combined_wind_waves_and_swell | ±0.1 m | ±0.05 m | ±0.01 m |
+
+| Profile | Per year | 1979-2025 | Good for |
+|---|---|---|---|
+| compact | about 5 GB | about 0.25 TB | maps, dashboards, small devices, quick-look climatology, ML prototyping |
+| standard | about 21 GB | about 1.0 TB | most research and ML training |
+| fine | about 54 GB | about 2.5 TB | when you need values close to ERA5 as distributed |
+
+Sizes are estimated from January 2025 times twelve; seasons differ somewhat. For scale,
+ERA5's own ensemble spread for 2 m temperature is typically about 0.3 K: the standard
+bound (0.1 K) is well inside the uncertainty of ERA5 itself.
+
+## Guarantees and honest trade-offs
+
+* **Bound.** `|decoded - ERA5| <= bound` at every point and hour. The encoder decodes its
+  own output and stores any value that would miss exactly, so this holds by construction,
+  and every value in this repository was checked when it was built.
+* **Physical limits.** Rain, snow, sunlight, CAPE, gusts and waves never decode below 0,
+  and cloud cover never above 1. ERA5 itself contains tiny negative values from its own
+  packing (dry rain stored as -1.9e-9 m on some days, night-time sunlight down to
+  -0.25 J/m², CAPE down to -0.00024 J/kg); they are far inside every bound and decode as
+  exactly 0.
+* **Rain keeps its totals and its wet/dry pattern.** Plain error-bounded coding loses rain:
+  drizzle below the bound rounds to 0 and nothing balances it from below (about 6 % of the
+  global total at ±0.1 mm). Névé stores rain with a wet/dry map: dry cells decode exactly
+  dry, wet cells never decode dry, and the global rain total stays within about 0.02 % of
+  ERA5 at ±0.1 mm (four test days, 1980 to 2024).
+* **Same bits everywhere.** Decoding gives bit-identical values on every machine we
+  tested (Apple arm64, Intel and AMD x86-64, NVIDIA Jetson arm64), and each tile carries
+  a checksum of its decoded values: a mismatch is an error, never silently different data.
+* **Decoding speed.** Files are small because the decoder works hard: a whole-globe day
+  of one variable takes about 1 s on one Apple M5 Max core and 4-5 s on a Jetson Orin, while
+  regional reads take a fraction of a second. For training over the whole globe and
+  decades, decode once to local float16/float32 storage, then train from that.
+* **Recent days are provisional.** ERA5's first release of recent days (ERA5T) is
+  replaced by final ERA5 about two to three months later; those files will change once.
+
+## Compared with other options
+
+One day of 2 m temperature (2024-10-15), bits per value, at the standard bound (±0.1 K)
+unless lossless:
+
+| Storage | Bits per value | Keeps a per-point bound |
+|---|---|---|
+| float32 (as in ARCO-ERA5 before compression) | 32 | lossless |
+| Blosc-LZ4 (ARCO-ERA5's codec) | 18.0 | lossless |
+| pcodec | 12.2 | lossless |
+| ZFP, fixed accuracy | 6.4 | yes |
+| Open-Meteo format | 2.4 | yes |
+| SZ3 (best of five settings) | 1.4 | yes, but rain and cloud leave their physical range |
+| **Névé (standard)** | **1.1** | **yes, and physical limits hold** |
+
+Neural compression (CRA5, on Hugging Face) is about 0.07 bits per value for 268 channels,
+but has no per-point bound: on four test hours (1980-2024) its 2 m temperature error
+reached 12.6 to 17.0 K, with a root-mean-square error of about 1.1 K.
+
+## Reading
+
+```python
+import neve                     # pip install neve
+
+ds = neve.open_dataset(
+    "era5",
+    profile="standard",         # compact | standard | fine
+    variables=["2m_temperature", "mean_sea_level_pressure"],
+    start="2020-01-01",
+    end="2020-01-31",           # inclusive; a date means the whole day
+)
+warsaw = ds["2m_temperature"].sel(latitude=52.25, longitude=21.0)
+```
+
+You get an xarray Dataset with ARCO-ERA5's variable names and coordinates (`time`,
+`latitude` 90 to -90, `longitude` 0 to 359.75), units, and each variable's guarantee in
+`attrs["error_bound"]`. Loading is lazy: only the tiles your computation touches are
+downloaded and decoded, so a 40-year point series or a regional box stays quick.
+Options: `lat=(south, north)`, `lon=(west, east)` (may cross 0), `revision=` to pin a
+version.
+
+Files: `tier{N}/{variable}/{YYYY}/{YYYY-MM}.e5c`, one per variable, precision tier and
+month, plus `manifests/{YYYY}/{YYYY-MM}.json`. Tier numbers are 0 (coarsest) to 4
+(finest); the profile table above says which tier each profile uses. The byte layout
+is specified in FORMAT.md in the code repository.
+
+## Provenance and versioning
+
+Each month's manifest records, for every variable, precision and day: the SHA-256 of the
+source values as read from ARCO-ERA5, of the encoded bytes and of the decoded values; the
+code commit, library versions and machine that built it; and whether the day was ERA5 or
+ERA5T. A share of months is built twice on different machines and must match exactly.
+
+**Versioning promise: within a major version, decoded values never change.** A paper can
+cite "Névé ERA5 v1, standard profile" and anyone can check that their copy decodes to the
+same values using the manifests.
+
+| Change | Version |
+|---|---|
+| New days and months | none (the manifests record them) |
+| New variables, tiers or profiles; smaller files with bit-identical decoded values | minor (v1.1, ...) |
+| Anything that changes decoded values, even within the bound | major (v2), with v1 kept available for a stated period |
+
+Readers keep every past format: an old file always stays readable.
+
+## Licence and attribution
+
+Névé ERA5 © 2026 Piotr Godlewski, licensed under CC BY 4.0, the same licence as ERA5.
+The copyright covers the compressed encoding, its organisation and this documentation; the
+underlying ERA5 values remain Copernicus data, attributed below.
+
+If you use this dataset, please credit it as:
+
+> Godlewski, P. (2026). Névé ERA5: hourly global surface weather, 1979-present,
+> error-bounded. https://huggingface.co/datasets/pgodlews/neve-era5
+
+Contains modified Copernicus Climate Change Service information (1979-2026). Neither the
+European Commission nor ECMWF is responsible for any use that may be made of the
+Copernicus information or data it contains. This dataset is not produced, endorsed or
+supported by ECMWF or the Copernicus programme.
+
+Please cite ERA5:
+
+> Hersbach, H., Bell, B., Berrisford, P., et al. (2020). The ERA5 global reanalysis.
+> *Quarterly Journal of the Royal Meteorological Society*, 146(730), 1999-2049.
+> https://doi.org/10.1002/qj.3803
+
+and ARCO-ERA5, the cloud copy the values were read from:
+
+> Carver, R. W., and Merose, A. (2023). ARCO-ERA5: An Analysis-Ready Cloud-Optimized
+> Reanalysis Dataset. 22nd Conference on AI for Environmental Science, AMS.

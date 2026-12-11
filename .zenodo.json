@@ -1,0 +1,19 @@
+{
+  "title": "Névé: error-bounded, pick-and-mix compression of ERA5 weather grids",
+  "upload_type": "software",
+  "description": "<p>Névé compresses ERA5 reanalysis grids with a guaranteed per-value error bound, one precision tier per variable, physical limits that always hold (no negative rain, no cloud cover above 1) and rain that keeps its wet/dry pattern and totals.</p><p>It produces and reads the <a href=\"https://huggingface.co/datasets/pgodlews/neve-era5\">Névé ERA5 dataset</a>: hourly global surface weather from 1979 on the 0.25 degree grid. Contains modified Copernicus Climate Change Service information; not produced or endorsed by ECMWF or the Copernicus programme.</p>",
+  "creators": [
+    {"name": "Godlewski, Piotr"}
+  ],
+  "license": "MIT",
+  "access_right": "open",
+  "keywords": ["ERA5", "reanalysis", "weather", "climate", "lossy compression", "error-bounded compression", "scientific data"],
+  "related_identifiers": [
+    {"identifier": "https://huggingface.co/datasets/pgodlews/neve-era5", "relation": "isSupplementTo", "resource_type": "dataset", "scheme": "url"},
+    {"identifier": "10.1002/qj.3803", "relation": "references", "resource_type": "publication-article", "scheme": "doi"}
+  ],
+  "references": [
+    "Hersbach, H., Bell, B., Berrisford, P., et al. (2020). The ERA5 global reanalysis. Quarterly Journal of the Royal Meteorological Society, 146(730), 1999-2049. https://doi.org/10.1002/qj.3803",
+    "Carver, R. W., and Merose, A. (2023). ARCO-ERA5: An Analysis-Ready Cloud-Optimized Reanalysis Dataset. 22nd Conference on AI for Environmental Science, AMS."
+  ]
+}

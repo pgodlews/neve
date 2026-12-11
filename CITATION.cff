@@ -1,0 +1,58 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below. If you use the Névé ERA5 dataset, please also cite ERA5 (Hersbach et al., 2020)."
+title: "Névé: error-bounded, pick-and-mix compression of ERA5 weather grids"
+type: software
+authors:
+  - family-names: Godlewski
+    given-names: Piotr
+license: MIT
+repository-code: "https://github.com/pgodlews/neve"
+abstract: >-
+  Névé compresses ERA5 reanalysis grids with a guaranteed per-value error bound,
+  one precision tier per variable, physical limits that always hold (no negative rain,
+  no cloud cover above 1) and rain that keeps its wet/dry pattern and totals.
+  It produces and reads the Névé ERA5 dataset: hourly global surface weather from
+  1979 on the 0.25 degree grid.
+keywords:
+  - ERA5
+  - reanalysis
+  - weather
+  - climate
+  - lossy compression
+  - error-bounded compression
+  - scientific data
+references:
+  - type: article
+    title: "The ERA5 global reanalysis"
+    authors:
+      - family-names: Hersbach
+        given-names: Hans
+      - family-names: Bell
+        given-names: Bill
+      - family-names: Berrisford
+        given-names: Paul
+      - name: "et al."
+    journal: "Quarterly Journal of the Royal Meteorological Society"
+    volume: 146
+    issue: 730
+    start: 1999
+    end: 2049
+    year: 2020
+    doi: "10.1002/qj.3803"
+  - type: conference-paper
+    title: "ARCO-ERA5: An Analysis-Ready Cloud-Optimized Reanalysis Dataset"
+    authors:
+      - family-names: Carver
+        given-names: Robert W.
+      - family-names: Merose
+        given-names: Alex
+    conference:
+      name: "22nd Conference on Artificial Intelligence for Environmental Science, AMS Annual Meeting"
+    year: 2023
+  - type: data
+    title: "Névé ERA5: hourly global surface weather, 1979-present, error-bounded"
+    authors:
+      - family-names: Godlewski
+        given-names: Piotr
+    url: "https://huggingface.co/datasets/pgodlews/neve-era5"
+    year: 2026
