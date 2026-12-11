@@ -93,15 +93,14 @@ class _Source:
         key = (var, tier, month)
         with self._lock:
             if key not in self._packs:
-                self._packs[key] = (pack.Pack(self.path(var, tier, month)), threading.Lock())
+                self._packs[key] = pack.Pack(self.path(var, tier, month))
             return self._packs[key]
 
     def tile_block(self, var, tier, month, t):
         """Decode tile t for every day of the month: (hours, ty, tx) float32."""
-        P, lock = self.open(var, tier, month)
-        with lock:                       # one file handle per pack: reads must not interleave
-            days = P.tile_days(t, range(len(P.dates)))
-        return np.concatenate(days, axis=0)
+        P = self.open(var, tier, month)  # thread-safe; the Rust backend decodes in parallel
+        (y0, y1), (x0, x1) = pack.TILES[t]
+        return P.read_index(None, np.arange(y0, y1), np.arange(x0, x1))
 
 
 def _months(s, e):
@@ -116,7 +115,7 @@ def _var_array(src, var, tier, months, lazy):
     """(time, 721, 1440) array for one variable over whole months, plus its time axis."""
     times, blocks = [], []
     for month in months:
-        P, _ = src.open(var, tier, month)
+        P = src.open(var, tier, month)
         H = P.H
         for d in P.dates:
             day = np.datetime64(d, "h")
@@ -146,14 +145,8 @@ def _var_array(src, var, tier, months, lazy):
 
 def _eager(src, var, tier, months, tsel, yi, xi):
     """Read exactly the requested box (no dask)."""
-    parts = []
-    for month in months:
-        P, lock = src.open(var, tier, month)
-        with lock:
-            a, _, _ = P.read()
-        parts.append(a)
-    a = np.concatenate(parts, axis=0)
-    return a[tsel][:, yi][:, :, xi]
+    parts = [src.open(var, tier, month).read_index(None, yi, xi) for month in months]
+    return np.concatenate(parts, axis=0)[tsel]
 
 
 def open_dataset(source="era5", profile="standard", variables=None, start=None, end=None,

@@ -102,13 +102,17 @@ def test_pack_detects_swapped_blob_and_tampering(tmp_path):
 
 
 def test_pack_month_series_is_one_read(tmp_path):
+    # the fsspec read path (URLs; a local file with the Rust backend is read in Rust)
     p, _ = _pack2(tmp_path)
-    P = pack.Pack(str(p))
-    calls = []
-    orig = P._read
-    P._read = lambda o, n: (calls.append((o, n)), orig(o, n))[1]
-    a, _, _ = P.read(lat=(51, 51.5), lon=(359.5, 359.75))     # inside one tile
-    assert len(calls) == 1 and a.shape == (4, 3, 2)
+    opened = [pack.Pack(str(p), backend="numba")]
+    if pack._backend.neve_rs() is not None:
+        opened.append(pack.Pack("file://" + str(p), backend="rust"))
+    for P in opened:
+        calls = []
+        orig = P._read
+        P._read = lambda o, n: (calls.append((o, n)), orig(o, n))[1]
+        a, _, _ = P.read(lat=(51, 51.5), lon=(359.5, 359.75))     # inside one tile
+        assert len(calls) == 1 and a.shape == (4, 3, 2)
 
 
 def test_encode_day_is_deterministic():

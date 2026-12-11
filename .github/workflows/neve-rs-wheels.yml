@@ -1,0 +1,119 @@
+# Build neve-rs (the Rust decoder's Python bindings, rust/neve-py) for every platform,
+# test the wheels, and publish them to PyPI when a tag neve-rs-v* is pushed.
+# Wheels are abi3 (CPython 3.11+), so one wheel per platform covers every Python version.
+# Publishing uses PyPI trusted publishing: no token is stored in this repository.
+name: neve-rs wheels
+
+on:
+  push:
+    branches: [main]
+    paths: ["rust/**", ".github/workflows/neve-rs-wheels.yml"]
+    tags: ["neve-rs-v*"]
+  pull_request:
+    paths: ["rust/**", ".github/workflows/neve-rs-wheels.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  wheels:
+    name: wheel ${{ matrix.os }} ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: linux, runner: ubuntu-latest, target: x86_64, manylinux: auto }
+          - { os: linux, runner: ubuntu-latest, target: aarch64, manylinux: auto }
+          - { os: macos, runner: macos-14, target: aarch64 }
+          - { os: macos, runner: macos-14, target: x86_64 }
+          - { os: windows, runner: windows-latest, target: x64 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: PyO3/maturin-action@v1
+        with:
+          working-directory: rust/neve-py
+          target: ${{ matrix.target }}
+          manylinux: ${{ matrix.manylinux || 'auto' }}
+          args: --release --out dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-${{ matrix.os }}-${{ matrix.target }}
+          path: rust/neve-py/dist/*.whl
+
+  sdist:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: PyO3/maturin-action@v1
+        with:
+          working-directory: rust/neve-py
+          command: sdist
+          args: --out dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdist
+          path: rust/neve-py/dist/*.tar.gz
+
+  # Each native wheel on its own platform, on the oldest and newest supported Python:
+  # it must import and decode every fixture blob bit-identically to the reference.
+  smoke:
+    needs: wheels
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm, macos-14, windows-latest]
+        python: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wheel-*
+          path: dist
+          merge-multiple: true
+      - name: install the wheel for this platform
+        shell: bash
+        run: python -m pip install numpy && python -m pip install --no-index --find-links dist neve-rs
+      - name: decode the fixture blobs
+        shell: bash
+        run: python rust/neve-py/ci_smoke.py rust/neve-decode/tests/fixtures
+
+  # The full parity suite (Rust bindings against the Python reference decoder) on Linux.
+  parity:
+    needs: wheels
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: wheel-linux-x86_64
+          path: dist
+      - run: python -m pip install ".[encode]" pytest && python -m pip install --no-index --find-links dist neve-rs
+      - run: python -m pytest -q tests/test_backend.py tests/test_training.py
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/neve-rs-v')
+    needs: [wheels, sdist, smoke, parity]
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist

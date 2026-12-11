@@ -20,8 +20,10 @@ each blob's shape before writing and the reader checks it again after decoding.
 The grid is the ERA5 0.25 deg grid: 721 latitudes from 90 to -90, 1440 longitudes
 from 0 to 359.75. Tiles are a 16 x 16 split of it (about 45 x 90 points).
 """
-import hashlib, json, os, struct
+import hashlib, json, os, struct, threading
 import numpy as np
+
+from . import backend as _backend
 
 MAGIC = b"E5CM"
 VERSION = 2
@@ -108,12 +110,29 @@ def write(path, header, day_blobs):
     os.replace(tmp, path)
 
 
-class Pack:
-    """Read a month pack from a local path or URL, decoding only the tiles needed."""
+def _local_file(src):
+    """The local path of `src` if it is a plain path to an existing file, else None
+    (URLs, including file://, are read through fsspec)."""
+    if isinstance(src, os.PathLike) or (isinstance(src, str) and "://" not in src):
+        p = os.fspath(src)
+        return p if os.path.isfile(p) else None
+    return None
 
-    def __init__(self, src):
+
+class Pack:
+    """Read a month pack from a local path or URL, decoding only the tiles needed.
+
+    backend: "rust" (the neve_rs extension), "numba" (the reference decoder) or None
+    for the default (see neve.get_backend). Both give bit-identical values. With "rust", a
+    local file is read and decoded entirely in Rust; a URL is read through fsspec and
+    its blobs are decoded in Rust. Safe to use from several threads."""
+
+    def __init__(self, src, backend=None):
         import fsspec
         self.src = src
+        self.backend = _backend.resolve(backend)
+        self._lock = threading.Lock()       # one file handle: seek + read must not interleave
+        self._rs_pack = None
         self.f = fsspec.open(src, "rb").open()
         self.f.seek(0)
         first = self.f.read(HEAD_READ)     # one request covers preamble, header and index
@@ -137,9 +156,23 @@ class Pack:
         self.index = np.frombuffer(ib, "<i8").reshape(len(TILES), h["n_days"], 3)
         self.data0 = 42 + hl + n
 
+    @property
+    def _rs(self):
+        """neve_rs.Pack on the same file (Rust backend, local file), opened on first use."""
+        if self.backend != "rust" or self._rs_pack is False:
+            return None
+        if self._rs_pack is None:
+            path = _local_file(self.src)
+            rs = _backend.neve_rs().Pack(path) if path else False
+            if rs and (rs.dates != list(self.dates) or rs.hours_per_day != self.H):
+                raise ValueError(f"{self.src}: changed while open")
+            self._rs_pack = rs
+        return self._rs_pack or None
+
     def _read(self, off, n):
-        self.f.seek(off)
-        b = self.f.read(n)
+        with self._lock:
+            self.f.seek(off)
+            b = self.f.read(n)
         if len(b) != n:
             raise ValueError(f"{self.src}: truncated (wanted {n} bytes at {off}, got {len(b)})")
         return b
@@ -154,15 +187,34 @@ class Pack:
             raise ValueError(f"{self.src}: tile {t} day {self.dates[d]} has shape {a.shape}")
         return a
 
-    def tile_days(self, t, days):
-        """Decode tile t for the given day indexes with one contiguous read."""
-        days = list(days)
+    def tile_days(self, t, days, threads=None):
+        """Decode tile t for the given day indexes with one contiguous read: a list of
+        (hours, tile rows, tile columns) arrays. threads: Rust backend only (default all
+        cores; the days are decoded in parallel)."""
+        days = [int(d) for d in days]
         if not days:
             return []
+        rs = self._rs
+        if rs is not None:
+            a = rs.tile_days(int(t), days, threads)
+            return [a[k * self.H:(k + 1) * self.H] for k in range(len(days))]
         d0, d1 = min(days), max(days)
         o0 = int(self.index[t, d0, 0])
         o1 = int(self.index[t, d1, 0] + self.index[t, d1, 1])
         buf = self._read(self.data0 + o0, o1 - o0)
+        if self.backend == "rust":                  # not a local file: Rust decodes the bytes
+            spans = []
+            for d in days:
+                o, n = int(self.index[t, d, 0]) - o0, int(self.index[t, d, 1])
+                if digest(self.header, self.dates[d], t, buf[o:o + n]) != self.index[t, d, 2]:
+                    raise ValueError(f"{self.src}: tile {t} day {self.dates[d]} does not match its index digest")
+                spans.append((o, n))
+            out = _backend.neve_rs().decode_blobs(bytes(buf), spans, threads)
+            (y0, y1), (x0, x1) = TILES[t]
+            for d, a in zip(days, out):
+                if a.shape != (self.H, y1 - y0, x1 - x0):
+                    raise ValueError(f"{self.src}: tile {t} day {self.dates[d]} has shape {a.shape}")
+            return out
         out = []
         for d in days:
             o, n = int(self.index[t, d, 0]) - o0, int(self.index[t, d, 1])
@@ -179,9 +231,11 @@ class Pack:
         if flat[0, 0] != 0 or (flat[1:, 0] != flat[:-1, 0] + flat[:-1, 1]).any() or (flat[:, 1] <= 0).any():
             raise ValueError(f"{self.src}: index offsets are not contiguous")
         end = self.data0 + int(flat[-1, 0] + flat[-1, 1])
-        self.f.seek(0, 2)
-        if self.f.tell() != end:
-            raise ValueError(f"{self.src}: file is {self.f.tell()} bytes, index says {end}")
+        with self._lock:
+            self.f.seek(0, 2)
+            size = self.f.tell()
+        if size != end:
+            raise ValueError(f"{self.src}: file is {size} bytes, index says {end}")
         for t in range(len(TILES)):
             o0 = int(self.index[t, 0, 0])
             buf = self._read(self.data0 + o0, int(self.index[t, -1, 0] + self.index[t, -1, 1]) - o0)
@@ -191,13 +245,24 @@ class Pack:
                     raise ValueError(f"{self.src}: tile {t} day {self.dates[d]} digest mismatch")
         return flat.shape[0]
 
-    def read(self, days=None, lat=(-90, 90), lon=(0, 360)):
+    def read(self, days=None, lat=(-90, 90), lon=(0, 360), threads=None):
         """Decode a box. days: indexes into the month (default all). lat/lon in degrees;
         lon may wrap (e.g. (350, 10)); a 360-degree span is the whole globe.
         Returns (array (hours, ny, nx), lats, lons)."""
-        days = list(range(len(self.dates))) if days is None else list(days)
         yi = np.flatnonzero((LAT >= lat[0]) & (LAT <= lat[1]))
         xi = lon_index(lon)
+        return self.read_index(days, yi, xi, threads), LAT[yi], LON[xi]
+
+    def read_index(self, days, yi, xi, threads=None):
+        """Decode days (indexes into the month; None: all) at grid rows `yi` (ascending)
+        and grid columns `xi` (any order): (hours, len(yi), len(xi)) float32."""
+        days = list(range(len(self.dates))) if days is None else [int(d) for d in days]
+        yi, xi = np.asarray(yi, int), np.asarray(xi, int)
+        rs = self._rs
+        if rs is not None and days and len(yi) and len(xi) and \
+                np.array_equal(yi, np.arange(yi[0], yi[0] + len(yi))):
+            return rs.read_index(days=days, rows=(int(yi[0]), int(yi[-1]) + 1),
+                                 cols=xi.tolist(), threads=threads)
         H = self.H
         out = np.full((len(days) * H, len(yi), len(xi)), np.nan, np.float32)
         ypos = {y: i for i, y in enumerate(yi)}; xpos = {x: i for i, x in enumerate(xi)}
@@ -206,7 +271,7 @@ class Pack:
             xs = [x for x in range(x0, x1) if x in xpos]
             if not ys or not xs:
                 continue
-            for k, a in enumerate(self.tile_days(t, days)):
+            for k, a in enumerate(self.tile_days(t, days, threads)):
                 sub = a[:, ys[0] - y0:ys[-1] - y0 + 1][:, :, [x - x0 for x in xs]]
                 out[k * H:(k + 1) * H, ypos[ys[0]]:ypos[ys[-1]] + 1, [xpos[x] for x in xs]] = sub
-        return out, LAT[yi], LON[xi]
+        return out

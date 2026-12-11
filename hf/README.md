@@ -101,8 +101,9 @@ bound (0.1 K) is well inside the uncertainty of ERA5 itself.
   a checksum of its decoded values: a mismatch is an error, never silently different data.
 * **Decoding speed.** Files are small because the decoder works hard: a whole-globe day
   of one variable takes about 1 s on one Apple M5 Max core and 4-5 s on a Jetson Orin, while
-  regional reads take a fraction of a second. For training over the whole globe and
-  decades, decode once to local float16/float32 storage, then train from that.
+  regional reads take a fraction of a second. The Rust decoder (`neve[fast]`) uses every
+  core: about 40 whole-globe hours of 15 variables per second on an 18-core Apple M5
+  Max (2.6 GB/s of float32), or 700 random 128 x 256 patches. See "Training" below.
 * **Recent days are provisional.** ERA5's first release of recent days (ERA5T) is
   replaced by final ERA5 about two to three months later; those files will change once.
 
@@ -151,6 +152,34 @@ Files: `tier{N}/{variable}/{YYYY}/{YYYY-MM}.e5c`, one per variable, precision ti
 month, plus `manifests/{YYYY}/{YYYY-MM}.json`. Tier numbers are 0 (coarsest) to 4
 (finest); the profile table above says which tier each profile uses. The byte layout
 is specified in FORMAT.md in the code repository.
+
+## Training
+
+```python
+import torch
+from neve.training import NeveDataset    # pip install "neve[fast]" torch
+
+ds = NeveDataset(
+    variables=["2m_temperature", "10m_u_component_of_wind", "mean_sea_level_pressure"],
+    profile="standard",
+    start="1979-01-01", end="1989-12-31",
+    patch=(128, 256),                     # random patches; leave out for the whole globe
+    normalize=True,                       # (x - mean) / std, stats computed once and saved
+    cache_dir="/data/neve-cache",         # month files are downloaded here when needed
+)
+loader = torch.utils.data.DataLoader(ds, batch_size=8, num_workers=4)
+for epoch in range(10):
+    ds.set_epoch(epoch)
+    for x in loader:                      # (8, 3, 128, 256) float32
+        ...
+```
+
+Each sample is one hour, (variables, latitude, longitude); `window=W` gives W hours. A
+stored file block holds one tile for a whole day, so the loader decodes whole days (only
+the tiles it needs) and uses every hour of them, shuffling days per epoch and hours in a
+buffer. Every sample appears once per epoch across workers and GPUs.
+`ds.error_bounds` says how close each variable is to ERA5. Without PyTorch,
+`neve.training.NeveStream` gives the same samples as NumPy arrays (for JAX and others).
 
 ## Provenance and versioning
 

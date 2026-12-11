@@ -10,12 +10,15 @@ Every result is verified by decoding and checking every value against its bound.
 ## Install
 
 ```bash
-pip install neve            # reading: open_dataset and the decoder
+pip install neve            # reading: open_dataset, neve.training and the decoder
+pip install "neve[fast]"    # adds the Rust decoder: same values, multi-threaded
 pip install "neve[encode]"  # also the encoder, benchmarks and production tools
 ```
 
-The first read compiles the decoders (about a minute, once); after that they load
-from cache.
+Without the Rust decoder the first read compiles the Python decoders (about a minute,
+once); after that they load from cache. With it (`neve-rs`, built from `rust/neve-py`),
+`neve` uses it automatically; both give bit-identical values. `NEVE_BACKEND=numba` or
+`neve.set_backend("numba")` forces the Python one, `NEVE_BACKEND=rust` requires Rust.
 
 ## Reading the data
 
@@ -42,6 +45,64 @@ Loading is lazy (dask): only what you compute is downloaded and decoded, one til
 `lon=(west, east)` boxes (longitude 0-360; may cross 0), `revision=` to pin a version,
 `root=` to read a local copy. `neve.profiles()` lists each profile's error bounds.
 
+## Training
+
+`neve.training` serves the dataset as shuffled training samples, for PyTorch or for
+NumPy and JAX:
+
+```python
+import torch
+from neve.training import NeveDataset
+
+ds = NeveDataset(
+    variables=["2m_temperature", "10m_u_component_of_wind", "10m_v_component_of_wind",
+               "mean_sea_level_pressure"],
+    profile="standard",
+    start="1979-01-01", end="1989-12-31",
+    patch=(128, 256),             # random 128 x 256 patches; leave out for the whole globe
+    normalize=True,               # (x - mean) / std; the stats are computed once and saved
+    cache_dir="/data/neve-cache", # month files are downloaded here when first needed
+)
+loader = torch.utils.data.DataLoader(ds, batch_size=8, num_workers=4)
+for epoch in range(10):
+    ds.set_epoch(epoch)           # a new shuffle and new patch positions
+    for x in loader:              # x: (8, 4, 128, 256) float32
+        ...
+```
+
+* A sample is one hour, shaped (variables, latitude, longitude), channels in the order
+  given. `window=W` gives W consecutive hours instead: (time, variables, lat, lon).
+* A stored blob holds one tile for a whole day, so decoding one hour costs as much as
+  decoding 24. The loader therefore decodes whole days, only the tiles a patch or box
+  needs, and uses every hour it decoded. Days are shuffled each epoch; hours are mixed
+  in a shuffle buffer; the next day is decoded in the background.
+* Every sample appears exactly once per epoch, across DataLoader workers and
+  distributed ranks (`rank`, `world_size`; by default from `torch.distributed`).
+* Precision: `ds.error_bounds` and `ds.units` say how close to ERA5 each variable is
+  (0.1 K for temperature in "standard"); with `normalize=True`,
+  `ds.error_bounds_normalized` gives the same in normalised units.
+* Other options: `lat=`/`lon=` boxes, `hours_of_day=[0, 6, 12, 18]`, `fill_nan=0.0`
+  (sea surface temperature and waves are NaN over land), `stats=` your own mean/std,
+  `meta=True` for each sample's time and position, `root=` a local copy.
+* Without PyTorch, `NeveStream` takes the same arguments and yields NumPy arrays:
+  `for x in NeveStream(...).batches(8): ...` (pass `x` to `jax.numpy.asarray`).
+
+Measured speed, in samples per second (`exp/bench_training.py`): Apple M5 Max, 18 cores,
+standard profile, the 15 variables published so far, January-February 1979, files on
+local disk and already in memory, shuffling on, while other jobs used 1-3 cores:
+
+| Samples | Rust, 1 process | Rust, 4 workers | numba, 1 process | numba, 4 workers | numba, 16 workers |
+|---|---|---|---|---|---|
+| whole globe, 15 x 721 x 1440 | 42 (2.6 GB/s) | 34 | 2.2 | 8.7 | not run |
+| 128 x 256 patches | 730 | 680 | 37 | 107 | 390 |
+
+"Workers" are DataLoader worker processes (batches of 8). The Rust decoder already uses
+every core from one process, so extra workers do not help it; the numba decoder needs
+them. Reading files that are not yet in memory is slower: a first pass from an external
+SSD gave about 130 patches per second. At about 40 whole-globe hours a second, an epoch
+over 30 years takes about two hours; if that is too slow for your model, decode once to
+local float16 files and train from those.
+
 ## Layout
 
 | Path | What it is |
@@ -59,6 +120,11 @@ Loading is lazy (dask): only what you compute is downloaded and decoded, one til
 | `src/neve/regions.py` | Box, circle/ellipse and polygon masks on the grid, for precision by place. |
 | `src/neve/bench.py` | Runs codecs × tiers over 24-hour chunks in parallel, verifies, writes one CSV per (variable, day). |
 | `src/neve/report.py` | Turns the CSVs into the pick-and-mix tables in `REPORT.md`. |
+| `src/neve/dataset.py`, `pack.py` | Reading: `open_dataset` and month packs. |
+| `src/neve/training.py` | Training data: `NeveDataset` (PyTorch) and `NeveStream` (NumPy). |
+| `src/neve/backend.py` | Chooses the decoder: Rust when installed, else numba. |
+| `rust/neve-decode` | Independent Rust decoder, bit-exact with Python (see its README). |
+| `rust/neve-py` | Python bindings to it (`neve_rs`, the `fast` extra). |
 | `exp/` | Experiments: A/B scripts, EOF ("vectors") test, banded-precision test. |
 
 ## Running

@@ -26,6 +26,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# The Rust decoder (rust/neve-py): bit-identical, multi-threaded, used automatically.
+fast = ["neve-rs"]
 encode = [
   "zarr",
   "gcsfs",
@@ -41,6 +43,9 @@ encode = [
 [project.urls]
 Dataset = "https://huggingface.co/datasets/pgodlews/neve-era5"
 Source = "https://github.com/pgodlews/neve"
+
+[tool.uv.sources]
+neve-rs = { path = "rust/neve-py" }
 
 [build-system]
 requires = ["hatchling"]

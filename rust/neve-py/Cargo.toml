@@ -1,0 +1,24 @@
+[package]
+name = "neve-py"
+version = "0.1.0"
+edition = "2021"
+description = "Python bindings (PyO3) for neve-decode, the Rust decoder of the Neve compressed ERA5 format"
+license = "MIT"
+publish = false
+
+[lib]
+name = "_neve_rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+neve-decode = { path = "../neve-decode" }
+pyo3 = { version = "0.30", features = ["abi3-py311", "extension-module"] }
+numpy = "0.30"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+# Cargo strips release builds by default; on macOS 27 (ld-27106) the stripped extension
+# fails to load ("mis-aligned LINKEDIT string pool"). The unstripped one is ~1 MB.
+strip = false

@@ -1,0 +1,22 @@
+[project]
+name = "neve-rs"
+version = "0.1.0"
+description = "Fast Rust decoder for Névé ERA5 month packs (Python bindings to neve-decode)"
+requires-python = ">=3.11"
+license = "MIT"
+readme = "README.md"
+dependencies = ["numpy"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Rust",
+  "Topic :: Scientific/Engineering :: Atmospheric Science",
+]
+
+[build-system]
+requires = ["maturin>=1.7,<2"]
+build-backend = "maturin"
+
+[tool.maturin]
+python-source = "python"
+module-name = "neve_rs._neve_rs"
+features = ["pyo3/extension-module"]
