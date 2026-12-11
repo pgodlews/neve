@@ -1,6 +1,6 @@
 [project]
 name = "neve"
-version = "0.1.0"
+version = "0.2.0"
 description = "Névé: error-bounded, pick-and-mix compression of ERA5 weather grids"
 requires-python = ">=3.11"
 readme = "README.md"
@@ -27,7 +27,7 @@ dependencies = [
 
 [project.optional-dependencies]
 # The Rust decoder (rust/neve-py): bit-identical, multi-threaded, used automatically.
-fast = ["neve-rs"]
+fast = ["neve-rs>=0.1.0"]
 encode = [
   "zarr",
   "gcsfs",
