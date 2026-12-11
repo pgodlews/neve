@@ -6,6 +6,11 @@ authors:
   - family-names: Godlewski
     given-names: Piotr
 license: MIT
+doi: "10.5281/zenodo.25108407"
+identifiers:
+  - type: doi
+    value: "10.5281/zenodo.25108407"
+    description: "Concept DOI: all versions, resolves to the latest"
 repository-code: "https://github.com/pgodlews/neve"
 abstract: >-
   Névé compresses ERA5 reanalysis grids with a guaranteed per-value error bound,

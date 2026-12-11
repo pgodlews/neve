@@ -1,5 +1,7 @@
 # neve
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25108407.svg)](https://doi.org/10.5281/zenodo.25108407)
+
 Error-bounded compression for ERA5 weather grids, "pick and mix": for each
 variable you choose the largest error you can live with (or a precision that
 changes with the value, such as 0.1 K near freezing and 1 K elsewhere), and the
@@ -216,3 +218,11 @@ negative value.
   missing rain, kept within the bound. The map costs about 0.25 bits per value. ERA5
   stores dry as 0 on some days and as -1.9e-9 m (a packing offset) on others; both
   count as dry.
+
+## Citing
+
+Cite the software through its Zenodo DOI,
+[10.5281/zenodo.25108407](https://doi.org/10.5281/zenodo.25108407), which always
+resolves to the latest version (each release also has its own DOI on Zenodo).
+`CITATION.cff` has the full entry; GitHub shows it under "Cite this repository".
+If you use the Névé ERA5 dataset, please also cite ERA5 (Hersbach et al., 2020).
