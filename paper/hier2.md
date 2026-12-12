@@ -37,16 +37,30 @@ In a simulation saved at long intervals that departure may become
 unpredictable. Can a compressor recognise when a third dimension is useful
 by inspecting a small block of the actual field?
 
-[SZ3](https://arxiv.org/abs/2111.02925) established a modular framework for
-adaptive predictive compression. [HPEZ](https://arxiv.org/abs/2311.12133)
-explores choices of interpolation order, dimension and spline, and
+### 1.1. Related prediction strategies
+
+[Liang et al.](https://sc18.supercomputing.org/proceedings/workshops/workshop_files/ws_drbsd108s1-file1.pdf)
+studied combinations of spatial and temporal prediction and decimation
+with SZ. [SZ3](https://arxiv.org/abs/2111.02925) provides a modular framework
+for adaptive predictive compression. [HPEZ](https://arxiv.org/abs/2311.12133)
+tunes interpolation order, spline choice and which dimensions participate.
 [CliZ](https://sci.utah.edu/~beiwang/topocompression/publications-ext/Liang_IPDPS_2024.pdf)
-adapts prediction to climate fields. The question here concerns the
-interaction of a specific continuity estimate, adaptive residual coding
-and the choice between independent planes and joint prediction. The
-experiments isolate the layout decision and test the effect of changing
-one component at a time within fixed layouts. They do not establish priority for individual
-predictor components.
+adapts prediction to climate fields.
+
+A related construction appears in multispectral image coding.
+[CCSDS 123.0-B-2, sections 4.3–4.7](https://ccsds.org/Pubs/123x0b2e2c3.pdf)
+uses local differences from preceding spectral bands to predict the
+current band's local difference. The spatial reference there is a local
+sum of already available neighbours. In hier2, the reference varies
+with refinement level and axis. One candidate carries the residual of
+the corresponding coarse-to-fine interpolant forward by one level stride.
+The algorithm then blends that candidate with two spatial estimates.
+
+We study how this combination behaves with adaptive residual coding
+and a sampled choice between independent planes and joint prediction.
+The component experiments test contributions within hier2. We make no
+priority claim for cross-plane residual prediction. A direct comparison
+with specialised multispectral codecs remains open.
 
 ## 2. Algorithm
 
@@ -69,7 +83,14 @@ $$
 P_t(p) = C_t(p) + [v_{t-h}(p)-C_{t-h}(p)].
 $$
 
-Here $v$ is the reconstruction. The term in brackets carries forward
+Here $v$ is the reconstruction. This identity describes the predictor
+in exact arithmetic. For bitwise reproducibility both the
+[reference implementation](../src/neve/hier2.py) and the
+[Rust implementation](../rust/neve-decode/src/hier.rs) first compute
+$C_t(p)-C_{t-h}(p)$ in float64 and then add the result to $v_{t-h}(p)$.
+Regrouping these operations can change the rounded prediction.
+
+The term in brackets carries forward
 the earlier local interpolation residual. For example, if the earlier
 point is 0.3 units warmer than its neighbours predict, the continuity
 candidate adds 0.3 units to today's interpolant.
