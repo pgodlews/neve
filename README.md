@@ -47,6 +47,10 @@ Loading is lazy (dask): only what you compute is downloaded and decoded, one til
 `lon=(west, east)` boxes (longitude 0-360; may cross 0), `revision=` to pin a version,
 `root=` to read a local copy. `neve.profiles()` lists each profile's error bounds.
 
+To look at the data without installing anything, the [map](https://pgodlews.github.io/neve/map/)
+shows any published day on OpenStreetMap, decoded in the browser straight from Hugging Face
+(source in `web/map/`).
+
 ## Training
 
 `neve.training` serves the dataset as shuffled training samples, for PyTorch or for
@@ -127,6 +131,8 @@ local float16 files and train from those.
 | `src/neve/backend.py` | Chooses the decoder: Rust when installed, else numba. |
 | `rust/neve-decode` | Independent Rust decoder, bit-exact with Python (see its README). |
 | `rust/neve-py` | Python bindings to it (`neve_rs`, the `fast` extra). |
+| `rust/neve-wasm` | The same decoder compiled to WebAssembly for browsers. |
+| `web/map/` | The browser map: range reads from Hugging Face, decoding in Web Workers. |
 | `exp/` | Experiments: A/B scripts, EOF ("vectors") test, banded-precision test. |
 
 ## Running
