@@ -49,6 +49,9 @@ main pass is byte-identical to the published ones.
 - Provisional ERA5T: `python -m neve.refresh` keeps `era5t/` up to date hourly and
   promotes a month to final in one commit when ECMWF publishes it.
 - Manifests record the encoder, zstd and `neve-rs` versions (outside the content hash).
+- Production workers refuse to start on a Python whose zstd writes other level-19 bytes
+  than the published data (for example Ubuntu 24.04's system zstd 1.5.5); decoding is
+  unaffected.
 - The error bound is checked over finite values and infinities must decode exactly.
 
 ## neve 0.2.1, neve-rs 0.1.0 and earlier

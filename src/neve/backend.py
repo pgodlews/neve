@@ -164,6 +164,22 @@ def zstd_problem(m):
     return _zstd_check[key]
 
 
+def python_zstd_problem():
+    """None if pyzstd's level 19 writes the golden bytes (those of the published data),
+    else why not. Decoding never depends on it; encoding with another zstd gives valid
+    files whose bytes differ from the published ones (e.g. a Python built against an
+    older system libzstd: zstd 1.5.5 on Ubuntu 24.04)."""
+    key = "python"
+    if key not in _zstd_check:
+        import pyzstd
+        ok = zstd_golden_digest(lambda p: pyzstd.compress(p, 19)) == ZSTD_GOLDEN_SHA256
+        _zstd_check[key] = None if ok else (
+            f"pyzstd (zstd {pyzstd.zstd_version}) does not write the golden level-19 bytes; "
+            f"use a Python whose zstd is 1.5.7 or 1.6.0 (e.g. a uv-managed CPython, or "
+            f"backports.zstd 1.8.1 on 3.11-3.13)")
+    return _zstd_check[key]
+
+
 def rust_encoder_problem():
     """Why the Rust encoder cannot be used here (a string), or None if it can."""
     m = neve_rs()

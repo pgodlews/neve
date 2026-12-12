@@ -38,11 +38,15 @@ if len(sys.argv) > 2:
     # the golden payloads live in neve.backend (stdlib-only at import)
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "src"))
     from neve import backend
+    # the wheel's zstd must write the golden bytes; the runner's pyzstd is only reported
+    # (some Pythons link an older system zstd, e.g. 1.5.5: neve then keeps the Rust encoder
+    # off and production workers refuse to start there)
     for name, f in (("neve_rs", neve_rs.zstd_compress19), ("pyzstd", lambda p: pyzstd.compress(p, 19))):
         ok = backend.zstd_golden_digest(f) == backend.ZSTD_GOLDEN_SHA256
-        bad += not ok
+        if name == "neve_rs":
+            bad += not ok
         print(f"zstd golden bytes, {name} (zstd {pyzstd.zstd_version if name == 'pyzstd' else neve_rs.zstd_version()}):"
-              f" {'ok' if ok else 'DIFFERENT'}")
+              f" {'ok' if ok else 'DIFFERENT' + ('' if name == 'neve_rs' else ' (runner Python, not the wheel: informational)')}")
 
     e = pathlib.Path(sys.argv[2])
     cases = json.loads((e / "cases.json").read_text())["cases"]

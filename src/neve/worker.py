@@ -261,6 +261,12 @@ def main():
     ap.add_argument("--label", default=os.environ.get("NEVE_LABEL", "worker"))
     ap.add_argument("--once", action="store_true"); ap.add_argument("--wait", action="store_true")
     a = ap.parse_args()
+    # production bytes must equal the published ones and the other workers' (cross-checks)
+    from . import backend
+    zp = backend.python_zstd_problem()
+    if zp and os.environ.get("NEVE_ALLOW_ZSTD_MISMATCH") != "1":
+        sys.exit(f"this worker would write other bytes than the published data: {zp} "
+                 f"(NEVE_ALLOW_ZSTD_MISMATCH=1 to run anyway, e.g. against a test dispatcher)")
     tok = os.environ.get("NEVE_TOKEN") or os.environ.get("ERA5C_TOKEN") or sys.exit("set NEVE_TOKEN")
     cl = Client(a.url, tok)
     log = lambda m: print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {m}", flush=True)
