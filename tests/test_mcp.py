@@ -210,6 +210,41 @@ def test_timeseries_tool(local):
     assert all(pathlib.Path(f).exists() for f in b["files"])
 
 
+def test_region_series_matches_the_box(local):
+    server, truth = local
+    bbox = [20.0, 50.0, 22.0, 54.0]
+    b = _body(server.region_series("t2m", bbox, "2020-01-30T00", "2020-01-30T12", step="12h"))
+    assert b["step"] == "12h" and len(b["values"]) == 2 and "area-weighted" in b["summary"]
+    lat, lon = (50.0, 54.0), data.box_lon(20.0, 22.0)
+    yi = np.flatnonzero((pack.LAT >= lat[0]) & (pack.LAT <= lat[1]))
+    sl = truth[("t2m", "2020-01-30")][np.ix_(np.arange(H), yi, pack.lon_index(lon))]
+    assert np.isfinite(sl).all()
+    means = data.area_mean(sl, pack.LAT[yi])
+    for row, field, mean in zip(b["values"], sl, means):
+        assert row["mean"] == pytest.approx(float(mean), abs=EB_T2M + 1e-3)
+        assert row["min"] == pytest.approx(float(np.min(field)), abs=EB_T2M + 1e-3)
+        assert row["max"] == pytest.approx(float(np.max(field)), abs=EB_T2M + 1e-3)
+    assert all(pathlib.Path(f).exists() for f in b["files"])
+    day = _body(server.region_series("t2m", bbox, "2020-01-30T00", "2020-01-30T12", step="daily_mean"))
+    assert len(day["values"]) == 1
+    avg = np.mean(sl, axis=0)
+    assert day["values"][0]["mean"] == pytest.approx(float(data.area_mean(avg, pack.LAT[yi])), abs=EB_T2M + 1e-3)
+    assert day["values"][0]["min"] == pytest.approx(float(np.min(avg)), abs=EB_T2M + 1e-3)
+    with pytest.raises(ValueError, match="0.5"):
+        server.region_series("t2m", [2.2, 48.7, 2.3, 48.8], "2020-01-30T00", "2020-01-30T01")
+
+
+def test_filmstrip_keeps_the_extreme_frame():
+    from neve.mcp.render import filmstrip_indices
+    even = filmstrip_indices(7, n=6)
+    assert list(even) == [0, 1, 2, 4, 5, 6]          # index 3 falls between samples
+    kept = filmstrip_indices(7, n=6, keep=(3,))
+    assert kept[0] == 0 and kept[-1] == 6 and 3 in kept and len(kept) == 6
+    both = filmstrip_indices(20, n=6, keep=(7, 13))
+    assert set(both) >= {0, 7, 13, 19} and len(both) == 6
+    assert list(filmstrip_indices(4, n=6)) == [0, 1, 2, 3]
+
+
 def test_field_map_and_animate(local):
     server, _ = local
     b = _body(server.field_map("msl", "2020-01-31T12", [-10, 40, 10, 60]))
@@ -291,17 +326,23 @@ def test_mcp_stdio_roundtrip(neve_root, tmp_path):
             tools = {t.name: t for t in (await c.list_tools()).tools}
             res = await c.call_tool("timeseries", {"var": "msl", "lat": 51.5, "lon": -0.1,
                                                    "start": "2020-01-30", "end": "2020-01-31", "step": "12h"})
-            return tools, res
+            bad = await c.call_tool("timeseries", {"var": "rain", "lat": 51.5, "lon": -0.1,
+                                                   "start": "2020-01-30", "end": "2020-01-30"})
+            return tools, res, bad
 
-    tools, res = asyncio.run(go())
-    assert set(tools) == {"list_coverage", "timeseries", "field_map", "animate", "storm_track",
-                          "climatology", "anomaly"}
+    tools, res, bad = asyncio.run(go())
+    assert set(tools) == {"list_coverage", "timeseries", "region_series", "field_map", "animate",
+                          "storm_track", "climatology", "anomaly"}
     assert "under-resolves" in tools["storm_track"].description
+    assert "box" in tools["region_series"].description.lower()
     assert not res.is_error, res
     kinds = [c.type for c in res.content]
     assert kinds == ["text", "image"]
     body = json.loads(res.content[0].text)
     assert len(body["values"]) == 4 and body["cost"]["requests"] == 0
+    assert bad.is_error
+    err = bad.content[0].text
+    assert "unknown variable" in err and "t2m" in err and "Traceback" not in err
 
 
 # ---------------------------------------------------------------- meter

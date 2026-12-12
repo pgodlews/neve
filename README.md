@@ -97,8 +97,8 @@ shows any published day on OpenStreetMap, decoded in the browser straight from H
 ## Asking an AI assistant (MCP)
 
 `neve-mcp` is an [MCP](https://modelcontextprotocol.io) server (stdio) that lets an assistant
-such as Claude answer weather questions from the dataset: time series at a place, maps,
-animations, storm tracks, climatologies and anomalies. Every result says what it cost:
+such as Claude answer weather questions from the dataset: time series at a place or over
+a region, maps, animations, storm tracks, climatologies and anomalies. Every result says what it cost:
 bytes and requests to Hugging Face, wall time and decode time.
 
 ```bash
@@ -127,12 +127,13 @@ From a checkout, use `"command": "uv", "args": ["run", "--project", "/path/to/ne
 |---|---|
 | `list_coverage` | published months, variables per profile, units, error bounds |
 | `timeseries(var, lat, lon, start, end, profile, step)` | values at the nearest grid point, ± bound, chart, CSV |
+| `region_series(var, bbox, start, end, profile, step)` | area-weighted mean, min and max of a box over time; chart, CSV |
 | `field_map(var, time, bbox, profile)` | PNG of one hour over a box |
 | `animate(var, start, end, bbox, profile, step)` | GIF (or MP4) and a 6-frame strip; step hourly, 3h, daily, daily_mean or monthly |
 | `storm_track(start, end, bbox)` | hourly `msl` minimum and nearby max `i10fg`: table, pressure curve, track map |
 | `climatology` / `anomaly(var, period, reference_years, bbox or point)` | same calendar window over reference years, and how unusual the period was; cached on disk |
 
-`timeseries`, `field_map`, `animate`, `storm_track` and `anomaly` take `provisional=true` to
+`timeseries`, `region_series`, `field_map`, `animate`, `storm_track` and `anomaly` take `provisional=true` to
 read recent months that exist only as provisional ERA5T; such results are labelled, and
 `list_coverage` gives the provisional range.
 

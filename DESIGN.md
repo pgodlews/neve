@@ -189,7 +189,7 @@ attributes say how far each reaches (`valid_time_stop`, `valid_time_stop_era5t`,
   month missing at the final paths is read from `era5t/`; a month present both ways is
   read from the final copy. Every dataset has a `product` coordinate along `time`
   (`era5`/`era5t`) and attrs `provisional` (0/1), `era5_time_range`, `era5t_time_range`.
-* **MCP.** `timeseries`, `field_map`, `animate`, `storm_track` and `anomaly` (its period,
+* **MCP.** `timeseries`, `region_series`, `field_map`, `animate`, `storm_track` and `anomaly` (its period,
   never the reference years) take `provisional`; a result that used ERA5T says so in its
   summary and under `"provisional"` (hours, first, last). `list_coverage` reports the
   provisional range from `era5t/STATUS.json` (or the manifests).

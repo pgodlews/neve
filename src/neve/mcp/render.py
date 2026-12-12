@@ -112,19 +112,31 @@ def field_png(var, profile, field, lats, lons, west, title, vmin=None, vmax=None
 
 @locked
 def curve_png(title, times, series, footnote):
-    """series: list of (label, values, unit, color, axis 0/1)."""
+    """series: list of (label, values, unit, color, axis 0/1). One series labels its
+    axis "name (unit)". Several series on one axis share the unit as the label and
+    get a legend."""
     plt = _plt()
     import pandas as pd
     t = pd.to_datetime(times)
     fig, ax = plt.subplots(figsize=(9, 4.7), layout="constrained")
     fig.get_layout_engine().set(h_pad=0.12)
     axes = [ax, None]
+    grouped = {0: [], 1: []}
     for label, v, unit, color, k in series:
         if k == 1 and axes[1] is None:
             axes[1] = ax.twinx()
+        axes[k].plot(t, v, color=color, lw=1.4, label=label)
+        grouped[k].append((label, unit, color))
+    for k, items in grouped.items():
+        if not items:
+            continue
         a = axes[k]
-        a.plot(t, v, color=color, lw=1.4, label=label)
-        a.set_ylabel(f"{label} ({unit})", color=color)
+        if len(items) == 1:
+            label, unit, color = items[0]
+            a.set_ylabel(f"{label} ({unit})", color=color)
+        else:
+            a.set_ylabel(items[0][1])
+            a.legend(fontsize=8)
     ax.set_title(title, fontsize=11)
     ax.grid(alpha=0.3)
     fig.autofmt_xdate()
@@ -159,14 +171,51 @@ def label_of(t, step):
     return s[:7] if step == "monthly" else s[:10] if step == "daily_mean" else s[:16].replace("T", " ") + " UTC"
 
 
+def filmstrip_indices(n_frames, n=6, keep=()):
+    """Up to n indices into a sequence of `n_frames`, evenly spaced, always including
+    the first and the last. Each index in `keep` (the frame of a minimum or a maximum)
+    replaces the nearest sample that is not an end or another kept frame, so a short
+    strip cannot drop the peak by landing between samples."""
+    n_frames = int(n_frames)
+    if n_frames <= 0:
+        return np.array([], dtype=int)
+    n = min(n_frames, max(1, int(n)))
+    if n_frames <= n:
+        return np.arange(n_frames)
+    idx = np.unique(np.linspace(0, n_frames - 1, n).round().astype(int))
+    protected = {0, n_frames - 1}
+    have = {int(i) for i in idx}
+    for raw in keep:
+        k = int(raw)
+        if k not in range(n_frames):
+            continue
+        if k in have:
+            protected.add(k)
+            continue
+        candidates = [i for i in have if i not in protected]
+        if not candidates:
+            continue
+        drop = min(candidates, key=lambda i: (abs(i - k), i))
+        have.remove(drop)
+        have.add(k)
+        protected.add(k)
+    return np.array(sorted(have), dtype=int)
+
+
 @locked
 def filmstrip_png(var, profile, stack, labels, lats, lons, west, step, n=6):
-    """Up to n frames side by side (evenly spaced), one colour scale: what the AI sees."""
+    """Up to n frames side by side, one colour scale: what the AI sees. Evenly spaced,
+    and always including the frame of the minimum and of the maximum."""
     plt = _plt()
     xs = data.plot_lons(lons, west)
     unit, conv, _ = data.display(var)
     vmin, vmax = frames_scale(var, stack)
-    idx = np.unique(np.linspace(0, len(labels) - 1, min(n, len(labels))).round().astype(int))
+    keep = []
+    if np.isfinite(stack).any():
+        span = int(np.prod(stack.shape[1:], dtype=int))
+        with np.errstate(invalid="ignore"):
+            keep = [int(np.nanargmax(stack)) // span, int(np.nanargmin(stack)) // span]
+    idx = filmstrip_indices(len(labels), n, keep)
     cols = min(3, len(idx))
     rows = int(np.ceil(len(idx) / cols))
     fig, axs = plt.subplots(rows, cols, figsize=(3.4 * cols, 2.9 * rows + 0.6), layout="constrained", squeeze=False)

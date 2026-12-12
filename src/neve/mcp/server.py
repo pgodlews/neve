@@ -30,8 +30,10 @@ from . import data, meter, render
 INSTRUCTIONS = f"""Névé ERA5: hourly ERA5 reanalysis, 0.25° global grid, 1979 onward, 18 surface
 variables, compressed with a guaranteed error bound per value, read straight from Hugging Face
 (only the 16x16-tile x day pieces a question needs; a tile-day holds all 24 hours).
-Start with list_coverage to see which months, variables and profiles are published.
-Variables (short names): t2m d2m skt sst (K), u10 v10 u100 v100 i10fg (m/s), msl sp (Pa),
+Start with list_coverage to see which months, variables and profiles are published: the upload
+is still in progress, so this list changes and a snapshot in a skill can be behind it.
+timeseries is one grid point; region_series is the area-weighted mean, minimum and maximum
+of a box over time. Variables (short names): t2m d2m skt sst (K), u10 v10 u100 v100 i10fg (m/s), msl sp (Pa),
 tcc (0-1), tp (m per hour), tcwv (kg/m2), ssrd (J/m2 per hour), cape (J/kg), sd (m w.e.),
 swh (m); derived ws10, ws100 (wind speed from u/v). Profiles: standard (default), fine
 (finer bounds, 2-3x the bytes) and compact (coarser, smallest).
@@ -256,6 +258,94 @@ def timeseries(var: str, lat: float, lon: float, start: str, end: str, profile: 
         "var": v, "units": data.units(v), "display_units": lab, "error_bound": eb,
         "grid_point": {"lat": glat, "lon": data.lon180(glon)}, "step": step, "stats": stats, "estimate": est,
         "values": shown, "values_note": None if shown is rows else f"every {len(rows) // len(shown)}th value shown; all in the CSV",
+    }, m, [img], [csv, png], prov=seen)
+
+
+def region_series(var: str, bbox: list[float], start: str, end: str, profile: str = "standard",
+                  step: str = "hourly", hour: int = 12, day_stride: int = 1,
+                  provisional: bool = False) -> list:
+    """Area-weighted mean of one variable over a box, and the minimum and maximum grid
+    point, at each step: a chart and a CSV, no animation. Use this for a region ("how
+    warm was France that week"). timeseries is one grid point; field_map is one hour.
+    bbox: [west, south, east, north]. step: hourly | 3h | 6h | daily (at `hour` UTC) |
+    daily_mean | monthly (mean; `day_stride` reads every Nth day). For daily_mean and
+    monthly the minimum and maximum are of that averaged field, not of a single hour.
+    Cost is the tiles the box touches times the days: the same as animate for those
+    days, without drawing a frame per step.
+    provisional: also read recent months that exist only as provisional ERA5T."""
+    v = data.short_name(var)
+    data.check_profile(profile)
+    lat, lon, _west = _box(bbox)
+    s, e = data.hour_range(start, end)
+    groups = data.step_times(s, e, step, hour, day_stride)
+    if len(groups) > 20000:
+        raise ValueError(f"{len(groups)} values: use a coarser step or a shorter period")
+    if not groups:
+        raise ValueError(f"no {step} value falls in {s} .. {e}")
+    est = data.enforce(data.estimate(v, profile, groups, lat, lon))
+    seen = set()
+    with _call() as m:
+        _preflight(v, profile, _months(groups), _root(), provisional)
+        stack, labels, lats, _lons = data.read_groups(v, profile, groups, lat, lon, _root(),
+                                                      provisional=provisional, seen=seen)
+    lab, conv, sc = data.display(v)
+    means = np.asarray(data.area_mean(stack, lats), np.float64)
+    with np.errstate(invalid="ignore"), warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        mins = np.nanmin(stack, axis=(1, 2)).astype(np.float64)
+        maxs = np.nanmax(stack, axis=(1, 2)).astype(np.float64)
+
+    def cell(x, nd):
+        x = float(x)
+        return None if not np.isfinite(x) else round(x, nd)
+
+    rows = [{"time": str(t)[:16], "mean": cell(mean, 4), "min": cell(lo, 4), "max": cell(hi, 4),
+             "mean_display": cell(conv(mean), 3), "min_display": cell(conv(lo), 3),
+             "max_display": cell(conv(hi), 3)}
+            for t, mean, lo, hi in zip(labels, means, mins, maxs)]
+    stem = _stem("region", v, bbox, str(s), str(e), profile, step, hour, day_stride)
+    csv = stem.with_suffix(".csv")
+    native = data.units(v).replace(" ", "_")
+    with open(csv, "w") as f:
+        f.write(f"time_utc,mean_{native},min_{native},max_{native},"
+                f"mean_{lab},min_{lab},max_{lab}\n")
+        for r in rows:
+            f.write(f"{r['time']},{r['mean']},{r['min']},{r['max']},"
+                    f"{r['mean_display']},{r['min_display']},{r['max_display']}\n")
+    ok = np.isfinite(means)
+    stats = {}
+    if ok.any():
+        imin, imax = int(np.nanargmin(means)), int(np.nanargmax(means))
+        stats = {"mean": _fmt(v, np.nanmean(means)),
+                 "min_mean": _fmt(v, means[imin]), "min_mean_time": rows[imin]["time"],
+                 "max_mean": _fmt(v, means[imax]), "max_mean_time": rows[imax]["time"]}
+    img = render.curve_png(
+        f"{data.long_name(v)} over {bbox} ({step})",
+        [r["time"] for r in rows],
+        [("area-weighted mean", conv(means), lab, "C0", 0),
+         ("minimum in the box", conv(mins), lab, "0.45", 0),
+         ("maximum in the box", conv(maxs), lab, "C3", 0)],
+        f"Mean is area-weighted (cos latitude). Min and max are grid points of each {step} field"
+        + (" (already a time mean)" if step in ("daily_mean", "monthly") else "")
+        + f". {render.note(v, profile)}.")
+    png = stem.with_suffix(".png")
+    png.write_bytes(img)
+    summary = (f"{data.long_name(v)} over {bbox}, {len(rows)} {step} values "
+               f"{rows[0]['time']} .. {rows[-1]['time']}"
+               + (f": area-weighted mean {stats['mean']} "
+                  f"(lowest mean {stats['min_mean']} at {stats['min_mean_time']}, "
+                  f"highest mean {stats['max_mean']} at {stats['max_mean_time']})" if stats
+                  else ": no data (land/sea mask?)")
+               + f". Each value within ±{data.bound(v, profile) * sc:g} {lab} of ERA5.")
+    shown = rows if len(rows) <= 400 else rows[:: int(np.ceil(len(rows) / 400))]
+    return _result(summary, {
+        "var": v, "units": data.units(v), "display_units": lab, "error_bound": data.bound(v, profile),
+        "bbox": bbox, "step": step, "stats": stats, "estimate": est,
+        "min": _where(v, stack, labels, lats, _lons, "min"),
+        "max": _where(v, stack, labels, lats, _lons, "max"),
+        "values": shown,
+        "values_note": None if shown is rows else f"every {len(rows) // len(shown)}th value shown; all in the CSV",
+        "mean_note": "area-weighted (cos latitude). min and max are the extreme grid points of that step's field",
     }, m, [img], [csv, png], prov=seen)
 
 
@@ -566,7 +656,8 @@ def _year_bars(v, ydisp, years, tmean, s, e, lab, profile):
     return render.png(fig)
 
 
-TOOLS = (list_coverage, timeseries, field_map, animate, storm_track, climatology, anomaly)
+TOOLS = (list_coverage, timeseries, region_series, field_map, animate, storm_track,
+        climatology, anomaly)
 
 
 def cancellable(fn):
@@ -580,8 +671,14 @@ def cancellable(fn):
         ev = threading.Event()
 
         def work():
+            from mcp.server.mcpserver.exceptions import ToolError
             _CANCEL.set(ev)
-            return fn(**kw)
+            try:
+                return fn(**kw)
+            except (ValueError, data.Cancelled) as exc:
+                # The model has to read this (what is not published, how to narrow a
+                # request). Any other exception stays a crash: its text is not sent on.
+                raise ToolError(str(exc)) from exc
         try:
             return await anyio.to_thread.run_sync(work, abandon_on_cancel=True)
         except anyio.get_cancelled_exc_class():

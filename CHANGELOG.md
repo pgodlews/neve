@@ -103,6 +103,10 @@ main pass is byte-identical to the published ones.
   from the dataset, with cost estimates and limits before any download, area-weighted
   box means, whole-circle and dateline boxes, and availability read from the dataset.
   The skill is in `skills/neve-era5/`.
+- `region_series`: the area-weighted mean and the extremes of a box over time, without
+  drawing an animation. A refused call returns the reason (what is not published, how to
+  narrow the request) instead of a generic tool failure. The animation strip keeps the
+  frame of the minimum and of the maximum.
 
 ### Building
 - Planner and combined passes: products are (variable, tier, format); `dispatch plan`

@@ -1,6 +1,6 @@
 ---
 name: neve-era5
-description: Answer questions about past weather and climate (1979 onward, anywhere on Earth) with ERA5 reanalysis from the Névé dataset on Hugging Face, through the neve-mcp tools - time series at a place, maps, animations, storm tracks, climatologies and anomalies - and report what each answer cost to download. Use for questions like "show how Hurricane Katrina evolved", "how unusual was August 2003 in Paris", "animate the Gulf Stream", "find a calm, dark winter week in the North Sea", or any request for historical hourly temperature, wind, gusts, pressure, sea-surface temperature, water vapour, solar radiation, CAPE, snow depth or wave height.
+description: Answer questions about past weather and climate (1979 onward, anywhere on Earth) with ERA5 reanalysis from the Névé dataset on Hugging Face, through the neve-mcp tools - time series at a place or over a region, maps, animations, storm tracks, climatologies and anomalies - and report what each answer cost to download. Use for questions like "show how Hurricane Katrina evolved", "how warm was France in August 2003", "how unusual was August 2003 in Paris", "animate the Gulf Stream", "find a calm, dark winter week in the North Sea", or any request for historical hourly temperature, wind, gusts, pressure, sea-surface temperature, water vapour, solar radiation, CAPE, snow depth or wave height.
 ---
 
 # Névé ERA5
@@ -13,15 +13,20 @@ surface variables of it from 1979 with a guaranteed error bound on every value, 
 
 ## Before answering
 
-1. Call `list_coverage` once: it reads what is published from the dataset itself (months,
-   and per profile the variables published, missing and still uploading). As of 12 December
-   2026: 1979-01 to 2026-08 for the standard and fine profiles of 15 variables; `tp` (rain),
-   `sp`, `tcc` and the compact profile are being built and work as soon as they are
-   published. A call for a month that is not published fails before downloading anything.
-   Months after final ERA5 (about 2-3 months behind real time, to about 5 days ago) exist
-   only as provisional ERA5T: `list_coverage` gives that range under `provisional`. Pass
-   `provisional=true` to timeseries, field_map, animate, storm_track or anomaly to read
-   them, and tell the user that values marked `provisional` in the result are preliminary.
+1. Call `list_coverage` once. It reads what is published from the dataset itself (months,
+   and per profile the variables published, missing and still uploading). The upload is
+   still in progress, so trust this call over the snapshot below: a request for a month
+   or variable that is not there yet fails before downloading anything, and the message
+   says what is missing. As of 12 December 2026 the final months run 1979-01 to 2026-08.
+   Standard and fine list all 18 variables; `sp` year-folders run 1979-1992, `tcc` and
+   `tp` 1979-1993, and the other variables of those profiles cover the full month range.
+   Compact lists all 18 variables and so far only 1979-1992 (`tp` through 1993). No
+   provisional ERA5T range was published at that check (`provisional` was null). Months
+   after final ERA5 (about 2-3 months behind real time, to about 5 days ago) exist only
+   as provisional ERA5T once they are uploaded: `list_coverage` gives that range under
+   `provisional`. Pass `provisional=true` to timeseries, region_series, field_map,
+   animate, storm_track or anomaly to read them, and tell the user that values marked
+   `provisional` in the result are preliminary.
 2. Pick the variable, a box or point, a period and a step (below).
 3. Report the answer with its units and error bound, the limits that apply, and the cost
    line (`cost_text`: MB from Hugging Face, requests, wall time, decode time).
@@ -41,14 +46,14 @@ surface variables of it from 1979 with a guaranteed error bound on every value, 
 | cape | convective available potential energy | J/kg | 10 | 1 |
 | sd | snow depth | m water equivalent | 0.1 mm | 0.01 mm |
 | swh | significant wave height | m | 0.05 | 0.01 |
-| tp | total precipitation, per hour (being built) | m (mm) | 0.1 mm | 0.01 mm |
-| sp | surface pressure (being built) | Pa (hPa) | 5 Pa | 1 Pa |
-| tcc | total cloud cover (being built) | 0-1 | 0.01 | 0.001 |
+| tp | total precipitation, per hour (uploading; early years so far) | m (mm) | 0.1 mm | 0.01 mm |
+| sp | surface pressure (uploading; early years so far) | Pa (hPa) | 5 Pa | 1 Pa |
+| tcc | total cloud cover (uploading; early years so far) | 0-1 | 0.01 | 0.001 |
 
 Use **standard** (default): its bounds are far below ERA5's own uncertainty. Use **fine**
 only to compare with ERA5 at its stored precision or for hourly differences; it costs
-2-3x the bytes. **compact** (coarser bounds, smallest) is being built; `list_coverage` gives
-every variable's bound in every profile.
+2-3x the bytes. **compact** (coarser bounds, smallest) is uploading and so far covers the
+early years only. `list_coverage` gives every variable's bound and years in every profile.
 
 ## Box, point and step
 
@@ -57,7 +62,9 @@ every variable's bound in every profile.
   `[-180, s, 180, n]` is the whole circle). At least 0.5° each way. Cost grows with the
   number of tiles it touches: keep it to the region of interest. Box means are
   area-weighted (cos latitude).
-- A point uses the nearest grid point (reported back).
+- A point uses the nearest grid point (`timeseries`, reported back). A region's mean
+  over time is `region_series`: area-weighted mean plus the minimum and maximum grid
+  point at each step, with a chart and no animation. `field_map` is one hour.
 - `step`: `hourly` (storms, a few days), `3h`/`6h`, `daily` (one hour a day, `hour` UTC),
   `daily_mean`, `monthly` (monthly mean, for years). A day costs the same whatever hours of it
   are used, so `daily_mean` costs the same as `daily`. `day_stride` N reads every Nth day
@@ -77,6 +84,7 @@ every variable's bound in every profile.
 |---|---|---|
 | `list_coverage` | what is published, units, bounds | ~0.2 MB, ~35 listing requests; cached 10 min |
 | `timeseries` | values at a point, chart and CSV | ~0.5-0.9 MB per variable-month |
+| `region_series` | area-weighted mean, min and max of a box over time; chart and CSV, no animation | same days and tiles as `animate`, without drawing every frame |
 | `field_map` | one hour over a box | ~0.3-1 MB |
 | `animate` | GIF/MP4 + 6-frame strip | ~0.2-0.5 MB per box-day |
 | `storm_track` | hourly msl minimum, nearby max gust, track map | two variables x box-days |
@@ -98,7 +106,8 @@ bytes; repeated calls reuse the on-disk cache (`cached_years` in the result).
   the same values. Treat implausible extremes as possible ERA5 errors, not weather.
 - `ssrd` is accumulated over the hour ending at the time stamp.
 - Times are UTC. Rain (`tp`), surface pressure (`sp`), cloud cover (`tcc`) and the compact
-  profile are available once `list_coverage` lists them.
+  profile are only partly uploaded. `list_coverage` says which years exist; do not assume
+  a later year is there.
 
 ## Examples
 
@@ -107,6 +116,7 @@ bytes; repeated calls reuse the on-disk cache (`cached_years` in the result).
   observed.
 - "Show the Gulf Stream" → `animate(sst, 2010-01-01, 2010-12-31, [-82, 25, -55, 45], step="daily")`
   or `step="monthly"` over several years.
+- "How warm was France in the first half of August 2003?" → `region_series(t2m, [-5, 42, 8, 51], 2003-08-01, 2003-08-15, step="daily_mean")`. That is the area-weighted mean and the warmest and coldest grid point each day. A point series is one city; a map is one hour.
 - "How unusual was August 2003 in Paris?" → `timeseries(t2m, 48.86, 2.35, ...)`, then
   `anomaly(t2m, 2003-08-01, 2003-08-31, "1979-2002", lat=48.86, lon=2.35)` and the same with a
   Europe `bbox`.
