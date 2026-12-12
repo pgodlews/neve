@@ -5,7 +5,7 @@ halves the stride, filling hours first, then latitudes, then longitudes. Each
 new point is predicted by interpolating between already-decoded points on BOTH
 sides (cubic where four are available, else linear, else extrapolation), so
 the prediction averages out quantisation noise instead of compounding it.
-Longitude wraps around the globe.
+Longitude wraps only when a blob spans the whole globe; production tiles do not wrap.
 
 Residuals are quantised SZ-style (x - pred, step 2e) and range-coded with
 contexts: (level, pass) x local roughness (gap between the two neighbours and

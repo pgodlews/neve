@@ -7,12 +7,13 @@ halves the stride, filling hours first, then latitudes, then longitudes. Each
 new point is predicted by interpolating between already-decoded points on BOTH
 sides (cubic where four are available, else linear, else extrapolation), so
 the prediction averages out quantisation noise instead of compounding it.
-Longitude wraps around the globe.
+Longitude wraps only when a blob spans the whole globe; production tiles do not wrap.
 
 Residuals are quantised SZ-style (x - pred, step 2e) and range-coded with
 contexts: (level, pass) x local roughness (gap between the two neighbours and
 between cubic and linear guesses, in steps). Per (level, pass) the coder keeps
-running errors of cubic and linear and uses the better one. Physical limits are
+running errors of the cubic, linear and continuity predictions and blends them,
+weighting each by 1 / error^2. Physical limits are
 handled as in ctx3.
 """
 import numpy as np
@@ -20,7 +21,7 @@ from numba import njit
 
 from .ctx import _bit, _shift_low, MASK32, ONE
 
-NL = 7                  # levels (stride 64 .. 1)
+NL = 7                  # level context slots; anchors every 16, so only 4 are used (8, 4, 2, 1)
 NP = 3                  # passes: hour, lat, lon
 NG = 10                 # roughness buckets
 NC = NL * NP * NG + 1   # + anchor context

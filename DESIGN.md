@@ -73,9 +73,10 @@ label, CPU architecture, numpy/numba versions. No hostnames.
 
 ## Known risks / open questions
 
-* Determinism across CPUs and numba/LLVM versions is untested (the reviewer's
-  open point); the cross-check is meant to catch it, but a mismatch would mean
-  decoders on other machines could produce different bits (still within bound?).
+* Determinism across CPUs: since measured. Builds and decodes are bit-identical on
+  Apple arm64, AMD and Intel x86-64 and NVIDIA Jetson arm64, and the production
+  cross-check matched 21 of 21 twice-built months (exp/EDGE.md). New numba/LLVM
+  versions still need the cross-check before they are used for production.
 * One January week of benchmarks; a 12-month validation (one week per month) is
   planned before the long run.
 * ERA5 holds tiny negative values from its 16-bit packing; `safe.py` clamps

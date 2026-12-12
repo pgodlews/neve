@@ -128,7 +128,12 @@ def _ebmap_dec(b):
 
 
 def _limits32(lo, hi):
-    """float32 limits rounded inward, so clipping never steps outside [lo, hi]."""
+    """float32 limits, meant to be rounded inward so clipping never steps outside [lo, hi].
+
+    Under NumPy 2 the comparisons below run in float32, so no inward step is taken: the
+    limits are float32(lo) and float32(hi). The limits used in production (0, 1, inf) are
+    exact in float32, so this changes nothing there. Kept as is: changing it would change
+    encoded bytes for other limits (FORMAT.md describes this behaviour)."""
     lo32 = np.float32(lo) if np.isfinite(lo) else np.float32(-np.inf)
     hi32 = np.float32(hi) if np.isfinite(hi) else np.float32(np.inf)
     if np.isfinite(lo) and lo32 < lo:

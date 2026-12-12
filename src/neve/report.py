@@ -44,8 +44,7 @@ def main():
     L.append(f"# ERA5 compression benchmark: pick and mix\n")
     L.append(f"Global 0.25° grid (721 × 1440), hourly, {len(days)} days from 20 January 2025, "
              f"coded in 24-hour chunks so any single day can be decoded alone. Sizes are bits per value "
-             f"(per grid point per hour). For comparison: float32 is 32, ERA5's own 16-bit packing is 16, "
-             f"and CEDA's files work out at about 14.\n")
+             f"(per grid point per hour). For comparison: float32 is 32, ERA5's own 16-bit packing is 16.\n")
     L.append("Every number below comes from decoding and checking every value. A codec is listed only "
              "if it kept the bound exactly (no float32 rounding allowance) at every point on every day. Rows "
              "from early runs that did not record the strict check are left out, as are codec/tier pairs "

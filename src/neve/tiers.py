@@ -47,7 +47,8 @@ def label(var, eb):
         return f"{eb*1000:g} mm w.e."
     return f"{eb:g} {UNITS[var]}"
 
-# Physical constraints a decoded field should keep (checked, not enforced).
+# Physical limits: enforced when encoding (build.limits passes them to safe.compress,
+# which applies them in the predictor and clamps), and checked by the benchmark.
 NONNEG = {"tp", "sd", "tcc", "tcwv", "ssrd", "cape", "swh", "i10fg"}
 UNIT_INTERVAL = {"tcc"}
 

@@ -1,4 +1,4 @@
-"""Experimental rain encoding that keeps the rain total: a wet/dry map plus one
+"""Rain encoding (used for all published rain) that keeps the rain total: a wet/dry map plus one
 correction value per tile.
 
 Why: under an error bound eb, drizzle (0 < x <= eb) may decode as exactly 0. Every

@@ -21,9 +21,13 @@ compressed with a guaranteed error bound at every point and hour.** 18 surface v
 three precision profiles (compact, standard, fine), from about 0.25 TB to 2.5 TB for the
 whole record instead of tens of terabytes.
 
-> **Status: pilot.** This repository currently holds a pilot month (January 2025) of the
-> variables whose format is settled. The full record and the remaining variables (cloud
-> cover, surface pressure, rain) follow with version 1. Nothing here is final yet.
+> **Status (12 December 2026): version 1, upload in progress.** Published so far: 15 of the
+> 18 variables in the standard and fine profiles, month by month from January 1979 (1979 to
+> early 1994 at the time of writing; the rest of the record, to August 2026, follows over the
+> next days). Still to come: rain (`tp`), surface pressure (`sp`) and cloud cover (`tcc`),
+> and the compact profile. A month appears only once every one of its files has been built,
+> decoded and checked; published files do not change within version 1 (see "Provenance and
+> versioning").
 
 A *névé* is snow that has been compressed but has not yet turned to ice: smaller, still
 recognisably snow, not the original. That is what this dataset is: not lossless, but never
@@ -35,7 +39,7 @@ further from ERA5 than it says.
 |---|---|
 | Source | ERA5 hourly single levels (ECMWF / Copernicus Climate Change Service), read from Google's ARCO-ERA5 store |
 | Grid | 0.25° regular latitude-longitude, 721 x 1440, 90° N to 90° S, 0° to 359.75° E |
-| Time | hourly, 1979-01-01 onwards, updated daily (recent days are ERA5T, see below) |
+| Time | hourly, from 1979-01-01; the record runs to August 2026, later months will be added as ERA5 is released |
 | Variables | 18 surface variables, listed below |
 | Format | month files (one variable, one precision, one month), read tile by tile; see "Reading" |
 
@@ -71,13 +75,14 @@ tiers yourself (say, temperature from fine and wind from compact).
 | `cape` | convective_available_potential_energy | ±50 J/kg | ±10 J/kg | ±1 J/kg |
 | `swh` | significant_height_of_combined_wind_waves_and_swell | ±0.1 m | ±0.05 m | ±0.01 m |
 
-| Profile | Per year | 1979-2025 | Good for |
-|---|---|---|---|
-| compact | about 5 GB | about 0.25 TB | maps, dashboards, small devices, quick-look climatology, ML prototyping |
-| standard | about 21 GB | about 1.0 TB | most research and ML training |
-| fine | about 54 GB | about 2.5 TB | when you need values close to ERA5 as distributed |
+| Profile | Per year, 15 variables (measured) | Per year, all 18 (estimated) | 1979-2026, all 18 | Good for |
+|---|---|---|---|---|
+| compact | not built yet | about 5 GB | about 0.25 TB | maps, dashboards, small devices, quick-look climatology, ML prototyping |
+| standard | 16.5 GB | about 21 GB | about 1.0 TB | most research and ML training |
+| fine | 44.4 GB | about 54 GB | about 2.5 TB | when you need values close to ERA5 as distributed |
 
-Sizes are estimated from January 2025 times twelve; seasons differ somewhat. For scale,
+Measured sizes are the published files for 1980 and 1990 (they agree within 1 %). Estimates
+for all 18 variables, and for compact, scale up January 2025. For scale,
 ERA5's own ensemble spread for 2 m temperature is typically about 0.3 K: the standard
 bound (0.1 K) is well inside the uncertainty of ERA5 itself.
 
@@ -129,11 +134,11 @@ reached 12.6 to 17.0 K, with a root-mean-square error of about 1.1 K.
 ## Reading
 
 ```python
-import neve                     # pip install neve
+import neve                     # pip install "neve[fast]"
 
 ds = neve.open_dataset(
     "era5",
-    profile="standard",         # compact | standard | fine
+    profile="standard",         # standard | fine (compact: coming)
     variables=["2m_temperature", "mean_sea_level_pressure"],
     start="2020-01-01",
     end="2020-01-31",           # inclusive; a date means the whole day

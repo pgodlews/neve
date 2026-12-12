@@ -118,7 +118,7 @@ local float16 files and train from those.
 | `src/neve/hier2.py` | `hier` plus a continuity candidate: each new point is also predicted from the same point an hour (or level-step) earlier, moved by how its neighbours changed. The best codec overall. |
 | `src/neve/varbound.py` | `hier2` with a value-dependent bound: rules like "0.1 K between 269.15 and 277.15 K, 1 K elsewhere", guaranteed point by point. |
 | `src/neve/safe.py` | **Use this.** The container for our codecs: input checks, exact storage of extreme values, float32 margin, stored masks and bound maps, header with checksum. The raw codec modules assume clean input. |
-| `src/neve/wetdry.py` | Experimental rain encoding that keeps the rain total: a wet/dry map plus one correction value per tile (see "Rain totals" below). |
+| `src/neve/wetdry.py` | Rain encoding that keeps the rain total: a wet/dry map plus one correction value per tile (see "Rain totals" below). |
 | `src/neve/regions.py` | Box, circle/ellipse and polygon masks on the grid, for precision by place. |
 | `src/neve/bench.py` | Runs codecs × tiers over 24-hour chunks in parallel, verifies, writes one CSV per (variable, day). |
 | `src/neve/report.py` | Turns the CSVs into the pick-and-mix tables in `REPORT.md`. |
@@ -212,10 +212,11 @@ negative value.
   climate totals, or training on rain climatology.
 * **The published profiles store rain with the wet/dry map**: tier 2 in compact
   and standard, tier 4 in fine.
-* **`wetdry.py`** (experimental) stores which cells are wet, so dry cells decode
+* **`wetdry.py`** stores which cells are wet, so dry cells decode
   exactly dry and wet cells never decode dry: rain occurrence matches ERA5 exactly.
   Wet cells that still decode as 0 get one per-tile value that gives back the tile's
-  missing rain, kept within the bound. The map costs about 0.25 bits per value. ERA5
+  missing rain, kept within the bound. The map costs about 0.13 bits per value with the context coder
+  production uses (`ctxmask.py`; 0.25 with packbits and zstd). ERA5
   stores dry as 0 on some days and as -1.9e-9 m (a packing offset) on others; both
   count as dry.
 

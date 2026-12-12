@@ -67,7 +67,16 @@ values.
 |---|---|---|---|---|
 | Mac (reference) | Apple M5 Max (arm64) | macOS, 3.14 | - | 8.3 min, 10 processes |
 | Mini PC | AMD Ryzen 7 H 255 (x86-64) | Linux, 3.13 | 1,612 of 1,612 | 21 min, 12 processes, niced |
-| Server | Intel (x86-64) | Linux, 3.13 | see the trial (dispatcher cross-check) | |
+| Cloud VM | Intel Xeon, Cascade Lake (x86-64) | Linux, 3.12 | production cross-check: see below | |
 | Jetson AGX Orin | Arm Cortex-A78AE (aarch64) | Linux, 3.13 | 1,612 of 1,612; all 52 files byte-identical | 42 min, 10 processes, niced |
 
 All machines run numba 0.68.1 and numpy 2.5.5.
+
+## Production cross-checks (to 12 December 2026)
+
+The production dispatcher builds a share of months twice, on different workers, and
+compares a hash over every (variable, tier, day) of the source, encoded and decoded
+SHA-256. By 12 December 2026, 21 months had been built twice: **21 of 21 matched exactly**,
+0 mismatches. The pairs covered Intel Xeon Cascade Lake against AMD EPYC Milan (4 months),
+Apple arm64 against both, and several other x86-64 machines, so encoding and decoding are
+bit-identical across Intel, AMD and Apple CPUs.

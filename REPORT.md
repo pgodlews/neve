@@ -1,8 +1,8 @@
 # ERA5 compression benchmark: pick and mix
 
-Global 0.25° grid (721 × 1440), hourly, 7 days from 20 January 2025, coded in 24-hour chunks so any single day can be decoded alone. Sizes are bits per value (per grid point per hour). For comparison: float32 is 32, ERA5's own 16-bit packing is 16, and CEDA's files work out at about 14.
+Global 0.25° grid (721 × 1440), hourly, 7 days from 20 January 2025, coded in 24-hour chunks so any single day can be decoded alone. Sizes are bits per value (per grid point per hour). For comparison: float32 is 32, ERA5's own 16-bit packing is 16.
 
-Every number below comes from decoding and checking every value. A codec is listed only if it kept the bound at every point on every day, allowing for float32 rounding (at most half a float32 step on top of the bound). Our codecs go further: they keep the bound exactly, with no rounding allowance (see 'Strict bound' below).
+Every number below comes from decoding and checking every value. A codec is listed only if it kept the bound exactly (no float32 rounding allowance) at every point on every day. Rows from early runs that did not record the strict check are left out, as are codec/tier pairs that missed the strict bound on any day (see 'Strict bound' below for how often each did).
 
 ## Best codec per variable and tier
 
