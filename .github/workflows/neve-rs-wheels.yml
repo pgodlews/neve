@@ -63,7 +63,10 @@ jobs:
           python - <<'EOF'
           import glob, sys, zipfile
           (w,) = glob.glob("rust/neve-py/dist/*.whl")
-          assert w.endswith("-cp311-abi3-${{ matrix.tag }}.whl"), w
+          # the platform part may list several equivalent tags joined by "."
+          # (maturin: manylinux2014_x86_64.manylinux_2_17_x86_64)
+          py, abi, plat = w[:-len(".whl")].rsplit("-", 3)[1:]
+          assert (py, abi) == ("cp311", "abi3") and "${{ matrix.tag }}" in plat.split("."), w
           names = zipfile.ZipFile(w).namelist()
           lic = [n for n in names if n.endswith(".dist-info/licenses/LICENSE-THIRD-PARTY.txt")]
           assert lic and any(n.endswith(".dist-info/licenses/LICENSE") for n in names), names
