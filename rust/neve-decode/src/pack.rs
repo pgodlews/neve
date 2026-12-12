@@ -120,6 +120,16 @@ fn read_at(f: &File, mut off: u64, mut buf: &mut [u8]) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Other targets (wasm32-unknown-unknown has no file system: `File::open` fails there,
+/// so this only has to compile). Seek + read is not safe for concurrent readers.
+#[cfg(not(any(unix, windows)))]
+fn read_at(f: &File, off: u64, buf: &mut [u8]) -> std::io::Result<()> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = f;
+    f.seek(SeekFrom::Start(off))?;
+    f.read_exact(buf)
+}
+
 pub struct Pack {
     pub path: PathBuf,
     file: File,

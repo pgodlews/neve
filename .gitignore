@@ -4,3 +4,4 @@ __pycache__/
 results/*.parquet
 rust/neve-py/python/neve_rs/*.so
 rust/neve-py/python/neve_rs/*.pyd
+rust/*/target/

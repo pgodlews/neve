@@ -10,6 +10,13 @@ decoder's, and every blob's decoded-value digest is checked by default.
 Dependencies: `zstd`, `serde_json` (pack headers, manifests), `clap` (CLI). CRC-32,
 SHA-256 and BLAKE2b are implemented in `src/hash.rs` with test vectors. No `unsafe`.
 
+Cargo features: `zstd-c` (default: the C zstd library through `zstd-sys`), `cli`
+(default: the `neve-decode` binary, pulls in `clap`) and `zstd-pure` (a pure-Rust zstd
+decoder, `ruzstd`). The WebAssembly build ([`../neve-wasm`](../neve-wasm)) uses
+`default-features = false, features = ["zstd-pure"]`: no C toolchain, no `clap`. The
+fixture test passes with either backend:
+`cargo test --release --no-default-features --features zstd-pure`.
+
 ## Build
 
 ```sh

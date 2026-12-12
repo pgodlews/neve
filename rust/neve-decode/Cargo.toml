@@ -13,11 +13,22 @@ path = "src/lib.rs"
 [[bin]]
 name = "neve-decode"
 path = "src/bin/neve-decode.rs"
+required-features = ["cli"]
+
+[features]
+# Native default: C zstd (zstd-sys) and the CLI. The WebAssembly build (rust/neve-wasm)
+# uses `default-features = false, features = ["zstd-pure"]`: a pure-Rust zstd decoder
+# and no clap.
+default = ["cli", "zstd-c"]
+cli = ["dep:clap", "zstd-c"]
+zstd-c = ["dep:zstd"]
+zstd-pure = ["dep:ruzstd"]
 
 [dependencies]
-zstd = { version = "0.13", default-features = false }
+zstd = { version = "0.13", default-features = false, optional = true }
+ruzstd = { version = "0.9", optional = true }
 serde_json = "1"
-clap = { version = "4", features = ["derive"] }
+clap = { version = "4", features = ["derive"], optional = true }
 
 [profile.release]
 opt-level = 3

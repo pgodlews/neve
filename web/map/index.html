@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Névé ERA5 map</title>
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<link rel="stylesheet" href="style.css">
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+</head>
+<body>
+<div id="map"></div>
+<div id="panel">
+  <h1>Névé ERA5</h1>
+  <div class="row">
+    <select id="var" title="Variable"></select>
+  </div>
+  <div class="row">
+    <label>Profile <select id="profile">
+      <option value="standard">standard</option>
+      <option value="fine">fine</option>
+    </select></label>
+  </div>
+  <div class="row">
+    <select id="year" title="Year"></select>
+    <select id="month" title="Month (published months only)"></select>
+    <select id="day" title="Day"></select>
+    <button id="prev-day" title="Previous day">&lsaquo;</button>
+    <button id="next-day" title="Next day">&rsaquo;</button>
+  </div>
+  <div class="row">
+    <input id="hour" type="range" min="0" max="23" step="1" value="12" title="Hour (UTC)">
+    <span id="hour-label">12:00 UTC</span>
+    <button id="play">Play</button>
+  </div>
+  <div id="legend">
+    <div id="legend-title"></div>
+    <canvas id="legend-bar" width="256" height="12"></canvas>
+    <div class="ticks"><span id="legend-lo"></span><span id="legend-mid"></span><span id="legend-hi"></span></div>
+    <div id="legend-bound" class="dim"></div>
+  </div>
+  <div class="row small">
+    <label>min <input id="rmin" type="number" step="any"></label>
+    <label>max <input id="rmax" type="number" step="any"></label>
+    <button id="fit" title="Fit the colour range to the loaded values (1st-99th percentile)">fit</button>
+    <button id="reset-range">reset</button>
+  </div>
+  <div class="row small">
+    <label>opacity <input id="opacity" type="range" min="0" max="1" step="0.05" value="0.75"></label>
+  </div>
+  <div id="error" hidden></div>
+  <div id="status" class="dim"></div>
+  <div class="dim small">Click the map for the value at a grid point.</div>
+</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

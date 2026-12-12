@@ -141,9 +141,53 @@ pub fn parse(blob: &[u8]) -> Result<(Header, Sections<'_>)> {
     ))
 }
 
+#[cfg(feature = "zstd-c")]
 fn zstd_dec(b: &[u8]) -> Result<Vec<u8>> {
     zstd::stream::decode_all(b).map_err(|e| Error::Format(format!("zstd: {e}")))
 }
+
+/// Pure-Rust zstd (feature `zstd-pure`, for WebAssembly): every frame of `b`, skippable
+/// frames skipped, content checksums checked when the frame carries one.
+#[cfg(all(feature = "zstd-pure", not(feature = "zstd-c")))]
+fn zstd_dec(b: &[u8]) -> Result<Vec<u8>> {
+    use ruzstd::decoding::errors::{FrameDecoderError, ReadFrameHeaderError};
+    use ruzstd::decoding::{BlockDecodingStrategy, FrameDecoder};
+    use std::io::Read;
+    let fmt = |e: &dyn std::fmt::Display| Error::Format(format!("zstd: {e}"));
+    let mut input = b;
+    let mut out = Vec::new();
+    let mut dec = FrameDecoder::new();
+    while !input.is_empty() {
+        match dec.reset(&mut input) {
+            Ok(()) => {}
+            Err(FrameDecoderError::ReadFrameHeaderError(ReadFrameHeaderError::SkipFrame {
+                length,
+                ..
+            })) => {
+                input = input
+                    .get(length as usize..)
+                    .ok_or_else(|| Error::Format("zstd: truncated skippable frame".into()))?;
+                continue;
+            }
+            Err(e) => return Err(fmt(&e)),
+        }
+        dec.decode_blocks(&mut input, BlockDecodingStrategy::All)
+            .map_err(|e| fmt(&e))?;
+        if !dec.is_finished() {
+            return Err(Error::Format("zstd: truncated frame".into()));
+        }
+        dec.read_to_end(&mut out).map_err(|e| fmt(&e))?;
+        if let (Some(want), Some(got)) = (dec.get_checksum_from_data(), dec.get_calculated_checksum()) {
+            if want != got {
+                return Err(Error::Integrity("zstd: content checksum mismatch".into()));
+            }
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(not(any(feature = "zstd-c", feature = "zstd-pure")))]
+compile_error!("neve-decode needs a zstd backend: feature `zstd-c` (default) or `zstd-pure`");
 
 /// Missing-value mask: b"" none, b"\x01" all, b"\x02" + ctxmask stream, else a zstd
 /// frame of per-hour packbits rows XOR-ed with the previous row.
