@@ -126,7 +126,10 @@ def _interp(a, b, c, d, has_a, has_c, has_d):
 
 
 @njit(cache=True)
-def _run(x, mask, enc, buf, eb, lo, hi, per, S):
+def _run(x, mask, enc, buf, eb, lo, hi, per, S, continuity=True, adaptive=True, contexts=2):
+    # Non-default arguments are internal controls for exp/hier2_ablation.py.
+    # They never appear in the file format. Only the defaults produce hier2.
+    # Contexts: 0 pooled, 1 level/pass, 2 standard, 3 omit continuity in g.
     T, Y, X = x.shape
     step = 2.0 * eb
     pf = np.full(NPROB, ONE // 2, np.int64)
@@ -142,7 +145,7 @@ def _run(x, mask, enc, buf, eb, lo, hi, per, S):
     # decayed running |err| per (level, pass) for: cubic, linear, continuity
     E = np.full((NL * NP, 3), 1e-3, np.float64)
     # anchors: raster order on the coarse grid, Lorenzo on anchors
-    anc = NC - 1
+    anc = NC - 1 if contexts else 0
     for t in range(0, T, S):
         for y in range(0, Y, S):
             for xx in range(0, X, S):
@@ -229,17 +232,21 @@ def _run(x, mask, enc, buf, eb, lo, hi, per, S):
                             ntc = 3
                         w0 = 1.0 / (E[li, 0] * E[li, 0])
                         w1 = 1.0 / (E[li, 1] * E[li, 1])
+                        if not adaptive:
+                            w0 = w1 = 1.0
                         pred = w0 * cub + w1 * lin
                         ws = w0 + w1
-                        if ntc == 3:
-                            w2 = 1.0 / (E[li, 2] * E[li, 2])
+                        if ntc == 3 and continuity:
+                            w2 = 1.0 / (E[li, 2] * E[li, 2]) if adaptive else 1.0
                             pred += w2 * tc
                             ws += w2
                         pred /= ws
                         g = (abs(b - c) * 0.5 + abs(cub - lin) * 2.0) / step if has_c else abs(cub - lin) / step + 1.0
-                        if ntc == 3:
+                        # Keep the disagreement signal independent of whether
+                        # continuity contributes to the prediction.
+                        if ntc == 3 and contexts != 3:
                             g = 0.5 * g + abs(tc - cub) / step
-                        cc = li * NG + _gb(g)
+                        cc = li * NG + _gb(g) if contexts >= 2 else (li if contexts else 0)
                         v = _code_point(x, mask, enc, st, buf, pf, ps, t, y, xx, pred, cc, eb, step, lo, hi)
                         if not mask[t, y, xx]:
                             E[li, 0] = 0.98 * E[li, 0] + 0.02 * abs(v - cub) + 1e-12

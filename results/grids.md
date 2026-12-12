@@ -10,6 +10,8 @@ sample, field and tolerance. Several cases share the same source values.
 The counts do not estimate a probability of winning on new datasets.
 
 The [working paper](../paper/hier2.md) describes the algorithm and research question.
+The [component experiments](hier2_ablation.md) test which parts of hier2
+account for these results and report 60 additional cases.
 
 ## Size and accuracy
 

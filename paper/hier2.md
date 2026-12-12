@@ -16,10 +16,14 @@ a contiguous sample. Across 72 combinations of field, sample and absolute
 error tolerance from ocean reanalysis and fluid simulations, this procedure
 chose the smaller layout in 63 cases and used 0.46% more bytes in aggregate
 than an exhaustive choice. It used 6.9% fewer bytes in aggregate than
-selecting the smallest valid competitor for each case. All finite
-reconstructions met their bounds. In a preliminary CPU measurement the
-decoder was 6.8 times slower than default SZ3. The strongest evidence for
-use is therefore in storage-sensitive applications with persistent grids.
+selecting the smallest valid competitor for each case. A follow-up on
+60 cases from separate windows of the ocean and mixing data found a 14.5%
+aggregate reduction. Removing continuity increased
+ocean bytes by 22.7% in that follow-up. Removing local roughness from
+the coding model increased mixing bytes by 18.7% with identical
+reconstructions. All hier2 reconstructions met their bounds. In a
+preliminary CPU measurement the decoder was 6.8 times slower than
+default SZ3.
 
 ## 1. Research question
 
@@ -37,8 +41,9 @@ explores choices of interpolation order, dimension and spline, and
 adapts prediction to climate fields. The question here concerns the
 interaction of a specific continuity estimate, adaptive residual coding
 and the choice between independent planes and joint prediction. The
-experiments isolate the layout decision. They do not establish priority
-for individual predictor components.
+experiments isolate the layout decision and test the effect of changing
+one component at a time within fixed layouts. They do not establish priority for individual
+predictor components.
 
 ## 2. Algorithm
 
@@ -140,21 +145,63 @@ It describes a single run under concurrent load. All four size losses were
 on one velocity component. The [case data](../results/grids.csv) retain
 these losses and the results for both fixed layouts.
 
-## 4. Interpretation and limits
+## 4. Component experiments and follow-up
 
-The automatic layout saved 8.5% against always using a stack and 1.7%
-against always using independent planes. Its worst individual selection
+We crossed three binary choices. We included or omitted the continuity
+estimate in prediction, used adaptive or equal weights, and either
+conditioned the residual model on the full context or pooled its probability
+estimates across locations, scales and passes. With prediction held fixed,
+pooling must leave every reconstructed value unchanged. Two additional
+controls isolated the effect of removing the roughness classes and of
+removing the continuity estimate from both prediction and roughness.
+In all comparisons the layout was fixed to the one chosen by full hier2.
+
+We repeated the measurements on two different ocean regions and depth
+levels, a separate year of the native ocean subset, and later frames from
+the same radiative mixing trajectories. These data were selected after the
+original evaluation. The 60 additional cases contain no convection fields.
+Full hier2 was smaller than the best valid competing output in 58 cases,
+using 6,124,839 bytes versus 7,159,743. Eleven SPERR outputs exceeded their
+bounds and one HPEZ plane-wise run failed. Requiring every competitor to
+succeed leaves 47 wins in 48 cases.
+
+| Change relative to full hier2 | Ocean, original | Ocean, follow-up | Mixing, original | Mixing, follow-up |
+|---|---:|---:|---:|---:|
+| Omit continuity in prediction and coding | +18.0% | +22.7% | −0.6% | −0.7% |
+| Use equal weights | +5.2% | +6.5% | +4.5% | +4.5% |
+| Omit roughness classes | +3.5% | +4.2% | +18.6% | +18.7% |
+
+Each entry is the change in aggregate bytes for that group. In the
+follow-up, removing continuity from prediction alone increased ocean
+bytes by 14.1%. The larger effect from removing both uses suggests the
+disagreement between the continuity and cubic estimates helps the coder
+as well as the predictor. For mixing, the selector chose independent
+planes in 30 of 36 follow-up cases, making continuity unavailable in those
+cases. The benefit from roughness classes remained substantial even with
+equal predictor weights and no continuity contribution to the prediction.
+Changing only the contexts left decoded values bit-identical.
+
+The [experimental record](../results/hier2_ablation.md) includes the
+control definitions, sources, sample windows and all measurements. The
+two CPU architectures produced identical result files, including payload
+and reconstruction hashes, for all 2,040 component measurements.
+
+## 5. Interpretation and limits
+
+On the original samples the automatic layout saved 8.5% against always
+using a stack and 1.7% against always using independent planes. Its worst individual selection
 cost was 20.4%. In this sample, the practical value of selection is that a
 single configuration handled both persistent ocean fields and rapidly
 changing fluid simulations. The advantage over the better fixed layout
 in the aggregate was modest.
 
-The 72 cases reuse fields at several tolerances. The native ocean subset
+Both rounds reuse fields at several tolerances. The native ocean subset
 spans just 12 × 12 cells. A broader study should hold out entire regions,
 seasons and simulation families, measure variability by independent
 trajectory, and compare with domain-specific compressors on identical
-chunks. Independent ablations of the continuity estimate, blending and
-residual contexts are needed to identify which components account for
-the savings. Repeated measurements of speed, peak memory and partial reads,
+chunks. The component experiments test which choices help within
+hier2. Testing the same coding model with unrelated predictors would
+clarify whether these benefits transfer. Repeated measurements of speed,
+peak memory and partial reads,
 and tests of derived quantities such as gradients, kinetic energy and
 threshold exceedances, would establish the practical trade-offs.

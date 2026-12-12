@@ -65,34 +65,34 @@ def fetch(cache, name, url, byte_range=None):
     return path
 
 
-def ocean(cache):
+def ocean(cache, *, windows=(("atlantic_0m", 0, 416, 380), ("pacific_541m", 5, 240, 80))):
     # 2023-09-01 to 2023-09-08 in the pinned quarter-degree regridding.
     for v, bounds in [("thetao", (.1, .05, .01)), ("so", (.05, .01, .005)), ("uo", (.05, .01, .005))]:
         p = fetch(cache, v+".bin", OCEAN + v + "/1400.0.0.0")
         a = np.frombuffer(numcodecs.blosc.decompress(p.read_bytes()), "<f4").reshape(8, 6, 680, 1440)
-        yield "atlantic_0m", v, a[:, 0, 416:544, 380:636].copy(), bounds
-        yield "pacific_541m", v, a[:, 5, 240:368, 80:336].copy(), bounds
+        for label, level, y, x in windows:
+            yield label, v, a[:, level, y:y+128, x:x+256].copy(), bounds
 
 
-def native(cache):
+def native(cache, *, start=11200):
     with h5py.File(fetch(cache, "glorys.nc", NATIVE)) as h:
         v = h["thetao"]
         for depth in (0, 24):
-            packed = v[11200:11264, depth]
+            packed = v[start:start+64, depth]
             x = packed * v.attrs["scale_factor"] + v.attrs["add_offset"]
             x[packed == v.attrs["_FillValue"]] = np.nan
             yield f"grand_bank_level{depth}", "thetao", x.astype(np.float32), (.1, .05, .01)
 
 
-def physics(cache):
+def physics(cache, *, start=40):
     for cooling in ("0.10", "0.56", "1.00"):
         p = fetch(cache, f"well-{cooling}.h5", WELL + f"turbulent_radiative_layer_tcool_{cooling}.hdf5")
         with h5py.File(p) as h:
             for v in ("density", "pressure", "vx", "vy"):
                 if v.startswith("v"):
-                    x = h["t1_fields/velocity"][0, 40:64, ..., int(v == "vy")]
+                    x = h["t1_fields/velocity"][0, start:start+24, ..., int(v == "vy")]
                 else:
-                    x = h["t0_fields/"+v][0, 40:64]
+                    x = h["t0_fields/"+v][0, start:start+24]
                 yield "well_"+cooling, v, x, [float(np.ptp(x))*k for k in (.01, .001, .0001)]
 
 
@@ -108,6 +108,14 @@ def convection(cache):
         for i, v in enumerate(("vx", "vy") if channels == 2 else (field,)):
             x = frames[..., i].copy()
             yield "convection", v, x, [float(np.ptp(x))*k for k in (.01, .001, .0001)]
+
+
+def validation(cache):
+    """Non-overlapping spatial or time windows from the same public files."""
+    windows = (("south_atlantic_47m", 1, 144, 520), ("indian_222m", 3, 220, 980))
+    yield from ocean(cache, windows=windows)
+    yield from native(cache, start=4383)
+    yield from physics(cache, start=72)
 
 
 def hpez(x, eb, command, slices):
@@ -177,7 +185,7 @@ def summarize(path):
     if sizes["hier2-auto"].isna().any() or len(sizes) != len(rows[rows.codec == "hier2-auto"]):
         raise ValueError("missing or failed automatic case")
     print("Sample                  Wins    Total saving   Median saving   Layout matches")
-    for label, prefix in [("Native GLORYS12", "grand_bank"), ("Regridded GLORYS12", ("atlantic", "pacific")),
+    for label, prefix in [("Native GLORYS12", "grand_bank"), ("Regridded GLORYS12", ("atlantic", "pacific", "south_atlantic", "indian")),
                           ("Turbulent mixing", "well_"), ("Convection", "convection"), ("Combined", "")]:
         group = sizes[sizes.index.get_level_values("sample").str.startswith(prefix)]
         if group.empty:
@@ -200,8 +208,11 @@ def main():
     p.add_argument("--qoz", type=pathlib.Path, help="optional path to the HPEZ qoz executable")
     p.add_argument("--backend", choices=("rust", "numba"), default="rust")
     sources = dict(ocean=ocean, physics=physics, native=native, convection=convection)
-    p.add_argument("--data", nargs="+", choices=list(sources), default=list(sources))
+    p.add_argument("--data", nargs="+", choices=[*sources, "validation"], default=list(sources))
     args = p.parse_args()
+    if "validation" in args.data and len(args.data) > 1:
+        p.error("run validation separately because it reuses field names")
+    sources["validation"] = validation
     args.cache.mkdir(parents=True, exist_ok=True)
     methods = ["hier2-auto", "hier2-stack", "hier2-slices", "sz3", "sz3-xyt",
                "sz3-lr", "sz3-interp", "sz3-2d", "zfp", "sperr"]
