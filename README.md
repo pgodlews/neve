@@ -9,6 +9,20 @@ benchmark tells you which codec stores it smallest.
 
 Every result is verified by decoding and checking every value against its bound.
 
+The dataset built with it, [`pgodlews/neve-era5`](https://huggingface.co/datasets/pgodlews/neve-era5)
+on Hugging Face, holds hourly ERA5 surface weather from 1979 on the full 0.25° grid. In
+this repository:
+
+* `neve` (Python): `open_dataset` (xarray), `neve.training` (PyTorch), the reference
+  encoder and decoder, and the production pipeline that built the dataset.
+* `neve-rs` (Rust, [`rust/`](https://github.com/pgodlews/neve/tree/main/rust)): an encoder and a multi-threaded decoder, byte- and
+  bit-identical to the Python ones; `pip install "neve[fast]"`.
+* A clean-room C decoder ([`c/neve-decode`](https://github.com/pgodlews/neve/tree/main/c/neve-decode)), and a WebAssembly decoder
+  behind the [browser map](https://pgodlews.github.io/neve/map/).
+* `neve-mcp`: an MCP server that lets AI assistants answer weather questions from the
+  data ([below](#asking-an-ai-assistant-mcp)).
+* The file format, byte by byte: [`FORMAT.md`](https://github.com/pgodlews/neve/blob/main/FORMAT.md); what changed: [`CHANGELOG.md`](https://github.com/pgodlews/neve/blob/main/CHANGELOG.md).
+
 ## Install
 
 ```bash
@@ -34,7 +48,7 @@ Its blobs are byte-identical, so month manifests hash the same. Before using it,
 checks that its zstd and Python's produce the same bytes on a fixed set of payloads
 (zstd 1.5.7 and 1.6.0 both pass), so it works on Python 3.11 to 3.14.
 `NEVE_ENCODE_VERIFY=0` skips the full verifying decode but still decodes one tile in 17
-again. Speed and checks are in [`rust/neve-encode`](rust/neve-encode/README.md).
+again. Speed and checks are in [`rust/neve-encode`](https://github.com/pgodlews/neve/blob/main/rust/neve-encode/README.md).
 
 ## Reading the data
 
@@ -123,11 +137,11 @@ read recent months that exist only as provisional ERA5T; such results are labell
 local copy instead of Hugging Face. The limits (ERA5 is a 0.25° reanalysis: hurricane cores
 too weak, no tornadoes; SST is a daily analysis) are in the tool descriptions and results.
 
-The agent skill in [`skills/neve-era5/`](skills/neve-era5/SKILL.md) tells an assistant
+The agent skill in [`skills/neve-era5/`](https://github.com/pgodlews/neve/blob/main/skills/neve-era5/SKILL.md) tells an assistant
 how to use the tools; copy it to `~/.claude/skills/` (or a project's `.claude/skills/`).
 Worked examples with their measured costs (Katrina, the Gulf Stream, the 2003 heatwave, the
 1987 Great Storm, an atmospheric river, a North Sea calm, a tornado outbreak, El Niño
-1997-98) are in [`examples/README.md`](examples/README.md).
+1997-98) are in [`examples/README.md`](https://github.com/pgodlews/neve/blob/main/examples/README.md).
 
 ## Training
 

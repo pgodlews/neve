@@ -1,11 +1,12 @@
 # neve-rs
 
-Python bindings (PyO3) to [`neve-decode`](../neve-decode), the Rust decoder of the Névé
-compressed ERA5 format, and [`neve-encode`](../neve-encode), its encoder. Values are
+Python bindings (PyO3) to [`neve-decode`](https://github.com/pgodlews/neve/tree/main/rust/neve-decode), the Rust decoder of the Névé
+compressed ERA5 format, and [`neve-encode`](https://github.com/pgodlews/neve/tree/main/rust/neve-encode), its encoder. Values are
 bit-identical to the Python reference decoder and blobs byte-identical to the Python
 encoder; every call releases the GIL and works on its tile-day blobs in parallel.
 
-`neve` picks it up automatically when installed (`pip install "neve[fast]"`); set
+`neve` picks it up automatically when installed (`pip install "neve[fast]"`; on Intel
+Macs `neve` installs it by default, in place of numba); set
 `NEVE_BACKEND=numba` to force the pure-Python decoder, `NEVE_BACKEND=rust` to require
 this one.
 
