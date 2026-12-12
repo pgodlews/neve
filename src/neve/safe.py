@@ -332,12 +332,15 @@ def compress(x, eb, method="hier2", lo=-np.inf, hi=np.inf, rules=(), ebmap=None,
     oi = np.flatnonzero(out)
     blob, y = seal(oi)
     if strict:
-        ok = np.abs(y.astype(np.float64) - x) <= bound         # NaN compares False
+        # Infinities are exact exceptions. Avoid warnings from inf - inf.
+        with np.errstate(invalid="ignore"):
+            ok = np.abs(y.astype(np.float64) - x) <= bound
         bad = valid & ~ok
         if bad.any():                                           # rare: patch exactly
             oi = np.union1d(oi, np.flatnonzero(bad))
             blob, y = seal(oi)
-            if not (np.abs(y.astype(np.float64) - x) <= bound)[valid | fo].all():
+            check = valid | fo
+            if not (np.abs(y[check].astype(np.float64) - x[check]) <= bound[check]).all():
                 raise RuntimeError("bound still broken after patching; please report")
     return (blob, y) if return_decoded else blob
 

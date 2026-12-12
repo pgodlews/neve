@@ -1,6 +1,6 @@
-"""Névé: error-bounded compression of ERA5. Reading: neve.open_dataset(...); training
-data: neve.training (NeveDataset for PyTorch, NeveStream for NumPy/JAX)."""
+"""Névé compresses scientific grids and provides access to the Névé ERA5 dataset."""
 from .backend import get_backend, set_backend  # noqa: F401  (decoder: "rust" or "numba")
+from .array import array_info, compress_array, decompress_array  # noqa: F401
 
 
 def open_dataset(*args, **kwargs):

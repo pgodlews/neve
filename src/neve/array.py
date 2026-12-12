@@ -1,0 +1,163 @@
+"""Névé array interface to hier2 for 2-D and 3-D scientific grids.
+
+NVA1 is a small envelope around unmodified E5C1 blobs. See FORMAT.md.
+"""
+import math
+import operator
+import struct
+import zlib
+
+import numpy as np
+
+from . import backend as engines
+from . import safe
+
+_HEADER = struct.Struct("<4sBB3H")  # magic, rank, layout, T, Y, X
+_U32 = struct.Struct("<I")
+_MAX_VALUES = 1 << 28  # same limit as the Rust blob decoder
+_LAYOUTS = ("stack", "slices")
+
+
+def _check_shape(shape):
+    if not all(1 <= d <= 65535 for d in shape) or math.prod(shape) > _MAX_VALUES:
+        raise ValueError(f"unsupported grid shape {shape}, split into smaller nonempty chunks")
+
+
+def _pack(rank, shape, layout, blobs):
+    header = _HEADER.pack(b"NVA1", rank, _LAYOUTS.index(layout), *shape)
+    sizes = b"".join(_U32.pack(len(b)) for b in blobs)
+    body = b"".join((header, sizes, *blobs))
+    return body + _U32.pack(zlib.crc32(body))
+
+
+def _parse(data):
+    if len(data) < _HEADER.size + 8:
+        raise ValueError("truncated array header")
+    magic, rank, code, t, y, x = _HEADER.unpack_from(data)
+    if magic != b"NVA1" or rank not in (2, 3) or code >= len(_LAYOUTS):
+        raise ValueError("invalid array header")
+    if rank == 2 and t != 1:
+        raise ValueError("2-D array must have one plane")
+    _check_shape((t, y, x))
+    if zlib.crc32(memoryview(data)[:-4]) != _U32.unpack_from(data, len(data) - 4)[0]:
+        raise ValueError("array checksum mismatch")
+    count = t if code else 1
+    expected = (1 if code else t, y, x)
+    offset = _HEADER.size + 4 * count
+    spans = []
+    if offset > len(data) - 4:
+        raise ValueError("truncated array index")
+    for i in range(count):
+        n = _U32.unpack_from(data, _HEADER.size + 4*i)[0]
+        # Validate dimensions before either decoder allocates the output.
+        if (n < 17 or offset + n > len(data) - 4 or data[offset:offset+4] != safe.MAGIC
+                or struct.unpack_from("<3H", data, offset + 11) != expected):
+            raise ValueError("invalid array blob size, type or shape")
+        spans.append((offset, n))
+        offset += n
+    if offset != len(data) - 4:
+        raise ValueError("unexpected trailing bytes in array")
+    return (y, x) if rank == 2 else (t, y, x), _LAYOUTS[code], spans
+
+
+def array_info(data):
+    """Return original shape, chosen layout and number of independently coded blobs."""
+    shape, layout, spans = _parse(data)
+    return dict(shape=shape, layout=layout, blobs=len(spans))
+
+
+def _encode(x, layout, encode, options):
+    if layout == "stack":
+        return [encode(x, **options)]
+    return [encode(frame[None], **options) for frame in x]
+
+
+def _choose(x, encode, options):
+    # A contiguous sample retains correlations along all three axes. Reuse both
+    # trials when the sample covers the input. Include the per-blob index cost.
+    t, y, w = x.shape
+    if t == 1:
+        return "stack", None
+    if x.size <= 128 * 1024:
+        sample = x
+    else:
+        def middle(n, size):
+            start = max(0, (n - size) // 2)
+            return slice(start, start + size)
+
+        rows, cols = middle(y, 96), middle(w, 96)
+        sample = x[middle(t, 8), rows, cols]
+        if not np.isfinite(sample).any():
+            return "stack", None
+        if options["ebmap"] is not None:
+            options = dict(options, ebmap=options["ebmap"][rows, cols])
+    trials = {layout: _encode(sample, layout, encode, options) for layout in _LAYOUTS}
+    layout = min(trials, key=lambda k: sum(4 + len(b) for b in trials[k]))
+    return layout, trials[layout] if sample is x else None
+
+
+def compress_array(x, eb, *, layout="auto", rules=(), ebmap=None, lo=-np.inf, hi=np.inf,
+                   encoder=None):
+    """Compress a floating-point (Y, X) or (T, Y, X) array to bytes.
+
+    eb is the maximum absolute error for each finite input value. Rules are
+    (lower, upper, tighter_bound) intervals on original values. ebmap is a
+    (Y, X) array of local tolerances. NaNs mark missing values. The first axis
+    can be time, depth or another ordered dimension. Use layout='stack' to
+    predict across it, 'slices' to code planes independently, or 'auto' to
+    compare trial sizes. The experimental NVA1 envelope stores hier2 blobs
+    or its varbound extension for rules and per-cell bounds.
+    """
+    if np.ma.isMaskedArray(x):
+        raise TypeError("fill masked values with NaN before compression")
+    x = np.asarray(x)
+    if x.ndim not in (2, 3) or x.dtype.kind != "f" or x.dtype.itemsize > 8:
+        raise TypeError("expected a 2-D or 3-D float16, float32 or float64 array")
+    rank = x.ndim
+    if rank == 2:
+        x = x[None]
+    _check_shape(x.shape)
+    if layout not in ("auto", *_LAYOUTS):
+        raise ValueError("layout must be 'auto', 'stack' or 'slices'")
+    if not float(lo) < float(hi):
+        raise ValueError("lo must be less than hi")
+    eb, rules, ebmap = safe._validate(x, eb, rules, ebmap)
+    if len(rules) > 255:
+        raise ValueError("at most 255 precision rules are supported")
+    if x.dtype.itemsize <= 4:
+        x = x.astype(np.float32, copy=False)
+    encode = safe.compress
+    if engines.encoder(encoder) == "rust":
+        from . import rust_encode
+        encode = rust_encode.compress
+    options = dict(eb=eb, rules=rules, ebmap=ebmap, lo=float(lo), hi=float(hi))
+    blobs = None
+    if layout == "auto":
+        layout, blobs = _choose(x, encode, options)
+    if blobs is None:
+        blobs = _encode(x, layout, encode, options)
+    return _pack(rank, x.shape, layout, blobs)
+
+
+def decompress_array(data, *, index=None, backend=None):
+    """Decode NVA1 bytes to float32. For a 3-D input, index selects a 2-D plane.
+
+    The checksum covers the whole buffer. Only the requested plane is decoded
+    for a slices layout. A stack needs a full decode even for one plane.
+    """
+    data = bytes(data)
+    shape, layout, spans = _parse(data)
+    if index is not None:
+        index = operator.index(index)
+        if len(shape) != 3 or not -shape[0] <= index < shape[0]:
+            raise IndexError(f"no plane {index} for array of shape {shape}")
+        if layout == "slices":
+            spans = [spans[index]]
+    if engines.resolve(backend) == "rust":
+        blocks = engines.neve_rs().decode_blobs(data, spans, threads=1)
+    else:
+        blocks = [safe.decompress(data[start:start+n]) for start, n in spans]
+    if index is not None:
+        return blocks[0][0] if layout == "slices" else blocks[0][index].copy()
+    result = blocks[0] if len(blocks) == 1 else np.concatenate(blocks)
+    return result.reshape(shape)

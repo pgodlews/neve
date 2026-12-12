@@ -2,10 +2,14 @@
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25108407.svg)](https://doi.org/10.5281/zenodo.25108407)
 
-Error-bounded compression for ERA5 weather grids, "pick and mix": for each
-variable you choose the largest error you can live with (or a precision that
-changes with the value, such as 0.1 K near freezing and 1 K elsewhere), and the
-benchmark tells you which codec stores it smallest.
+Névé is a library for error-bounded compression of scientific grids and a
+dataset of ERA5 weather fields. Its main algorithm, **hier2**, predicts values
+from surrounding points at multiple scales and from changes between planes.
+The [array API](#compressing-scientific-arrays) works on local NumPy data.
+
+For ERA5, choose the largest error you can live with for each variable, or a
+precision that changes with the value, such as 0.1 K near freezing and 1 K
+elsewhere. The benchmark tells you which codec stores it smallest.
 
 Every result is verified by decoding and checking every value against its bound.
 
@@ -49,6 +53,45 @@ checks that its zstd and Python's produce the same bytes on a fixed set of paylo
 (zstd 1.5.7 and 1.6.0 both pass), so it works on Python 3.11 to 3.14.
 `NEVE_ENCODE_VERIFY=0` skips the full verifying decode but still decodes one tile in 17
 again. Speed and checks are in [`rust/neve-encode`](https://github.com/pgodlews/neve/blob/main/rust/neve-encode/README.md).
+
+## Compressing scientific arrays
+
+The experimental array API is available from this checkout. It accepts a
+floating-point grid shaped `(Y, X)` or `(T, Y, X)`. The first axis of a stack
+can represent time, depth or another ordered dimension. The following example
+runs with the local package and needs no dataset downloads.
+
+```python
+import numpy as np
+import neve
+
+t, y, x = np.ogrid[:12, :128, :256]
+field = (np.sin(x / 30 + t / 50) + np.cos(y / 25)).astype("float32")
+blob = neve.compress_array(field, eb=0.01)
+print(neve.array_info(blob))  # shape, layout, number of blobs
+decoded = neve.decompress_array(blob)
+assert np.max(np.abs(decoded.astype(float) - field)) <= 0.01
+plane = neve.decompress_array(blob, index=3)
+```
+
+- The default `layout="auto"` compares hier2 on a stack with hier2 on separate
+  slices. Above 131,072 values it samples a central block of up to 8 × 96 × 96
+  points. The sample can miss local structure. Use `layout="stack"` to force
+  joint prediction or `layout="slices"` to decode individual planes independently.
+  The checksum still reads the entire buffer. The [cross-domain benchmark](results/grids.md)
+  measures size and speed including selection costs.
+- Input can be float16, float32 or float64. Output is float32. NaNs stay
+  missing. Unachievable tolerances raise an error. To tighten the bound near
+  a threshold, use e.g. `eb=0.1, rules=[(25.9, 26.1, 0.01)]`. A `(Y, X)`
+  `ebmap` can further tighten the bound by location. Both options use the
+  `varbound` extension of hier2. Values may still cross a threshold.
+- The NumPy interface uses the existing encoder and decoder settings. Pass
+  `encoder="rust"` to use the optional Rust encoder for float32 input.
+  Float64 encoding, rules and maps require the numba implementation.
+- Each call stores one array in an experimental [NVA1 envelope](FORMAT.md#17-experimental-array-envelope-nva1).
+  Keep coordinates and units separately. Split large arrays into chunks before
+  calling. The format supports up to 65,535 points per axis and 2²⁸ total values.
+  The underlying predictor assumes periodic columns at width 1440.
 
 ## Reading the data
 

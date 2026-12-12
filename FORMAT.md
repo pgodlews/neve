@@ -758,3 +758,26 @@ e5cm-4)**.
   sums in `ctx`/`ctx3`), while a float64 literal times a float32 gives float64. The
   decoded-value digest in every blob makes any deviation an error rather than silently
   different data.
+
+## 17. Experimental array envelope (NVA1)
+
+The Python array API stores one 2-D or 3-D grid. The envelope is separate from
+ERA5 month packs. All integers use little-endian byte order.
+
+| Offset | Type | Value |
+|---|---|---|
+| 0 | 4 bytes | ASCII `NVA1` |
+| 4 | u8 | Original rank, 2 or 3 |
+| 5 | u8 | 0 for a stack, 1 for independent slices |
+| 6 | 3 × u16 | T, Y, X. T is 1 for rank 2 |
+| 12 | N × u32 | Byte length of each inner blob |
+| 12 + 4N | bytes | N consecutive E5C1 blobs |
+| last 4 bytes | u32 | CRC32 of all preceding bytes |
+
+A stack has N = 1 with shape (T, Y, X). A sliced grid has N = T with shape
+(1, Y, X) in each blob, ordered along the first axis. Reject empty axes,
+more than 2²⁸ values in the entire grid, inconsistent shapes, bad checksums,
+truncation and trailing data. The encoder writes the selected layout, so
+the decoder never needs to repeat a trial or know the selection heuristic.
+The wrapper preserves rank and shape. It has no coordinate, unit or date metadata.
+The existing per-blob limits, margins, digest and missing-value semantics apply.
