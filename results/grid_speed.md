@@ -81,3 +81,6 @@ and verifies every repetition against its stream and reconstruction.
 All 159 hier2 rows per CPU matched across architectures in size and both
 SHA-256 hashes. The SZ3 stream hashes cover concatenated payloads and mask.
 The CSV files omit input data.
+
+A [subsequent paired experiment](serial_decode.md) isolates a change to
+single-threaded range decoding on these fields and 12 imaging cases.

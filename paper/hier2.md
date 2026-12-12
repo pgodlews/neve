@@ -208,6 +208,13 @@ at these tolerances, including a 37.5% penalty on the regridded ocean
 fields. The [scaling measurements](../results/grid_speed.md) include
 encoding speeds, the independent-plane SZ3 control and all per-field times.
 
+A [subsequent serial experiment](../results/serial_decode.md) bounded
+the decoder's range rescaling to at most two bytes per bit. On 36 streams,
+including the imaging fields below, throughput increased by 5.4% on the M5
+and 1.4% on the i9. On 20 separate ocean and mixing windows the M5 gained
+3.0% and the i9 was effectively unchanged. This modest implementation
+gain leaves a substantial serial throughput gap to SZ3.
+
 ## 6. Transfer to integer imaging data
 
 We tested the unchanged method on a brain volume, two fluorescence

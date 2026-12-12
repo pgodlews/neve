@@ -70,15 +70,18 @@ impl<'a> Decoder<'a> {
             self.range -= bound;
             bit = 1;
         }
-        while self.range < TOP {
-            self.range <<= 8;
-            let b = if self.pos < self.buf.len() {
-                self.buf[self.pos]
-            } else {
-                0
-            };
-            self.pos += 1;
-            self.code = (self.code << 8) | b as u32;
+        // At entry range >= 2^24. With q clamped, each subrange
+        // is >= 512 * 48, so at most two bytes are needed.
+        if self.range < TOP {
+            let n = 1 + (self.range < (TOP >> 8)) as usize;
+            let b = self.buf.get(self.pos).copied().unwrap_or(0) as u32;
+            self.code = (self.code << 8) | b;
+            if n == 2 {
+                let next = self.buf.get(self.pos + 1).copied().unwrap_or(0);
+                self.code = (self.code << 8) | next as u32;
+            }
+            self.range <<= n * 8;
+            self.pos += n;
         }
         if bit == 0 {
             p.f += ((ONE - p.f as u32) >> 4) as u16;
@@ -278,6 +281,38 @@ pub fn encode_residual(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn normalization_boundaries() {
+        // Exercise both branches at the one/two-byte boundary, including
+        // clamped probabilities and truncated input (implicit zero bytes).
+        for q in [0u16, 48, 127, 128, 129, 16384, 32640, 32641, 32768] {
+            for range in [TOP, TOP + 1, TOP * 2, u32::MAX] {
+                let bound = (range >> PB) * u32::from(q).clamp(48, ONE - 48);
+                for code in [0, bound - 1, bound, range - 1] {
+                    for buf in [&[][..], &[0xab], &[0xab, 0xcd]] {
+                        let mut d = Decoder {
+                            buf,
+                            pos: 0,
+                            code,
+                            range,
+                        };
+                        let bit = d.bit(&mut Prob { f: q, s: q });
+                        let mut r = if code < bound { bound } else { range - bound };
+                        let mut c = if code < bound { code } else { code - bound };
+                        let mut pos = 0;
+                        while r < TOP {
+                            r <<= 8;
+                            c = (c << 8) | u32::from(buf.get(pos).copied().unwrap_or(0));
+                            pos += 1;
+                        }
+                        assert_eq!(bit, u32::from(code >= bound));
+                        assert_eq!((d.range, d.code, d.pos), (r, c, pos));
+                    }
+                }
+            }
+        }
+    }
 
     /// Encoder and decoder agree on residuals of every size, through the Coder trait.
     #[test]
