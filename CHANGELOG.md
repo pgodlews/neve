@@ -107,6 +107,8 @@ main pass is byte-identical to the published ones.
   drawing an animation. A refused call returns the reason (what is not published, how to
   narrow the request) instead of a generic tool failure. The animation strip keeps the
   frame of the minimum and of the maximum.
+- `field_map` takes `end` and `reduce` (`mean`, `min`, `max`): one map of a period,
+  the mean or the lowest or highest value at each grid point.
 
 ### Building
 - Planner and combined passes: products are (variable, tier, format); `dispatch plan`

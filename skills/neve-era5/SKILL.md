@@ -64,7 +64,9 @@ early years only. `list_coverage` gives every variable's bound and years in ever
   area-weighted (cos latitude).
 - A point uses the nearest grid point (`timeseries`, reported back). A region's mean
   over time is `region_series`: area-weighted mean plus the minimum and maximum grid
-  point at each step, with a chart and no animation. `field_map` is one hour.
+  point at each step, with a chart and no animation. `field_map` is one map: one hour,
+  or with `end` the mean, minimum or maximum at each grid point over the period
+  (`reduce`: `mean`, `min` or `max`).
 - `step`: `hourly` (storms, a few days), `3h`/`6h`, `daily` (one hour a day, `hour` UTC),
   `daily_mean`, `monthly` (monthly mean, for years). A day costs the same whatever hours of it
   are used, so `daily_mean` costs the same as `daily`. `day_stride` N reads every Nth day
@@ -85,7 +87,7 @@ early years only. `list_coverage` gives every variable's bound and years in ever
 | `list_coverage` | what is published, units, bounds | ~0.2 MB, ~35 listing requests; cached 10 min |
 | `timeseries` | values at a point, chart and CSV | ~0.5-0.9 MB per variable-month |
 | `region_series` | area-weighted mean, min and max of a box over time; chart and CSV, no animation | same days and tiles as `animate`, without drawing every frame |
-| `field_map` | one hour over a box | ~0.3-1 MB |
+| `field_map` | one hour over a box, or with `end` and `reduce` (`mean`, `min`, `max`) one map of the period | one hour ~0.3-1 MB; a period costs the days it touches |
 | `animate` | GIF/MP4 + 6-frame strip | ~0.2-0.5 MB per box-day |
 | `storm_track` | hourly msl minimum, nearby max gust, track map | two variables x box-days |
 | `climatology` | mean of the same calendar window over reference years | one window per year; cached |
@@ -116,7 +118,8 @@ bytes; repeated calls reuse the on-disk cache (`cached_years` in the result).
   observed.
 - "Show the Gulf Stream" → `animate(sst, 2010-01-01, 2010-12-31, [-82, 25, -55, 45], step="daily")`
   or `step="monthly"` over several years.
-- "How warm was France in the first half of August 2003?" → `region_series(t2m, [-5, 42, 8, 51], 2003-08-01, 2003-08-15, step="daily_mean")`. That is the area-weighted mean and the warmest and coldest grid point each day. A point series is one city; a map is one hour.
+- "How warm was France in the first half of August 2003?" → `region_series(t2m, [-5, 42, 8, 51], 2003-08-01, 2003-08-15, step="daily_mean")`. That is the area-weighted mean and the warmest and coldest grid point each day. A point series is one city.
+- "Where was it hottest over France then?" → `field_map(t2m, 2003-08-01, [-5, 42, 8, 51], end=2003-08-15, reduce="max")`: one map, each grid point the highest temperature there in the period. `reduce="mean"` is the average map. To watch the days change, `animate` writes the GIF.
 - "How unusual was August 2003 in Paris?" → `timeseries(t2m, 48.86, 2.35, ...)`, then
   `anomaly(t2m, 2003-08-01, 2003-08-31, "1979-2002", lat=48.86, lon=2.35)` and the same with a
   Europe `bbox`.

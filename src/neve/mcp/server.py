@@ -33,7 +33,8 @@ variables, compressed with a guaranteed error bound per value, read straight fro
 Start with list_coverage to see which months, variables and profiles are published: the upload
 is still in progress, so this list changes and a snapshot in a skill can be behind it.
 timeseries is one grid point; region_series is the area-weighted mean, minimum and maximum
-of a box over time. Variables (short names): t2m d2m skt sst (K), u10 v10 u100 v100 i10fg (m/s), msl sp (Pa),
+of a box over time. field_map is one hour, or with end and reduce=mean|min|max one map of
+that period (the mean, or the lowest or highest value at each grid point). Variables (short names): t2m d2m skt sst (K), u10 v10 u100 v100 i10fg (m/s), msl sp (Pa),
 tcc (0-1), tp (m per hour), tcwv (kg/m2), ssrd (J/m2 per hour), cape (J/kg), sd (m w.e.),
 swh (m); derived ws10, ws100 (wind speed from u/v). Profiles: standard (default), fine
 (finer bounds, 2-3x the bytes) and compact (coarser, smallest).
@@ -266,7 +267,7 @@ def region_series(var: str, bbox: list[float], start: str, end: str, profile: st
                   provisional: bool = False) -> list:
     """Area-weighted mean of one variable over a box, and the minimum and maximum grid
     point, at each step: a chart and a CSV, no animation. Use this for a region ("how
-    warm was France that week"). timeseries is one grid point; field_map is one hour.
+    warm was France that week"). timeseries is one grid point; field_map is one map.
     bbox: [west, south, east, north]. step: hourly | 3h | 6h | daily (at `hour` UTC) |
     daily_mean | monthly (mean; `day_stride` reads every Nth day). For daily_mean and
     monthly the minimum and maximum are of that averaged field, not of a single hour.
@@ -350,35 +351,72 @@ def region_series(var: str, bbox: list[float], start: str, end: str, profile: st
 
 
 def field_map(var: str, time: str, bbox: list[float], profile: str = "standard",
-              provisional: bool = False) -> list:
-    """Map of one variable at one hour over a box, with legend, units and the ±bound.
-    time: 'YYYY-MM-DDTHH' UTC. bbox: [west, south, east, north] degrees (longitude -180..180;
-    west > east crosses the dateline). Cost: one tile-day per 16x16 tile the box touches
-    (a tile is 11.25° lat x 22.5° lon) plus a ~190 kB index. [-180, s, 180, n] is the whole
-    circle of longitude. provisional: also read hours that exist only as provisional ERA5T."""
+              provisional: bool = False, end: str | None = None, reduce: str = "mean") -> list:
+    """Map of one variable over a box, with legend, units and the ±bound. One hour, or
+    with `end` every hour from `time` through `end` reduced to one field. reduce: mean
+    (default) | min | max, and only with `end`. max is the highest value at each grid
+    point over the period (a gust swath); min is the lowest (where it was coldest).
+    time/end: 'YYYY-MM-DDTHH' UTC; a date-only end includes that day. bbox: [west, south,
+    east, north] (longitude -180..180; west > east crosses the dateline). Cost: one
+    tile-day per 16x16 tile the box touches (a tile is 11.25° lat x 22.5° lon), for
+    every day in the period, plus a ~190 kB index. [-180, s, 180, n] is the whole circle
+    of longitude. provisional: also read hours that exist only as provisional ERA5T."""
     v = data.short_name(var)
     data.check_profile(profile)
+    if reduce not in ("mean", "min", "max"):
+        raise ValueError(f"reduce {reduce!r}: use mean, min or max")
+    if end is None and reduce != "mean":
+        raise ValueError("reduce applies to a period: pass end as well as time")
     lat, lon, west = _box(bbox)
-    t = data.ts(time).floor("h")
-    groups = [(t, [t])]
+    if end is None:
+        t = data.ts(time).floor("h")
+        groups = [(t, [t])]
+        how = None
+    else:
+        s, e = data.hour_range(time, end)
+        s, e = s.floor("h"), e.floor("h")
+        hours = [h for _, hs in data.step_times(s, e, "hourly") for h in hs]
+        if not hours:
+            raise ValueError(f"no hour falls in {s} .. {e}")
+        groups = [(s, hours)]
+        how = {"mean": "mean", "min": "minimum", "max": "maximum"}[reduce]
+        t = s
     est = data.enforce(data.estimate(v, profile, groups, lat, lon))
     seen = set()
     with _call() as m:
         _preflight(v, profile, _months(groups), _root(), provisional)
         stack, labels, lats, lons = data.read_groups(v, profile, groups, lat, lon, _root(),
-                                                     provisional=provisional, seen=seen)
+                                                     reduce=reduce, provisional=provisional, seen=seen)
     f = stack[0]
-    title = f"{data.long_name(v)}, {str(t)[:16]} UTC"
+    if how is None:
+        title = f"{data.long_name(v)}, {str(t)[:16]} UTC"
+        note = "area-weighted (cos latitude)"
+    else:
+        title = f"{data.long_name(v)}, {how} {str(s)[:16]} .. {str(e)[:16]} UTC"
+        note = ("area-weighted mean of the " + how + " field (cos latitude). "
+                + ("Each grid point is the highest value there over the period." if reduce == "max"
+                   else "Each grid point is the lowest value there over the period." if reduce == "min"
+                   else "Each grid point is the mean of its hours."))
     img = render.field_png(v, profile, f, lats, lons, west, title, contour_hpa=(v == "msl"))
-    png = _stem("field", v, str(t), bbox, profile).with_suffix(".png"); png.write_bytes(img)
+    png = _stem("field", v, str(t), None if end is None else str(e), bbox, profile, reduce).with_suffix(".png")
+    png.write_bytes(img)
     hi = _where(v, stack, labels, lats, lons, "max"); lo = _where(v, stack, labels, lats, lons, "min")
+    if how is not None:
+        span = f"{str(s)[:16]} .. {str(e)[:16]}"
+        for place in (lo, hi):
+            if place:
+                place["time"] = span
     summary = (f"{title} over {bbox}: min {lo and lo['value']} at {lo and (lo['lat'], lo['lon'])}, "
                f"max {hi and hi['value']} at {hi and (hi['lat'], hi['lon'])}, "
                f"area-weighted mean {_fmt(v, data.area_mean(f, lats))}.")
-    return _result(summary, {"var": v, "time": str(t)[:16], "bbox": bbox, "min": lo, "max": hi,
-                             "mean": _fmt(v, data.area_mean(f, lats)), "mean_note": "area-weighted (cos latitude)",
-                             "grid": [len(lats), len(lons)], "error_bound": data.bound(v, profile),
-                             "estimate": est}, m, [img], [png], prov=seen)
+    body = {"var": v, "time": str(t)[:16], "bbox": bbox, "min": lo, "max": hi,
+            "mean": _fmt(v, data.area_mean(f, lats)), "mean_note": note,
+            "grid": [len(lats), len(lons)], "error_bound": data.bound(v, profile),
+            "estimate": est}
+    if how is not None:
+        body["end"] = str(e)[:16]
+        body["reduce"] = reduce
+    return _result(summary, body, m, [img], [png], prov=seen)
 
 
 def animate(var: str, start: str, end: str, bbox: list[float], profile: str = "standard",

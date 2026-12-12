@@ -245,6 +245,35 @@ def test_filmstrip_keeps_the_extreme_frame():
     assert list(filmstrip_indices(4, n=6)) == [0, 1, 2, 3]
 
 
+def test_field_map_reduces_a_period(local):
+    server, truth = local
+    bbox = [20.0, 50.0, 22.0, 54.0]
+    lat, lon = (50.0, 54.0), data.box_lon(20.0, 22.0)
+    yi = np.flatnonzero((pack.LAT >= lat[0]) & (pack.LAT <= lat[1]))
+    xi = pack.lon_index(lon)
+    sl = np.concatenate([truth[("t2m", d)][np.ix_(np.arange(H), yi, xi)]
+                         for d in ("2020-01-31", "2020-02-01")], axis=0)
+    assert sl.shape[0] == 4 and np.isfinite(sl).all()
+    lats = pack.LAT[yi]
+    _, conv, _ = data.display("t2m")
+
+    def check(reduce, field):
+        b = _body(server.field_map("t2m", "2020-01-31T00", bbox, end="2020-02-01T12", reduce=reduce))
+        assert b["reduce"] == reduce and b["end"].startswith("2020-02-01") and ".." in b["min"]["time"]
+        tol = EB_T2M + 0.02
+        assert float(b["mean"].split()[0]) == pytest.approx(float(conv(data.area_mean(field, lats))), abs=tol)
+        assert float(b["min"]["value"].split()[0]) == pytest.approx(float(conv(np.min(field))), abs=tol)
+        assert float(b["max"]["value"].split()[0]) == pytest.approx(float(conv(np.max(field))), abs=tol)
+
+    check("mean", np.mean(sl, axis=0))
+    check("max", np.max(sl, axis=0))
+    check("min", np.min(sl, axis=0))
+    with pytest.raises(ValueError, match="end"):
+        server.field_map("t2m", "2020-01-31T00", bbox, reduce="max")
+    one = _body(server.field_map("t2m", "2020-01-31T00", bbox))
+    assert "reduce" not in one and one["time"] == "2020-01-31 00:00"
+
+
 def test_field_map_and_animate(local):
     server, _ = local
     b = _body(server.field_map("msl", "2020-01-31T12", [-10, 40, 10, 60]))

@@ -367,13 +367,15 @@ def read_groups(var, profile, groups, lat, lon, root=None, reduce="mean", progre
     """Read `groups` (from step_times) month by month and reduce each group over time.
     Returns (stack (G, ny, nx) float32, labels, lats, lons). One-hour groups (hourly,
     3h, daily ...) are written straight into the float32 result; longer groups are
-    summed in float64. Stops at the next month if the call is cancelled.
+    reduced in float64 (mean, min or max). Stops at the next month if the call is cancelled.
     provisional / seen: as _open (hours read from provisional ERA5T go into `seen`)."""
     from concurrent.futures import ThreadPoolExecutor
     checkpoint()
     by_month = group_months(groups)
     months = sorted(by_month.items())
     G = len(groups)
+    if reduce not in ("mean", "min", "max"):
+        raise ValueError(f"reduce {reduce!r}: use mean, min or max")
     single = all(len(h) == 1 for _, h in groups)
     out = acc = cnt = lats = lons = None
 
@@ -420,7 +422,7 @@ def read_groups(var, profile, groups, lat, lon, root=None, reduce="mean", progre
     if acc is None:
         raise ValueError("no hours to read")
     with np.errstate(invalid="ignore", divide="ignore"):
-        res = acc if reduce == "max" else acc / cnt
+        res = acc / cnt if reduce == "mean" else acc
     return np.where(cnt > 0, res, np.nan).astype(np.float32), labels, lats, lons
 
 
@@ -428,12 +430,14 @@ READERS = 4
 
 
 def _reduce_into(acc, cnt, a, pos, items, G, reduce):
-    """Add month `a` (hour -> row in `pos`) into the running per-group sum (or max) and count."""
+    """Add month `a` (hour -> row in `pos`) into the running per-group sum, min or max, and count."""
     if acc is None:
         acc = np.zeros((G,) + a.shape[1:], np.float64)
         cnt = np.zeros((G,) + a.shape[1:], np.int32)
         if reduce == "max":
             acc[:] = -np.inf
+        elif reduce == "min":
+            acc[:] = np.inf
     for g, h in items:
         i = pos.get(np.datetime64(h.to_datetime64(), "ns"))
         if i is None:
@@ -442,6 +446,8 @@ def _reduce_into(acc, cnt, a, pos, items, G, reduce):
         ok = np.isfinite(x)
         if reduce == "max":
             acc[g] = np.where(ok, np.maximum(acc[g], np.where(ok, x, -np.inf)), acc[g])
+        elif reduce == "min":
+            acc[g] = np.where(ok, np.minimum(acc[g], np.where(ok, x, np.inf)), acc[g])
         else:
             acc[g] += np.where(ok, x, 0)
         cnt[g] += ok

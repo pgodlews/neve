@@ -128,7 +128,7 @@ From a checkout, use `"command": "uv", "args": ["run", "--project", "/path/to/ne
 | `list_coverage` | published months, variables per profile, units, error bounds |
 | `timeseries(var, lat, lon, start, end, profile, step)` | values at the nearest grid point, ± bound, chart, CSV |
 | `region_series(var, bbox, start, end, profile, step)` | area-weighted mean, min and max of a box over time; chart, CSV |
-| `field_map(var, time, bbox, profile)` | PNG of one hour over a box |
+| `field_map(var, time, bbox, profile, end, reduce)` | PNG of one hour, or of the mean, min or max from `time` through `end` |
 | `animate(var, start, end, bbox, profile, step)` | GIF (or MP4) and a 6-frame strip; step hourly, 3h, daily, daily_mean or monthly |
 | `storm_track(start, end, bbox)` | hourly `msl` minimum and nearby max `i10fg`: table, pressure curve, track map |
 | `climatology` / `anomaly(var, period, reference_years, bbox or point)` | same calendar window over reference years, and how unusual the period was; cached on disk |
