@@ -88,6 +88,19 @@ plane = neve.decompress_array(blob, index=3)
 - The NumPy interface uses the existing encoder and decoder settings. Pass
   `encoder="rust"` to use the optional Rust encoder for float32 input.
   Float64 encoding, rules and maps require the numba implementation.
+- For parallel reads and writes, use `layout="slices"` with the Rust backend.
+  Both calls accept a positive integer `threads` (default 1), capped by the
+  CPU count and number of planes. Automatic layout can also use these workers
+  when it chooses independent planes. Layout trials, stacks, single-plane
+  reads and numba calls stay serial. On small grids the extra workers can
+  cost more than they save. See the [CPU benchmarks](results/grid_speed.md)
+  for the size and speed trade-off.
+
+  ```python
+  blob = neve.compress_array(field, eb=0.01, layout="slices", encoder="rust", threads=8)
+  decoded = neve.decompress_array(blob, backend="rust", threads=8)
+  ```
+
 - Each call stores one array in an experimental [NVA1 envelope](FORMAT.md#17-experimental-array-envelope-nva1).
   Keep coordinates and units separately. Split large arrays into chunks before
   calling. The format supports up to 65,535 points per axis and 2²⁸ total values.

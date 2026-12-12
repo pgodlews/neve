@@ -120,3 +120,63 @@ def test_read_one_slice(monkeypatch):
     monkeypatch.setattr(safe, "decompress", record)
     neve.decompress_array(b, index=3, backend="numba")
     assert len(seen) == 1
+
+
+@pytest.mark.parametrize("threads, error", [(0, ValueError), (-1, ValueError), (1.5, TypeError),
+                                            (True, TypeError), (np.bool_(False), TypeError)])
+def test_invalid_threads(threads, error):
+    x = grid((3, 4))
+    with pytest.raises(error):
+        neve.compress_array(x, 1, threads=threads)
+    with pytest.raises(error):
+        neve.decompress_array(neve.compress_array(x, 1), threads=threads)
+
+
+@pytest.mark.parametrize("layout", ["stack", "slices", "auto"])
+def test_parallel_same_bytes_and_planes(layout):
+    if backend.rust_encoder_problem():
+        pytest.skip("requires compatible neve-rs")
+    x = grid((12, 128, 128))[:, :, ::-1]
+    x[0] = np.nan
+    x[2] = 0
+    x[4, 2, 1] = np.inf
+    b = neve.compress_array(x, 0.02, layout=layout, encoder="rust")
+    assert b == neve.compress_array(x, 0.02, layout=layout, encoder="rust", threads=np.int64(4))
+    y = neve.decompress_array(b, backend="rust")
+    assert y.tobytes() == neve.decompress_array(b, backend="rust", threads=4).tobytes()
+    assert y[-2].tobytes() == neve.decompress_array(b, backend="rust", threads=4, index=-2).tobytes()
+
+
+def test_threads_reference_fallback():
+    x = grid((4, 35, 65), np.float64)
+    options = dict(layout="slices", rules=[(-0.1, 0.1, 0.01)])
+    b = neve.compress_array(x, 0.1, encoder="numba", **options)
+    assert b == neve.compress_array(x, 0.1, encoder="numba", threads=4, **options)
+    y = neve.decompress_array(b, backend="numba", threads=4)
+    if not backend.rust_encoder_problem():
+        assert b == neve.compress_array(x, 0.1, encoder="rust", threads=4, **options)
+        np.testing.assert_array_equal(y, neve.decompress_array(b, backend="rust", threads=4))
+
+
+def test_decode_worker_limit(monkeypatch):
+    import os
+
+    if backend.neve_rs() is None:
+        pytest.skip("requires neve-rs")
+    original = backend.neve_rs().decode_blobs
+    workers = []
+
+    def record(data, spans, *, threads):
+        workers.append(threads)
+        return original(data, spans, threads=threads)
+
+    x = grid((5, 8, 12))
+    b = neve.compress_array(x, 0.01, layout="slices")
+    short = neve.compress_array(x[:2], 0.01, layout="slices")
+    monkeypatch.setattr(os, "process_cpu_count", lambda: 4, raising=False)
+    monkeypatch.setattr(backend.neve_rs(), "decode_blobs", record)
+    neve.decompress_array(b, backend="rust")
+    neve.decompress_array(b, backend="rust", threads=8)
+    neve.decompress_array(b, backend="rust", threads=8, index=1)
+    neve.decompress_array(short, backend="rust", threads=4)
+    assert workers == [1, 4, 1, 2]

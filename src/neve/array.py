@@ -4,6 +4,7 @@ NVA1 is a small envelope around unmodified E5C1 blobs. See FORMAT.md.
 """
 import math
 import operator
+import os
 import struct
 import zlib
 
@@ -66,10 +67,30 @@ def array_info(data):
     return dict(shape=shape, layout=layout, blobs=len(spans))
 
 
-def _encode(x, layout, encode, options):
+def _threads(threads):
+    if isinstance(threads, (bool, np.bool_)):
+        raise TypeError("threads must be a positive integer")
+    threads = operator.index(threads)
+    if threads < 1:
+        raise ValueError("threads must be a positive integer")
+    if threads == 1:
+        return 1
+    cpu_count = getattr(os, "process_cpu_count", os.cpu_count)
+    return min(threads, cpu_count() or 1)
+
+
+def _encode(x, layout, encode, options, threads=1):
     if layout == "stack":
         return [encode(x, **options)]
-    return [encode(frame[None], **options) for frame in x]
+
+    def plane(frame):
+        return encode(frame[None], **options)
+
+    if threads == 1 or len(x) == 1:
+        return [plane(frame) for frame in x]
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=min(threads, len(x))) as pool:
+        return list(pool.map(plane, x))
 
 
 def _choose(x, encode, options):
@@ -97,7 +118,7 @@ def _choose(x, encode, options):
 
 
 def compress_array(x, eb, *, layout="auto", rules=(), ebmap=None, lo=-np.inf, hi=np.inf,
-                   encoder=None):
+                   encoder=None, threads=1):
     """Compress a floating-point (Y, X) or (T, Y, X) array to bytes.
 
     eb is the maximum absolute error for each finite input value. Rules are
@@ -107,7 +128,11 @@ def compress_array(x, eb, *, layout="auto", rules=(), ebmap=None, lo=-np.inf, hi
     predict across it, 'slices' to code planes independently, or 'auto' to
     compare trial sizes. The experimental NVA1 envelope stores hier2 blobs
     or its varbound extension for rules and per-cell bounds.
+
+    threads limits CPU workers for independent Rust slices. Layout trials,
+    stacks and the reference encoder run serially.
     """
+    threads = _threads(threads)
     if np.ma.isMaskedArray(x):
         raise TypeError("fill masked values with NaN before compression")
     x = np.asarray(x)
@@ -130,21 +155,28 @@ def compress_array(x, eb, *, layout="auto", rules=(), ebmap=None, lo=-np.inf, hi
     if engines.encoder(encoder) == "rust":
         from . import rust_encode
         encode = rust_encode.compress
+        if not rust_encode._plain(x, rules, ebmap):
+            threads = 1
+    else:
+        threads = 1
     options = dict(eb=eb, rules=rules, ebmap=ebmap, lo=float(lo), hi=float(hi))
     blobs = None
     if layout == "auto":
         layout, blobs = _choose(x, encode, options)
     if blobs is None:
-        blobs = _encode(x, layout, encode, options)
+        blobs = _encode(x, layout, encode, options, threads)
     return _pack(rank, x.shape, layout, blobs)
 
 
-def decompress_array(data, *, index=None, backend=None):
+def decompress_array(data, *, index=None, backend=None, threads=1):
     """Decode NVA1 bytes to float32. For a 3-D input, index selects a 2-D plane.
 
     The checksum covers the whole buffer. Only the requested plane is decoded
     for a slices layout. A stack needs a full decode even for one plane.
+    threads limits CPU workers for independent Rust slices. Stacks, selected
+    planes and the reference decoder run serially.
     """
+    threads = _threads(threads)
     data = bytes(data)
     shape, layout, spans = _parse(data)
     if index is not None:
@@ -154,7 +186,7 @@ def decompress_array(data, *, index=None, backend=None):
         if layout == "slices":
             spans = [spans[index]]
     if engines.resolve(backend) == "rust":
-        blocks = engines.neve_rs().decode_blobs(data, spans, threads=1)
+        blocks = engines.neve_rs().decode_blobs(data, spans, threads=min(threads, len(spans)))
     else:
         blocks = [safe.decompress(data[start:start+n]) for start, n in spans]
     if index is not None:

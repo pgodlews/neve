@@ -92,6 +92,8 @@ encoder verification, array headers, checksums and the decoded-value digest.
 The Rust decoder used one thread. HPEZ runs in subprocesses with file I/O
 and is excluded from speed comparisons. Repeat in isolation before using
 the timings to size a deployment.
+The [CPU scaling experiment](grid_speed.md) repeats the middle tolerance
+on two architectures with up to eight workers for independent planes.
 
 SZ3 used its default, reversed axes, Lorenzo/regression, interpolation and
 independent 2-D configurations. [HPEZ (QoZ 2.0)](https://github.com/szcompressor/QoZ)

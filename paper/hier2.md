@@ -21,9 +21,10 @@ selecting the smallest valid competitor for each case. A follow-up on
 aggregate reduction. Removing continuity increased
 ocean bytes by 22.7% in that follow-up. Removing local roughness from
 the coding model increased mixing bytes by 18.7% with identical
-reconstructions. All hier2 reconstructions met their bounds. In a
-preliminary CPU measurement the decoder was 6.8 times slower than
-default SZ3.
+reconstructions. All hier2 reconstructions met their bounds. Serial
+decoding was slower than default SZ3. On a 24-field subset, eight
+CPU workers roughly doubled decode throughput with automatic selection
+and increased it 5.3–6.6 times with independent planes.
 
 ## 1. Research question
 
@@ -186,7 +187,26 @@ control definitions, sources, sample windows and all measurements. The
 two CPU architectures produced identical result files, including payload
 and reconstruction hashes, for all 2,040 component measurements.
 
-## 5. Interpretation and limits
+## 5. Parallel execution
+
+We repeated the middle tolerance for each of the 24 original fields
+on two CPUs. Independent planes permit concurrent encoding and decoding
+with the same bitstream. For each field we took the median of five warm
+measurements, including worker setup and verification. The 11 stacks
+chosen by automatic selection remained serial. We reused their serial
+times when calculating aggregate rates for multiple workers.
+
+With eight workers, automatic-layout decoding rose from 167 to 343 MB/s
+on Apple M5 Max and from 117 to 234 MB/s on Intel Core i9-11900K.
+Forcing independent planes raised these rates to 1,113 and 628 MB/s,
+respectively. Default single-worker SZ3 achieved 1,113 and 848 MB/s.
+The difference in worker counts precludes a claim of equal CPU efficiency.
+Independent planes cost 2.0% more bytes overall than automatic selection
+at these tolerances, including a 37.5% penalty on the regridded ocean
+fields. The [scaling measurements](../results/grid_speed.md) include
+encoding speeds, the independent-plane SZ3 control and all per-field times.
+
+## 6. Interpretation and limits
 
 On the original samples the automatic layout saved 8.5% against always
 using a stack and 1.7% against always using independent planes. Its worst individual selection
@@ -201,7 +221,7 @@ seasons and simulation families, measure variability by independent
 trajectory, and compare with domain-specific compressors on identical
 chunks. The component experiments test which choices help within
 hier2. Testing the same coding model with unrelated predictors would
-clarify whether these benefits transfer. Repeated measurements of speed,
-peak memory and partial reads,
-and tests of derived quantities such as gradients, kinetic energy and
+clarify whether these benefits transfer. Matched CPU budgets, measurements
+of peak memory and partial reads, and tests of derived quantities such
+as gradients, kinetic energy and
 threshold exceedances, would establish the practical trade-offs.
