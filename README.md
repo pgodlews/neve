@@ -201,6 +201,21 @@ SSD gave about 130 patches per second. At about 40 whole-globe hours a second, a
 over 30 years takes about two hours; if that is too slow for your model, decode once to
 local float16 files and train from those.
 
+### Google Colab training recipes
+
+Self-contained notebooks in [`notebooks/`](https://github.com/pgodlews/neve/tree/main/notebooks)
+run out of the box on a free Colab T4 GPU (~2–17 min each, with knobs to scale up to L4/A100),
+autosave checkpoints and plots to Google Drive, and automatically release the Colab runtime when
+finished:
+
+| Recipe | Model & task | Open in Colab |
+|---|---|---|
+| [01 — Weather forecasting](https://github.com/pgodlews/neve/blob/main/notebooks/01_weather_forecasting.ipynb) | 2D Residual U-Net, 6 h forecast & 48 h autoregressive rollout (`window=2`, `lon` wraparound) | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/pgodlews/neve/blob/main/notebooks/01_weather_forecasting.ipynb) |
+| [02 — Spatial super-resolution](https://github.com/pgodlews/neve/blob/main/notebooks/02_super_resolution.ipynb) | EDSR PixelShuffle CNN, 1.0° → 0.25° global random patches (`patch=(128, 256)`) | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/pgodlews/neve/blob/main/notebooks/02_super_resolution.ipynb) |
+| [03 — Renewable energy forecasting](https://github.com/pgodlews/neve/blob/main/notebooks/03_renewable_energy_forecasting.ipynb) | Multi-horizon U-Net for 100 m wind power & solar (`ssrd >= 0`) over the North Sea | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/pgodlews/neve/blob/main/notebooks/03_renewable_energy_forecasting.ipynb) |
+| [04 — Extreme weather nowcasting](https://github.com/pgodlews/neve/blob/main/notebooks/04_extreme_weather_nowcasting.ipynb) | Tail-weighted U-Net for 3 h wind gusts & pressure (`tiers={"msl": 4}`, `fill_nan=0.0`, Storm Ciarán) | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/pgodlews/neve/blob/main/notebooks/04_extreme_weather_nowcasting.ipynb) |
+| [05 — PyTorch & JAX/Optax quickstart](https://github.com/pgodlews/neve/blob/main/notebooks/05_pytorch_jax_quickstart.ipynb) | Data slicing cookbook, Colab throughput benchmark, minimal PyTorch & JAX/Optax loops | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/pgodlews/neve/blob/main/notebooks/05_pytorch_jax_quickstart.ipynb) |
+
 ## Layout
 
 | Path | What it is |
@@ -220,6 +235,7 @@ local float16 files and train from those.
 | `src/neve/report.py` | Turns the CSVs into the pick-and-mix tables in `REPORT.md`. |
 | `src/neve/dataset.py`, `pack.py` | Reading: `open_dataset` and month packs. |
 | `src/neve/training.py` | Training data: `NeveDataset` (PyTorch) and `NeveStream` (NumPy). |
+| `notebooks/` | Google Colab training recipes (PyTorch & JAX/Optax, with Google Drive autosave and auto-shutdown). |
 | `src/neve/backend.py` | Chooses the decoder (Rust when installed, else numba) and the encoder (numba unless `NEVE_ENCODER=rust`). |
 | `src/neve/rust_encode.py` | The Rust encoder behind the Python encoder's calls; byte-identical blobs. |
 | `src/neve/mcp/` | The MCP server `neve-mcp`: tools, cost meter, pictures (`neve[mcp]`). |

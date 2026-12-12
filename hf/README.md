@@ -215,6 +215,19 @@ buffer. Every sample appears once per epoch across workers and GPUs.
 `ds.error_bounds` says how close each variable is to ERA5. Without PyTorch,
 `neve.training.NeveStream` gives the same samples as NumPy arrays (for JAX and others).
 
+### Google Colab training recipes
+
+Ready-to-run notebooks (tuned for a free Colab T4 GPU, with Google Drive autosave and
+automatic runtime shutdown):
+
+| Recipe | Model & task | Open in Colab |
+|---|---|---|
+| [01 — Weather forecasting](https://github.com/pgodlews/neve/blob/main/notebooks/01_weather_forecasting.ipynb) | 2D Residual U-Net, 6 h forecast & 48 h autoregressive rollout | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/pgodlews/neve/blob/main/notebooks/01_weather_forecasting.ipynb) |
+| [02 — Spatial super-resolution](https://github.com/pgodlews/neve/blob/main/notebooks/02_super_resolution.ipynb) | EDSR PixelShuffle CNN, 1.0° → 0.25° global random patches | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/pgodlews/neve/blob/main/notebooks/02_super_resolution.ipynb) |
+| [03 — Renewable energy forecasting](https://github.com/pgodlews/neve/blob/main/notebooks/03_renewable_energy_forecasting.ipynb) | Multi-horizon U-Net for 100 m wind power & solar (`ssrd >= 0`) over the North Sea | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/pgodlews/neve/blob/main/notebooks/03_renewable_energy_forecasting.ipynb) |
+| [04 — Extreme weather nowcasting](https://github.com/pgodlews/neve/blob/main/notebooks/04_extreme_weather_nowcasting.ipynb) | Tail-weighted U-Net for 3 h wind gusts & pressure (pick-and-mix `tiers`, Storm Ciarán) | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/pgodlews/neve/blob/main/notebooks/04_extreme_weather_nowcasting.ipynb) |
+| [05 — PyTorch & JAX/Optax quickstart](https://github.com/pgodlews/neve/blob/main/notebooks/05_pytorch_jax_quickstart.ipynb) | Data slicing cookbook, Colab throughput benchmark, minimal PyTorch & JAX/Optax loops | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/pgodlews/neve/blob/main/notebooks/05_pytorch_jax_quickstart.ipynb) |
+
 ### Which profile to train on
 
 Standard. In a small test, a forecaster trained on standard scored the same as one
