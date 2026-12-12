@@ -191,6 +191,8 @@ def test_fuzz_truncated_and_corrupted_blobs():
     nd_selftest)."""
     from neve import wetdry
     fx = pathlib.Path(__file__).parents[1] / "rust/neve-decode/tests/fixtures"
+    if not fx.is_dir():                      # an installed sdist: the fixtures live in the repository
+        pytest.skip("decoder fixtures are in the repository, not the sdist")
     blobs = sorted(fx.glob("*.blob")) + sorted((fx / "real").glob("*.blob"))
     assert len(blobs) >= 60
     r = np.random.default_rng(12)
