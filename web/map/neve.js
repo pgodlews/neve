@@ -170,6 +170,17 @@ async function sha256(bytes) {
   return new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256", bytes));
 }
 
+/** The optional header key `products`: per day "era5" (final) or "era5t" (provisional
+ *  ERA5T). Absent (or null, as the Python reader treats it) means all "era5"; anything
+ *  but a list of D such strings is refused. */
+export function checkProducts(products, D, path = "pack") {
+  const p = products ?? Array(D).fill("era5");
+  if (!Array.isArray(p) || p.length !== D || !p.every((x) => x === "era5" || x === "era5t")) {
+    throw new Error(`${path}: header products must list "era5" or "era5t" per day (${D} days)`);
+  }
+  return p;
+}
+
 /** Open a month pack: one ranged read of the first 256 KiB (more only if the header +
  *  index are longer), SHA-256 of header + index checked. */
 export async function openPack(fetcher, path, signal) {
@@ -196,6 +207,7 @@ export async function openPack(fetcher, path, signal) {
   if (!got.every((x, i) => x === want[i])) throw new Error(`${path}: header/index checksum mismatch`);
   if (nib !== NTILES * D * 24) throw new Error(`${path}: index is ${nib} bytes`);
   if (header.tiles && (header.tiles[0] !== TY || header.tiles[1] !== TX)) throw new Error(`${path}: tiling ${header.tiles}`);
+  const products = checkProducts(header.products, D, path);
   const iv = new DataView(b.buffer, b.byteOffset + PREAMBLE + hl, nib);
   const off = new Float64Array(NTILES * D), len = new Float64Array(NTILES * D);
   const dig = new BigInt64Array(NTILES * D);
@@ -205,7 +217,7 @@ export async function openPack(fetcher, path, signal) {
     dig[k] = iv.getBigInt64(24 * k + 16, true);
   }
   return {
-    path, header, dates: header.dates, nDays: D, hours: header.hours_per_day,
+    path, header, dates: header.dates, products, nDays: D, hours: header.hours_per_day,
     data0: need, off, len, dig, headBytes: b.length,
   };
 }

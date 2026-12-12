@@ -25,6 +25,30 @@ pub const TY: usize = 16;
 pub const TX: usize = 16;
 pub const NTILES: usize = TY * TX;
 const PREAMBLE: usize = 42;
+/// Values of the optional header key `products`: final ERA5 or provisional ERA5T.
+pub const PRODUCTS: [&str; 2] = ["era5", "era5t"];
+
+/// The header's optional `products` (FORMAT.md section 2) checked against `n_days`:
+/// one "era5" or "era5t" per day. Absent (or null, as the Python reader treats it)
+/// means every day is final ERA5.
+pub fn parse_products(v: Option<&Value>, n_days: usize, src: &str) -> Result<Vec<String>> {
+    let bad = || {
+        Error::Format(format!(
+            "{src}: header products must list one of \"era5\", \"era5t\" per day ({n_days} days)"
+        ))
+    };
+    match v {
+        None | Some(Value::Null) => Ok(vec![PRODUCTS[0].to_string(); n_days]),
+        Some(Value::Array(a)) if a.len() == n_days => a
+            .iter()
+            .map(|x| match x.as_str() {
+                Some(s) if PRODUCTS.contains(&s) => Ok(s.to_string()),
+                _ => Err(bad()),
+            })
+            .collect(),
+        Some(_) => Err(bad()),
+    }
+}
 
 /// `np.linspace(0, n, k + 1).round()` edges as (start, end) pairs. numpy computes
 /// i * (n / k) and rounds half to even (721 / 16 * 8 = 360.5 -> 360).
@@ -135,10 +159,15 @@ pub struct Pack {
     file: File,
     pub header: Value,
     pub dates: Vec<String>,
+    /// Per day, "era5" (final) or "era5t" (provisional); all "era5" when the header has
+    /// no `products` key.
+    pub products: Vec<String>,
     pub hours_per_day: usize,
     /// (tile, day) -> (offset, length, digest)
     index: Vec<[i64; 3]>,
     pub data0: u64,
+    /// File length in bytes (every blob must end within it).
+    file_len: u64,
     tiles: Vec<((usize, usize), (usize, usize))>,
     key_var: String,
     key_tier: String,
@@ -149,6 +178,7 @@ impl Pack {
         let path = path.as_ref().to_path_buf();
         let file = File::open(&path)?;
         let src = path.display().to_string();
+        let file_len = file.metadata()?.len();
         let mut pre = [0u8; PREAMBLE];
         read_at(&file, 0, &mut pre).map_err(|_| Error::Format(format!("{src}: truncated")))?;
         if &pre[..4] != MAGIC {
@@ -161,6 +191,10 @@ impl Pack {
             )));
         }
         let hl = u32::from_le_bytes([pre[6], pre[7], pre[8], pre[9]]) as usize;
+        // lengths from the file are checked against its size before anything is read
+        if hl as u64 > file_len.saturating_sub(PREAMBLE as u64) {
+            return Err(Error::Format(format!("{src}: truncated header")));
+        }
         let mut hb = vec![0u8; hl];
         read_at(&file, PREAMBLE as u64, &mut hb)
             .map_err(|_| Error::Format(format!("{src}: truncated header")))?;
@@ -176,6 +210,9 @@ impl Pack {
         let nib = geti("index_bytes")?;
         let n_days = geti("n_days")?;
         let hours_per_day = geti("hours_per_day")?;
+        if nib as u64 > file_len.saturating_sub((PREAMBLE + hl) as u64) {
+            return Err(Error::Format(format!("{src}: truncated index")));
+        }
         let mut ib = vec![0u8; nib];
         read_at(&file, (PREAMBLE + hl) as u64, &mut ib)
             .map_err(|_| Error::Format(format!("{src}: truncated index")))?;
@@ -187,10 +224,19 @@ impl Pack {
                 "{src}: header/index checksum mismatch"
             )));
         }
-        if nib != NTILES * n_days * 24 {
+        if n_days == 0 {
+            return Err(Error::Format(format!("{src}: the pack holds no days")));
+        }
+        // a blob's hour count is a u16 (FORMAT.md section 3)
+        if !(1..=65535).contains(&hours_per_day) {
             return Err(Error::Format(format!(
-                "{src}: index is {nib} bytes, expected {}",
-                NTILES * n_days * 24
+                "{src}: hours_per_day {hours_per_day} not within 1..=65535"
+            )));
+        }
+        let want = n_days.checked_mul(NTILES * 24);
+        if want != Some(nib) {
+            return Err(Error::Format(format!(
+                "{src}: index is {nib} bytes, expected 256 x {n_days} days x 24"
             )));
         }
         // the reader's tiling is fixed (pack.TILES); refuse a header that says otherwise
@@ -223,6 +269,7 @@ impl Pack {
                 dates.len()
             )));
         }
+        let products = parse_products(header.get("products"), n_days, &src)?;
         let index = ib
             .chunks_exact(24)
             .map(|c| {
@@ -241,9 +288,11 @@ impl Pack {
             file,
             header,
             dates,
+            products,
             hours_per_day,
             index,
             data0: (PREAMBLE + hl + nib) as u64,
+            file_len,
             tiles: tiles(),
             key_var,
             key_tier,
@@ -254,22 +303,47 @@ impl Pack {
         self.dates.len()
     }
 
+    /// ((y0, y1), (x0, x1)) of tile t; panics if t >= 256.
     pub fn tile_bounds(&self, t: usize) -> ((usize, usize), (usize, usize)) {
         self.tiles[t]
     }
 
-    pub fn entry(&self, t: usize, d: usize) -> [i64; 3] {
-        self.index[t * self.n_days() + d]
+    /// Index entry (offset, length, digest) of tile t, day d.
+    pub fn entry(&self, t: usize, d: usize) -> Result<[i64; 3]> {
+        if t >= NTILES || d >= self.n_days() {
+            return Err(Error::Format(format!(
+                "tile {t} day {d} out of range (256 tiles, {} days)",
+                self.n_days()
+            )));
+        }
+        Ok(self.index[t * self.n_days() + d])
+    }
+
+    /// File offset and length of a span of blobs starting `off` bytes into the blob
+    /// area, `len` bytes long, if it lies within the file.
+    fn span(&self, off: i64, len: i64) -> Option<(u64, usize)> {
+        if off < 0 || len <= 0 {
+            return None;
+        }
+        let start = self.data0.checked_add(off as u64)?;
+        let end = start.checked_add(len as u64)?;
+        if end > self.file_len {
+            return None;
+        }
+        Some((start, usize::try_from(len).ok()?))
     }
 
     /// Raw blob bytes of tile t, day d (not yet checked).
     pub fn read_blob(&self, t: usize, d: usize) -> Result<Vec<u8>> {
-        let [off, len, _] = self.entry(t, d);
-        if off < 0 || len <= 0 {
-            return Err(Error::Format(format!("tile {t} day {d}: bad index entry")));
-        }
-        let mut b = vec![0u8; len as usize];
-        read_at(&self.file, self.data0 + off as u64, &mut b).map_err(|e| {
+        let [off, len, _] = self.entry(t, d)?;
+        let (at, n) = self.span(off, len).ok_or_else(|| {
+            Error::Format(format!(
+                "{}: tile {t} day {d}: index entry ({off}, {len}) outside the file",
+                self.path.display()
+            ))
+        })?;
+        let mut b = vec![0u8; n];
+        read_at(&self.file, at, &mut b).map_err(|e| {
             Error::Format(format!(
                 "{}: truncated blob (tile {t} day {d}): {e}",
                 self.path.display()
@@ -280,14 +354,15 @@ impl Pack {
 
     /// Bytes of tiles `t` for days d0..=d1 in one read (tile-major: contiguous).
     pub fn read_tile_span(&self, t: usize, d0: usize, d1: usize) -> Result<(i64, Vec<u8>)> {
-        let o0 = self.entry(t, d0)[0];
-        let e = self.entry(t, d1);
-        let n = e[0] + e[1] - o0;
-        if o0 < 0 || n <= 0 {
-            return Err(Error::Format(format!("tile {t}: bad index entries")));
-        }
-        let mut b = vec![0u8; n as usize];
-        read_at(&self.file, self.data0 + o0 as u64, &mut b)?;
+        let o0 = self.entry(t, d0)?[0];
+        let e = self.entry(t, d1)?;
+        let (at, n) = e[0]
+            .checked_add(e[1])
+            .and_then(|end| end.checked_sub(o0))
+            .and_then(|n| self.span(o0, n))
+            .ok_or_else(|| Error::Format(format!("tile {t}: bad index entries")))?;
+        let mut b = vec![0u8; n];
+        read_at(&self.file, at, &mut b)?;
         Ok((o0, b))
     }
 
@@ -306,23 +381,23 @@ impl Pack {
         i64::from_le_bytes(blake2b8(&v))
     }
 
-    /// Check a blob against its index digest, decode it and check its shape.
+    /// Check a blob against its index digest, check its shape (before decoding:
+    /// the tile's shape is known) and decode it.
     pub fn decode_blob(&self, t: usize, d: usize, b: &[u8], opt: Options) -> Result<Vec<f32>> {
-        if self.blob_digest(d, t, b) != self.entry(t, d)[2] {
+        let want_digest = self.entry(t, d)?[2];
+        if self.blob_digest(d, t, b) != want_digest {
             return Err(Error::Integrity(format!(
                 "{}: tile {t} day {} does not match its index digest",
                 self.path.display(),
                 self.dates[d]
             )));
         }
-        let (h, y) = blob::decode_any(b, opt)?;
         let ((y0, y1), (x0, x1)) = self.tiles[t];
-        if h.shape != (self.hours_per_day, y1 - y0, x1 - x0) {
-            return Err(Error::Format(format!(
-                "tile {t} day {}: shape {:?}",
-                self.dates[d], h.shape
-            )));
-        }
+        let want = (self.hours_per_day, y1 - y0, x1 - x0);
+        let (_, y) = blob::decode_any_shaped(b, opt, Some(want)).map_err(|e| match e {
+            Error::Format(m) => Error::Format(format!("tile {t} day {}: {m}", self.dates[d])),
+            e => e,
+        })?;
         Ok(y)
     }
 
@@ -335,29 +410,28 @@ impl Pack {
     /// length, every blob's index digest. Returns the blob count.
     pub fn verify(&self) -> Result<usize> {
         let n = self.index.len();
-        let mut ok = self.index[0][0] == 0;
-        for k in 0..n {
-            if self.index[k][1] <= 0
-                || (k > 0 && self.index[k][0] != self.index[k - 1][0] + self.index[k - 1][1])
-            {
-                ok = false;
+        // offsets start at 0 and are contiguous; the running end never overflows
+        let mut end: i64 = 0;
+        for e in &self.index {
+            if e[0] != end || e[1] <= 0 {
+                return Err(Error::Format("index offsets are not contiguous".into()));
             }
+            end = end
+                .checked_add(e[1])
+                .ok_or_else(|| Error::Format("index offsets overflow".into()))?;
         }
-        if !ok {
-            return Err(Error::Format("index offsets are not contiguous".into()));
-        }
-        let end = self.data0 + (self.index[n - 1][0] + self.index[n - 1][1]) as u64;
+        let end = self.data0.checked_add(end as u64);
         let len = self.file.metadata()?.len();
-        if len != end {
+        if end != Some(len) {
             return Err(Error::Format(format!(
-                "file is {len} bytes, index says {end}"
+                "file is {len} bytes, index says {end:?}"
             )));
         }
         for t in 0..NTILES {
             let (o0, buf) = self.read_tile_span(t, 0, self.n_days() - 1)?;
             for d in 0..self.n_days() {
-                let [o, l, dg] = self.entry(t, d);
-                let s = (o - o0) as usize;
+                let [o, l, dg] = self.entry(t, d)?;
+                let s = (o - o0) as usize; // contiguous, within the span read above
                 if self.blob_digest(d, t, &buf[s..s + l as usize]) != dg {
                     return Err(Error::Integrity(format!(
                         "tile {t} day {} digest mismatch",
@@ -380,9 +454,21 @@ impl Pack {
         opt: Options,
         out: &mut [f32],
     ) -> Result<()> {
+        if !(h0 < h1 && h1 <= self.hours_per_day) || d >= self.n_days() {
+            return Err(Error::Format(format!(
+                "day {d} hours {h0}..{h1} not within {} days x {} hours",
+                self.n_days(),
+                self.hours_per_day
+            )));
+        }
         let nh = h1 - h0;
-        assert!(h1 <= self.hours_per_day && h0 < h1);
-        assert_eq!(out.len(), nh * NY * NX);
+        if out.len() != nh * NY * NX {
+            return Err(Error::Format(format!(
+                "output holds {} values, {nh} hours of the globe need {}",
+                out.len(),
+                nh * NY * NX
+            )));
+        }
         par_map(
             NTILES,
             threads,
@@ -420,7 +506,7 @@ impl Pack {
     /// SHA-256 of a whole decoded day (24 x 721 x 1440 float32 LE), as the manifest's
     /// `decoded_sha256`.
     pub fn day_sha256(&self, d: usize, threads: usize, opt: Options) -> Result<String> {
-        let mut out = vec![0f32; self.hours_per_day * NY * NX];
+        let mut out = blob::alloc(self.hours_per_day * NY * NX, 0f32)?;
         self.decode_day_into(d, 0, self.hours_per_day, threads, opt, &mut out)?;
         Ok(crate::hash::hex(&crate::npy::sha256_f32(&out)))
     }

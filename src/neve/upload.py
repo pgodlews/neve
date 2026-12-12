@@ -9,9 +9,13 @@ months, after which the staged files are deleted and the unit is marked uploaded
 """
 import argparse, hashlib, json, pathlib, shutil, sqlite3, sys, time
 
+from .dispatch import MANIFEST_DIRS, PATH_RE, SHA_RE, canonical, manifest_path, path_in_unit, sha_file
+
 
 def staged_units(state):
-    c = sqlite3.connect(pathlib.Path(state) / "state.db", isolation_level=None)
+    # the dispatcher may hold the write lock for a moment: wait rather than fail
+    # after a commit to Hugging Face went through
+    c = sqlite3.connect(pathlib.Path(state) / "state.db", isolation_level=None, timeout=60)
     c.execute("create table if not exists uploaded (unit text primary key, commit_id text, at real)")
     rows = c.execute("""select u.unit, r.manifest from units u join results r
                         on r.unit = u.unit and r.primary_copy = 1
@@ -21,15 +25,32 @@ def staged_units(state):
 
 
 def check(stage, unit, manifest):
-    files = [(f["path"], f["sha256"]) for f in manifest["files"]]
-    for rel, want in files:
-        p = stage / unit / rel
-        if hashlib.sha256(p.read_bytes()).hexdigest() != want:
+    """The staged files of a done unit, checked again before they go public: only the
+    unit's own pack paths, each matching its SHA-256 and holding the whole month (a
+    provisional unit: the same first days of the month, under era5t/), and the staged
+    manifest file equal to the manifest the dispatcher accepted."""
+    from .products import covered, provisional_covered, is_provisional
+    full = set((provisional_covered(manifest) if is_provisional(unit) else covered(manifest)).values())
+    files = []
+    for f in manifest["files"]:
+        rel, want = f.get("path"), f.get("sha256")
+        if not isinstance(rel, str) or not PATH_RE.match(rel) or rel.startswith(MANIFEST_DIRS) \
+                or not path_in_unit(unit, rel):
+            raise RuntimeError(f"{unit}: bad file path {rel!r} in its manifest")
+        if not isinstance(want, str) or not SHA_RE.match(want):
+            raise RuntimeError(f"{unit}/{rel}: no SHA-256 in its manifest")
+        if rel not in full:
+            raise RuntimeError(f"{unit}/{rel}: the manifest does not cover every day of the month")
+        if sha_file(stage / unit / rel) != want:
             raise RuntimeError(f"{unit}/{rel}: staged file does not match its manifest")
-    mp = stage / unit / f"manifests/{unit[:4]}/{unit}.json"
+        files.append(rel)
+    mrel = manifest_path(unit)
+    mp = stage / unit / mrel
     if not mp.exists():
         raise RuntimeError(f"{unit}: manifest file missing")
-    return [rel for rel, _ in files] + [f"manifests/{unit[:4]}/{unit}.json"]
+    if canonical(json.loads(mp.read_text())) != canonical(manifest):
+        raise RuntimeError(f"{unit}: staged manifest file differs from the accepted manifest")
+    return files + [mrel]
 
 
 def main():

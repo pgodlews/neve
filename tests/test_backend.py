@@ -98,6 +98,28 @@ def test_decode_into_many_packs(neve_root):
         neve_rs.decode_into(items, (100, 140), cols, np.zeros((3, 4, 40, 120), np.float32)[:, :, :, ::2])
 
 
+def test_decode_into_refuses_non_c_order_and_wrapping_offsets(neve_root):
+    """Review (blocker): a Fortran-ordered `out` passed the contiguity check and the
+    C-order offsets scattered the values; an output-time offset near 2^64 wrapped the
+    bounds check and panicked. Both are refused before any decoding."""
+    root, _ = neve_root
+    p = neve_rs.Pack(str(pack_path(root, "t2m", "2020-01")))
+    cols = list(range(0, 50))
+    ref = np.zeros((2, 1, 40, 50), np.float32)
+    neve_rs.decode_into([(p, 0, 0, 2, 0, 0)], (100, 140), cols, ref)
+    for bad in (np.asfortranarray(np.zeros((2, 1, 40, 50), np.float32)),
+                np.zeros((50, 40, 1, 2), np.float32).T):
+        with pytest.raises(ValueError, match="C-contiguous"):
+            neve_rs.decode_into([(p, 0, 0, 2, 0, 0)], (100, 140), cols, bad)
+        assert not bad.any()
+    out = np.zeros((2, 1, 40, 50), np.float32)
+    for t_off in (2**64 - 1, 2**64 - 2, 2**63):
+        with pytest.raises((ValueError, OverflowError)):
+            neve_rs.decode_into([(p, 0, 0, 2, t_off, 0)], (100, 140), cols, out)
+    neve_rs.decode_into([(p, 0, 0, 2, 0, 0)], (100, 140), cols, out)
+    assert bits_equal(out, ref)
+
+
 def test_corruption_is_refused_by_both(neve_root, tmp_path):
     root, _ = neve_root
     src = pack_path(root, "t2m", "2020-01")

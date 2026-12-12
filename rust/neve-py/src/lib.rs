@@ -7,7 +7,12 @@
 //!
 //! The decoding itself is `neve_decode::pack::Pack::tile`, unchanged: values are
 //! bit-identical to the Python reference decoder.
+//!
+//! Encoding (`encode_safe`, `encode_wetdry`, `encode_day`) is `neve-encode`: blobs
+//! byte-identical to the Python/numba encoder (`neve.safe.compress`,
+//! `neve.wetdry.compress`, `neve.build.encode_day`). `neve.rust_encode` wraps these.
 
+use std::borrow::Cow;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -15,9 +20,10 @@ use neve_decode::blob::{self, Options};
 use neve_decode::pack::{self, Pack as RPack, NTILES, NX, NY};
 use neve_decode::Error;
 use numpy::ndarray::{Array, IxDyn};
-use numpy::{IntoPyArray, PyArrayDyn, PyReadwriteArrayDyn, PyUntypedArrayMethods};
+use numpy::{IntoPyArray, PyArrayDyn, PyReadonlyArray3, PyReadwriteArrayDyn, PyUntypedArrayMethods};
 use pyo3::create_exception;
-use pyo3::exceptions::{PyIOError, PyIndexError, PyValueError};
+use pyo3::exceptions::{PyIOError, PyIndexError, PyNotImplementedError, PyRuntimeError, PyValueError};
+use pyo3::types::PyDict;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
@@ -137,7 +143,11 @@ fn decode_box(
     if cols.is_empty() || cols.iter().any(|&x| x >= NX) {
         return Err(fmt_err(format!("columns must be non-empty and below {NX}")));
     }
-    if ny != y1 - y0 || nx != cols.len() || out.len() != nt * nc * ny * nx {
+    let total = nt
+        .checked_mul(nc)
+        .and_then(|v| v.checked_mul(ny))
+        .and_then(|v| v.checked_mul(nx));
+    if ny != y1 - y0 || nx != cols.len() || total != Some(out.len()) {
         return Err(fmt_err(format!(
             "output shape {shape:?} does not match {} rows x {} columns",
             y1 - y0,
@@ -163,7 +173,8 @@ fn decode_box(
                 it.h0, it.h1, p.hours_per_day
             )));
         }
-        if it.ch >= nc || it.t_off + (it.h1 - it.h0) > nt {
+        // checked: an offset near usize::MAX must not wrap round into the output
+        if it.ch >= nc || it.t_off.checked_add(it.h1 - it.h0).is_none_or(|e| e > nt) {
             return Err(fmt_err(format!(
                 "item (time {}+{}, channel {}) is outside the output {shape:?}",
                 it.t_off,
@@ -271,6 +282,13 @@ impl Pack {
     #[getter]
     fn dates(&self) -> Vec<String> {
         self.inner.dates.clone()
+    }
+
+    /// Per day, "era5" (final) or "era5t" (provisional ERA5T); all "era5" when the
+    /// header has no `products` key.
+    #[getter]
+    fn products(&self) -> Vec<String> {
+        self.inner.products.clone()
     }
 
     #[getter]
@@ -453,6 +471,11 @@ fn decode_into(
     if shp.len() != 4 {
         return Err(PyValueError::new_err(format!("out must be 4-D (T, C, Y, X), got {shp:?}")));
     }
+    // a Fortran-ordered array is "contiguous" too, and as_slice_mut would hand out its
+    // memory in Fortran order: the C-order offsets below would scatter the values
+    if !out.is_c_contiguous() {
+        return Err(PyValueError::new_err("out must be C-contiguous (numpy.ascontiguousarray)"));
+    }
     let shape = [shp[0], shp[1], shp[2], shp[3]];
     let mut packs = Vec::with_capacity(items.len());
     let mut opts = Vec::with_capacity(items.len());
@@ -513,6 +536,150 @@ fn decode_blobs<'py>(
         .collect()
 }
 
+// ---------------------------------------------------------------- encoding
+
+fn enc_err(e: neve_encode::Error) -> PyErr {
+    match e {
+        neve_encode::Error::Refused(s) => PyValueError::new_err(s),
+        neve_encode::Error::Broken(s) => PyRuntimeError::new_err(s),
+        e @ neve_encode::Error::Unsupported(_) => PyNotImplementedError::new_err(e.to_string()),
+    }
+}
+
+type Shape3 = (usize, usize, usize);
+
+/// The values of x in logical (C) order: borrowed when x is C-contiguous, else copied
+/// (`as_slice` alone also accepts Fortran-ordered arrays and would return their memory
+/// order, silently transposing the field).
+fn input3<'a>(x: &'a PyReadonlyArray3<'_, f32>) -> PyResult<(Cow<'a, [f32]>, Shape3)> {
+    let s = x.shape();
+    let shape = (s[0], s[1], s[2]);
+    if x.is_c_contiguous() {
+        if let Ok(v) = x.as_slice() {
+            return Ok((Cow::Borrowed(v), shape));
+        }
+    }
+    Ok((Cow::Owned(x.as_array().iter().copied().collect()), shape))
+}
+
+/// `neve.safe.compress(x, eb, method, lo, hi, strict=, allow_const=, mask_coder=,
+/// return_decoded=True)` for a float32 (T, Y, X) array without rules or a bound map.
+/// Returns (blob, decoded float32 array). verify: decode the blob again (digest checked).
+#[pyfunction]
+#[pyo3(signature = (x, eb, method="hier2", lo=f64::NEG_INFINITY, hi=f64::INFINITY, strict=true,
+                    allow_const=true, mask_coder="zstd", verify=true))]
+#[allow(clippy::too_many_arguments)]
+fn encode_safe<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray3<'py, f32>,
+    eb: f64,
+    method: &str,
+    lo: f64,
+    hi: f64,
+    strict: bool,
+    allow_const: bool,
+    mask_coder: &str,
+    verify: bool,
+) -> PyResult<(Bound<'py, PyBytes>, Bound<'py, PyArrayDyn<f32>>)> {
+    let o = neve_encode::safe::Options {
+        method: neve_encode::safe::Method::parse(method).map_err(enc_err)?,
+        lo,
+        hi,
+        strict,
+        allow_const,
+        mask_coder: neve_encode::safe::MaskCoder::parse(mask_coder).map_err(enc_err)?,
+        verify,
+    };
+    let (v, shape) = input3(&x)?;
+    let (b, y) = py.detach(|| neve_encode::safe::compress(&v, shape, eb, &o)).map_err(enc_err)?;
+    Ok((PyBytes::new(py, &b), to_array(py, y, &[shape.0, shape.1, shape.2])?))
+}
+
+/// `neve.wetdry.compress(x, eb, method, dry_below, return_decoded=True, mask_coder)`.
+#[pyfunction]
+#[pyo3(signature = (x, eb, method="hier2", dry_below=0.0, mask_coder="ctx", verify=true))]
+fn encode_wetdry<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray3<'py, f32>,
+    eb: f64,
+    method: &str,
+    dry_below: f64,
+    mask_coder: &str,
+    verify: bool,
+) -> PyResult<(Bound<'py, PyBytes>, Bound<'py, PyArrayDyn<f32>>)> {
+    let o = neve_encode::wetdry::Options {
+        method: neve_encode::safe::Method::parse(method).map_err(enc_err)?,
+        dry_below,
+        mask_coder: neve_encode::safe::MaskCoder::parse(mask_coder).map_err(enc_err)?,
+        verify,
+    };
+    let (v, shape) = input3(&x)?;
+    let (b, y) = py.detach(|| neve_encode::wetdry::compress(&v, shape, eb, &o)).map_err(enc_err)?;
+    Ok((PyBytes::new(py, &b), to_array(py, y, &[shape.0, shape.1, shape.2])?))
+}
+
+/// `neve.build.encode_day` for one variable-day: x (T, 721, 1440) float32, tiers
+/// [(tier, bound)]. Returns {tier: dict(blobs, encoded_sha256, decoded_sha256,
+/// max_err_over_eb, bytes)}. threads: tiles encoded in parallel (default 1: the build
+/// already runs one process per variable).
+#[pyfunction]
+#[pyo3(signature = (x, tiers, wetdry=false, lo=f64::NEG_INFINITY, hi=f64::INFINITY, method="hier2",
+                    verify=true, threads=1))]
+#[allow(clippy::too_many_arguments)]
+fn encode_day<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray3<'py, f32>,
+    tiers: Vec<(usize, f64)>,
+    wetdry: bool,
+    lo: f64,
+    hi: f64,
+    method: &str,
+    verify: bool,
+    threads: Option<usize>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let (v, shape) = input3(&x)?;
+    if (shape.1, shape.2) != (NY, NX) {
+        return Err(PyValueError::new_err(format!("expected (T, {NY}, {NX}), got {shape:?}")));
+    }
+    let o = neve_encode::day::DayOptions {
+        method: neve_encode::safe::Method::parse(method).map_err(enc_err)?,
+        wetdry,
+        lo,
+        hi,
+        verify,
+        threads: nthreads(threads),
+    };
+    let res = py
+        .detach(|| neve_encode::day::encode_day(&v, shape.0, &tiers, &o))
+        .map_err(enc_err)?;
+    let out = PyDict::new(py);
+    for r in res {
+        let d = PyDict::new(py);
+        let blobs: Vec<Bound<'py, PyBytes>> = r.blobs.iter().map(|b| PyBytes::new(py, b)).collect();
+        d.set_item("blobs", blobs)?;
+        d.set_item("encoded_sha256", r.encoded_sha256)?;
+        d.set_item("decoded_sha256", r.decoded_sha256)?;
+        d.set_item("max_err_over_eb", r.max_err_over_eb)?;
+        d.set_item("bytes", r.bytes)?;
+        out.set_item(r.tier, d)?;
+    }
+    Ok(out)
+}
+
+/// The libzstd the encoder links (byte identity needs the same as pyzstd's).
+#[pyfunction]
+fn zstd_version() -> String {
+    neve_encode::zstd19::version()
+}
+
+/// zstd level 19 exactly as the encoder writes masks and exception lists. With
+/// `zstd_version` this lets Python compare the encoder's zstd with pyzstd's by the
+/// bytes they produce (`neve.backend`), not by a version string.
+#[pyfunction]
+fn zstd_compress19<'py>(py: Python<'py>, data: &[u8]) -> Bound<'py, PyBytes> {
+    PyBytes::new(py, &neve_encode::zstd19::compress(data))
+}
+
 #[pyfunction]
 fn default_threads() -> usize {
     pack::default_threads()
@@ -531,6 +698,11 @@ fn _neve_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(decode_blobs, m)?)?;
     m.add_function(wrap_pyfunction!(default_threads, m)?)?;
     m.add_function(wrap_pyfunction!(tiles, m)?)?;
+    m.add_function(wrap_pyfunction!(encode_safe, m)?)?;
+    m.add_function(wrap_pyfunction!(encode_wetdry, m)?)?;
+    m.add_function(wrap_pyfunction!(encode_day, m)?)?;
+    m.add_function(wrap_pyfunction!(zstd_version, m)?)?;
+    m.add_function(wrap_pyfunction!(zstd_compress19, m)?)?;
     m.add("IntegrityError", m.py().get_type::<IntegrityError>())?;
     m.add("NY", NY)?;
     m.add("NX", NX)?;

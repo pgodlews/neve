@@ -1,6 +1,6 @@
 [package]
 name = "neve-wasm"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "WebAssembly (wasm-bindgen) bindings for neve-decode: decode Neve tile-day blobs in the browser"
 license = "MIT"

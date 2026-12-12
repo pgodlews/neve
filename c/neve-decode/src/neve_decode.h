@@ -20,7 +20,7 @@
 extern "C" {
 #endif
 
-#define ND_VERSION "0.1.0"
+#define ND_VERSION "0.2.0"
 
 typedef enum {
     ND_OK = 0,
@@ -111,6 +111,9 @@ int nd_pack_tier(const nd_pack *p);
 int nd_pack_n_days(const nd_pack *p);
 int nd_pack_hours_per_day(const nd_pack *p);
 const char *nd_pack_date(const nd_pack *p, int day);
+/* "era5" (final) or "era5t" (provisional ERA5T) for a day, from the optional header key
+ * `products` ("era5" for every day when it is absent); NULL if day is out of range. */
+const char *nd_pack_product(const nd_pack *p, int day);
 const char *nd_pack_header_json(const nd_pack *p, size_t *len);
 uint64_t nd_pack_file_size(const nd_pack *p);
 

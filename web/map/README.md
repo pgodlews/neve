@@ -151,6 +151,11 @@ Sizes: `neve_wasm_bg.wasm` 200 kB (77 kB gzipped), the page's own JS 39 kB.
   compares its SHA-256 with `decoded_sha256` in the month manifest (written by the
   encoder), and the fetched blobs with `encoded_sha256`. Result: both match (1979-01-15,
   1986-05-20).
+* `node web/map/test/products.mjs`: `openPack` on a pack with the optional `products`
+  header key (per day `era5` / `era5t`, returned as `pack.products`; all `era5` when the
+  key is absent), written by the Python `neve.pack.write`, and on edited copies: a list
+  of the wrong length or with other values is refused. The map itself reads the final
+  paths only, so it shows no ERA5T days.
 * `python web/map/test/compare_neve_rs.py OUT_DIR` (needs `neve_rs`): decodes the same
   bytes natively. Result: 256/256 tile-days bit-identical, and identical values at sample
   points (e.g. London 1979-01-15 12 UTC: 277.3329772949219 K, also what the page's

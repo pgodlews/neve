@@ -161,6 +161,21 @@ def main():
     probe(a, "const 5.0 with hi = -1e300 (float32(hi) overflows to -inf)",
           [("reading A: hi32 = -inf, values clipped to -inf", P("hi-neg1e300-clip")),
            ("reading B: no clip, values 5.0", P("hi-neg1e300-no-clip"))])
+    # 1b. mixed: one limit's float32 overflows, the other is finite. Section 12 clips
+    #     when either float32 limit is finite, with lo32 = float32(lo) = +inf: then
+    #     min(max(v, +inf), hi32) = hi32 (reading A, Python and Rust; the C decoder
+    #     used -inf for an overflowing lo, reading B, until the 2026-12 review)
+    const_pack(P("mixed-lo1e300-hi1-A"), 0.0, 1e300, 1.0, 1.0)
+    const_pack(P("mixed-lo1e300-hi1-B"), 0.0, 1e300, 1.0, 0.0)
+    probe(a, "const 0.0 with lo = 1e300, hi = 1 (float32(lo) overflows, hi finite)",
+          [("reading A: lo32 = +inf, clip gives hi32 = 1.0", P("mixed-lo1e300-hi1-A")),
+           ("reading B: lo32 = -inf, values 0.0", P("mixed-lo1e300-hi1-B"))])
+    const_pack(P("mixed-hi-neg1e300-lo-1-A"), 5.0, -1.0, -1e300, -math.inf)
+    const_pack(P("mixed-hi-neg1e300-lo-1-B"), 5.0, -1.0, -1e300, 5.0)
+    probe(a, "const 5.0 with lo = -1, hi = -1e300 (float32(hi) overflows, lo finite)",
+          [("reading A: hi32 = -inf, clip gives -inf", P("mixed-hi-neg1e300-lo-1-A")),
+           ("reading B: hi32 = +inf, values 5.0", P("mixed-hi-neg1e300-lo-1-B"))])
+
     const_pack(P("lo-flt-max-round"), 5.0, 3.4028235e38 * (1 + 2**-26), math.inf, 3.4028234663852886e38)
     probe(a, "const 5.0 with lo just above FLT_MAX (float32(lo) rounds down to FLT_MAX)",
           [("values clipped to FLT_MAX", P("lo-flt-max-round"))])

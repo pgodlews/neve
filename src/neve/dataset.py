@@ -19,9 +19,17 @@ requested box is read at once.
 
 Every variable carries its guarantee in `attrs["error_bound"]`: each decoded value is
 within that much of ERA5, in the variable's units.
+
+Final ERA5 and provisional ERA5T: by default only final ERA5 is read. With
+`provisional=True`, months that final ERA5 does not cover yet are read from the
+provisional ERA5T copy (era5t/, the days released so far; a month published both ways
+is read from the final copy). The `product` coordinate says, per hour, "era5" or
+"era5t"; attrs "era5_time_range" and "era5t_time_range" give the span of each.
 """
 import datetime as dt
+import os
 import threading
+import time
 
 import numpy as np
 
@@ -47,18 +55,162 @@ def _short(name):
     raise KeyError(f"unknown variable {name!r}; known: {sorted(SHORT)} (or short names {sorted(ARCO)})")
 
 
-def _time_range(start, end):
-    """Inclusive [start, end] as pandas Timestamps. A date-only `end` means the whole day."""
+def utc(x, what="time"):
+    """x as a naive pandas Timestamp in UTC. A time with a UTC offset ("2016-01-01T12:00+02:00")
+    is converted to UTC; a time without one is taken as UTC."""
     import pandas as pd
+    if isinstance(x, str) and not x.strip():
+        raise ValueError(f"{what} is empty")
+    try:
+        t = pd.Timestamp(x)
+    except (ValueError, TypeError) as e:
+        raise ValueError(f"{what} {x!r} is not a time (use e.g. '2016-01-01' or '2016-01-01T12')") from e
+    if t is pd.NaT:
+        raise ValueError(f"{what} is NaT (not a time)")
+    if t.tzinfo is not None:
+        t = t.tz_convert("UTC").tz_localize(None)
+    return t
+
+
+def _aware(x):
+    """True if x carries a UTC offset (a string with one, or a tz-aware time)."""
+    import pandas as pd
+    try:
+        return pd.Timestamp(x).tzinfo is not None
+    except (ValueError, TypeError):
+        return False
+
+
+def _check_mixture(named):
+    """Refuse a mixture of times with and without a UTC offset: say which is which."""
+    given = {k: v for k, v in named.items() if v is not None}
+    aware = sorted(k for k, v in given.items() if _aware(v))
+    naive = sorted(k for k, v in given.items() if not _aware(v))
+    if aware and naive:
+        raise ValueError(f"times mix UTC offsets ({', '.join(aware)}) with plain UTC times "
+                         f"({', '.join(naive)}): give all with an offset or all in UTC without one")
+
+
+def _end_of(end, e):
+    """A date-only, month-only or year-only `end` covers that whole day, month or year."""
+    import pandas as pd
+    if isinstance(end, str):
+        x = end.strip()
+        if len(x) == 4 and x.isdigit():                                  # "2016"
+            return e + pd.offsets.YearEnd(0) + pd.Timedelta(hours=23)
+        if len(x) == 7 and x[4] == "-" and x[:4].isdigit() and x[5:].isdigit():   # "2016-01"
+            return e + pd.offsets.MonthEnd(0) + pd.Timedelta(hours=23)
+        if len(x) <= 10:                                                 # "2016-01-31"
+            return e + pd.Timedelta(hours=23)
+        return e
+    if isinstance(end, dt.date) and not isinstance(end, dt.datetime):
+        return e + pd.Timedelta(hours=23)
+    return e
+
+
+def _time_range(start, end):
+    """Inclusive [start, end] as naive UTC pandas Timestamps. A date-only `end` means the
+    whole day ("2016-01" the whole month, "2016" the whole year). Times with a UTC offset
+    are converted to UTC; mixing them with times without one is refused."""
     end = start if end is None else end
-    s, e = pd.Timestamp(start), pd.Timestamp(end)
-    date_only = (isinstance(end, str) and len(end.strip()) <= 10) or \
-        (isinstance(end, dt.date) and not isinstance(end, dt.datetime))
-    if date_only:
-        e = e + pd.Timedelta(hours=23)
+    _check_mixture({"start": start, "end": end})
+    s, e = utc(start, "start"), _end_of(end, utc(end, "end"))
     if e < s:
         raise ValueError(f"end {end} is before start {start}")
     return s, e
+
+
+def parse_times(times):
+    """`times` (a list of times) -> sorted unique numpy datetime64[ns], UTC. Refuses a
+    single string, NaT, mixtures of times with and without a UTC offset, and times that
+    are not on the hour (the data are hourly)."""
+    import pandas as pd
+    if isinstance(times, (str, bytes, dt.date, pd.Timestamp, np.datetime64)):
+        raise TypeError("times must be a list of times, e.g. ['2016-01-01T06', '2016-01-02T18'], "
+                        "not a single time")
+    times = list(times)
+    if not times:
+        raise ValueError("times is empty")
+    aware = [_aware(t) for t in times]
+    if any(aware) and not all(aware):
+        bad = [str(t) for t, a in zip(times, aware) if not a][:3]
+        raise ValueError(f"times mix values with a UTC offset and without one (e.g. {bad}): "
+                         "give all with an offset or all in UTC without one")
+    ts = [utc(t, "a value in times") for t in times]
+    off = [str(t) for t in ts if t != t.floor("h")]
+    if off:
+        raise ValueError(f"times must be on the hour (the data are hourly): {off[:3]}")
+    return np.unique(np.array([t.to_datetime64() for t in ts], dtype="datetime64[ns]"))
+
+
+# ---------------------------------------------------------------- caches shared by calls
+# Directory listings (which months exist) and opened packs (header + index, ~190 kB
+# each) are kept for LISTING_TTL / PACK_TTL seconds, so follow-up calls on the same
+# months do not fetch them again; a month published meanwhile shows up after the TTL.
+LISTING_TTL = 600.0
+PACK_TTL = 600.0
+PACK_CACHE = 64
+_cache_lock = threading.Lock()
+_listings = {}            # (fs protocol, folder) -> (time, set of names)
+_pack_cache = {}          # key -> (time, Pack), in insertion (LRU) order
+
+
+def listdir(url):
+    """Names in a folder (fsspec URL or path), cached LISTING_TTL seconds; empty if the
+    folder does not exist."""
+    fs, p = pack.url_to_fs(url)
+    key = (str(fs.protocol), p.rstrip("/"))
+    now = time.monotonic()
+    with _cache_lock:
+        hit = _listings.get(key)
+        if hit and now - hit[0] < LISTING_TTL:
+            return hit[1]
+    try:
+        # refresh: fsspec file systems (Hugging Face's included) keep their own listing
+        # cache for the life of the process; ours expires.
+        names = {x.rstrip("/").rsplit("/", 1)[-1] for x in fs.ls(key[1], detail=False, refresh=True)}
+    except (FileNotFoundError, OSError):
+        names = set()
+    with _cache_lock:
+        _listings[key] = (now, names)
+    return names
+
+
+def _pack_key(path):
+    lp = pack._local_file(path)
+    if lp:
+        st = os.stat(lp)
+        return (lp, st.st_mtime_ns, st.st_size, pack._backend.resolve())
+    return (str(path), None, None, pack._backend.resolve())
+
+
+def open_pack(path):
+    """pack.Pack(path), reused from a small cache (PACK_CACHE packs, PACK_TTL seconds; a
+    local file is reopened when it changes)."""
+    key = _pack_key(path)
+    now = time.monotonic()
+    with _cache_lock:
+        hit = _pack_cache.pop(key, None)
+        if hit and now - hit[0] < PACK_TTL:
+            _pack_cache[key] = hit
+            return hit[1]
+    P = pack.Pack(path)
+    with _cache_lock:
+        _pack_cache[key] = (now, P)
+        while len(_pack_cache) > PACK_CACHE:
+            _pack_cache.pop(next(iter(_pack_cache)))
+    return P
+
+
+def clear_caches():
+    """Forget cached listings and packs (e.g. after new months were published)."""
+    with _cache_lock:
+        _listings.clear()
+        _pack_cache.clear()
+
+
+class MissingTimesWarning(UserWarning):
+    """Some hours in `times` are not in the data (left out of the result)."""
 
 
 class _Source:
@@ -73,32 +225,27 @@ class _Source:
         self._packs, self._dirs = {}, {}
         self._lock = threading.Lock()
 
-    def path(self, var, tier, month):
-        return f"{self.root}/tier{tier}/{var}/{month[:4]}/{month}.e5c"
+    def path(self, var, tier, month, provisional=False):
+        from .products import PROVISIONAL
+        pre = f"{PROVISIONAL}/" if provisional else ""
+        return f"{self.root}/{pre}tier{tier}/{var}/{month[:4]}/{month}.e5c"
 
     def exists(self, path):
-        """One directory listing per (tier, variable, year), not one request per file."""
-        import fsspec
-        fs, p = fsspec.core.url_to_fs(path)
-        parent = p.rsplit("/", 1)[0]
-        with self._lock:
-            if parent not in self._dirs:
-                try:
-                    self._dirs[parent] = {x.rsplit("/", 1)[-1] for x in fs.ls(parent, detail=False)}
-                except (FileNotFoundError, OSError):
-                    self._dirs[parent] = set()
-            return p.rsplit("/", 1)[-1] in self._dirs[parent]
+        """One directory listing per (tier, variable, year), not one request per file;
+        listings are shared between calls for LISTING_TTL seconds."""
+        parent, name = path.rsplit("/", 1)
+        return name in listdir(parent)
 
-    def open(self, var, tier, month):
-        key = (var, tier, month)
+    def open(self, var, tier, month, provisional=False):
+        key = (var, tier, month, bool(provisional))
         with self._lock:
             if key not in self._packs:
-                self._packs[key] = pack.Pack(self.path(var, tier, month))
+                self._packs[key] = open_pack(self.path(var, tier, month, provisional))
             return self._packs[key]
 
-    def tile_block(self, var, tier, month, t):
+    def tile_block(self, var, tier, month, t, provisional=False):
         """Decode tile t for every day of the month: (hours, ty, tx) float32."""
-        P = self.open(var, tier, month)  # thread-safe; the Rust backend decodes in parallel
+        P = self.open(var, tier, month, provisional)  # thread-safe; the Rust backend decodes in parallel
         (y0, y1), (x0, x1) = pack.TILES[t]
         return P.read_index(None, np.arange(y0, y1), np.arange(x0, x1))
 
@@ -111,15 +258,20 @@ def _months(s, e):
     return out
 
 
-def _var_array(src, var, tier, months, lazy):
-    """(time, 721, 1440) array for one variable over whole months, plus its time axis."""
-    times, blocks = [], []
+def _var_array(src, var, tier, months, lazy, prov=None):
+    """(time, 721, 1440) array for one variable over whole months, its time axis and
+    each hour's product ("era5" / "era5t"). prov: {month: True} for months read from the
+    provisional copy."""
+    prov = prov or {}
+    times, blocks, prods = [], [], []
     for month in months:
-        P = src.open(var, tier, month)
+        pv = bool(prov.get(month))
+        P = src.open(var, tier, month, pv)
         H = P.H
-        for d in P.dates:
+        for d, pr in zip(P.dates, P.products):
             day = np.datetime64(d, "h")
             times.extend(day + np.arange(H) * np.timedelta64(24 // H if H else 1, "h"))
+            prods.extend([pr] * H)
         n = len(P.dates) * H
         if lazy:
             import dask
@@ -129,28 +281,48 @@ def _var_array(src, var, tier, months, lazy):
                 row = []
                 for xi, (x0, x1) in enumerate(pack.XT):
                     t = yi * len(pack.XT) + xi
-                    d = dask.delayed(src.tile_block, pure=True)(var, tier, month, t,
-                                                                 dask_key_name=f"neve-{var}-{tier}-{month}-{t}")
+                    d = dask.delayed(src.tile_block, pure=True)(
+                        var, tier, month, t, pv, dask_key_name=f"neve-{var}-{tier}-{month}{'-era5t' if pv else ''}-{t}")
                     row.append(da.from_delayed(d, (n, y1 - y0, x1 - x0), np.float32))
                 rows.append(row)
             blocks.append(da.block(rows))
         else:
             blocks.append(None)
     times = np.array(times, dtype="datetime64[ns]")
+    prods = np.array(prods, dtype=object)
     if lazy:
         import dask.array as da
-        return da.concatenate(blocks, axis=0), times
-    return None, times
+        return da.concatenate(blocks, axis=0), times, prods
+    return None, times, prods
 
 
-def _eager(src, var, tier, months, tsel, yi, xi):
-    """Read exactly the requested box (no dask)."""
-    parts = [src.open(var, tier, month).read_index(None, yi, xi) for month in months]
-    return np.concatenate(parts, axis=0)[tsel]
+def _eager(src, var, tier, months, tsel, yi, xi, prov=None):
+    """Read exactly the requested box (no dask): only the tiles it touches and only the
+    days that hold a selected hour."""
+    parts, base = [], 0
+    prov = prov or {}
+    for month in months:
+        P = src.open(var, tier, month, bool(prov.get(month)))
+        n = len(P.dates) * P.H
+        sel = tsel[(tsel >= base) & (tsel < base + n)] - base
+        if len(sel):
+            days = np.unique(sel // P.H)
+            a = P.read_index(days, yi, xi)                 # (len(days) * H, ny, nx)
+            pos = {int(d): k for k, d in enumerate(days)}
+            rows = [pos[int(h // P.H)] * P.H + int(h % P.H) for h in sel]
+            parts.append(a[rows])
+        base += n
+    return np.concatenate(parts, axis=0)
+
+
+def _span(times):
+    """'YYYY-MM-DDTHH .. YYYY-MM-DDTHH' of a time axis, or "none"."""
+    return f"{str(times[0])[:13]} .. {str(times[-1])[:13]}" if len(times) else "none"
 
 
 def open_dataset(source="era5", profile="standard", variables=None, start=None, end=None,
-                 lat=None, lon=None, *, root=None, repo=REPO, revision=None, lazy=None):
+                 lat=None, lon=None, *, times=None, root=None, repo=REPO, revision=None, lazy=None,
+                 provisional=False):
     """Open Névé ERA5 as an xarray.Dataset.
 
     source:    "era5" (the only dataset so far).
@@ -162,15 +334,40 @@ def open_dataset(source="era5", profile="standard", variables=None, start=None, 
                `end` includes that whole day. Hourly data, 1979-01-01 onwards.
     lat, lon:  optional box, (south, north) and (west, east) in degrees; longitude is
                0-360 and the box may cross 0 (e.g. lon=(350, 10)).
+    times:     optional list of hours to keep instead of every hour from start to end
+               (start/end default to the first and last, and clip the list); only the
+               months and days that hold one are opened and fetched (eager reads). A day
+               costs the same whatever hours are kept. Times must be on the hour.
+    Times are UTC. A time with a UTC offset ("2016-01-01T12:00+02:00") is converted to
+    UTC; mixing times with and without an offset is refused. A date-only `end` covers
+    that day, "YYYY-MM" that month and "YYYY" that year.
     root:      read from a local folder or another fsspec URL instead of Hugging Face.
     revision:  a Hugging Face revision (tag, branch or commit) to pin a version.
     lazy:      default: lazy (dask) if dask is installed, else read now.
+    provisional: False (default): final ERA5 only. True: months not yet published as
+               final ERA5 are read from the provisional ERA5T copy (era5t/; the latest
+               month holds only the days released so far, about 5 days behind real
+               time). Final ERA5 wins where a month exists both ways. ERA5T is
+               preliminary: final ERA5 replaces it about 2-3 months later, normally
+               with identical values.
+    The `product` coordinate (along time) is "era5" or "era5t" for each hour; attrs
+    "era5_time_range" / "era5t_time_range" give their spans ("none" if absent).
     """
     import xarray as xr
     if source != "era5":
         raise ValueError(f"unknown source {source!r}; only 'era5' exists")
     if profile not in PROFILES:
         raise ValueError(f"unknown profile {profile!r}; choose from {sorted(PROFILES)}")
+    want = None
+    if times is not None:
+        import pandas as pd
+        tl = list(times) if not isinstance(times, (str, bytes)) else times
+        want = parse_times(tl)
+        if start is not None or end is not None:
+            # offsets in start/end and in times must agree too
+            _check_mixture({"start": start, "end": end, "times": tl[0]})
+        start = start if start is not None else pd.Timestamp(want[0])
+        end = end if end is not None else pd.Timestamp(want[-1])
     if start is None:
         raise ValueError("give start (and end): the full record is 400,000+ hours")
     names = list(variables) if variables is not None else [ARCO[v] for v in ARCO]
@@ -183,14 +380,35 @@ def open_dataset(source="era5", profile="standard", variables=None, start=None, 
         except ImportError:
             lazy = False
     s, e = _time_range(start, end)
-    months = _months(s, e)
+    if want is not None:
+        want = want[(want >= np.datetime64(s)) & (want <= np.datetime64(e))]
+        if not len(want):
+            raise ValueError(f"no time in `times` falls in {s} .. {e}")
+        # only the months that hold a wanted hour: a gap between two of them is not read
+        months = sorted({str(t)[:7] for t in want.astype("datetime64[M]")})
+    else:
+        months = _months(s, e)
     src = _Source(root, repo, revision)
 
-    missing = [src.path(_short(n), PROFILES[profile][_short(n)], m)
-               for n in names for m in months if not src.exists(src.path(_short(n), PROFILES[profile][_short(n)], m))]
+    # per variable, the months read from the provisional copy (final wins where both exist)
+    prov, missing, t5_only = {}, [], []
+    for n in names:
+        v = _short(n)
+        t = PROFILES[profile][v]
+        for m in months:
+            if src.exists(src.path(v, t, m)):
+                continue
+            if src.exists(src.path(v, t, m, True)):
+                if provisional:
+                    prov.setdefault(v, {})[m] = True
+                    continue
+                t5_only.append(m)
+            missing.append(src.path(v, t, m))
     if missing:
         more = f" (and {len(missing) - 3} more)" if len(missing) > 3 else ""
-        raise FileNotFoundError(f"not published (yet): {', '.join(missing[:3])}{more}")
+        hint = (f"; provisional ERA5T data exist for {', '.join(sorted(set(t5_only))[:3])}: "
+                "pass provisional=True to read them") if t5_only else ""
+        raise FileNotFoundError(f"not published (yet): {', '.join(missing[:3])}{more}{hint}")
 
     yi = np.arange(pack.NY) if lat is None else \
         np.flatnonzero((pack.LAT >= min(lat)) & (pack.LAT <= max(lat)))
@@ -198,16 +416,28 @@ def open_dataset(source="era5", profile="standard", variables=None, start=None, 
     if len(yi) == 0 or len(xi) == 0:
         raise ValueError(f"the box lat={lat} lon={lon} contains no grid points")
 
-    data_vars, time = {}, None
+    data_vars, time, product = {}, None, None
     for n in names:
         v = _short(n)
         tier = PROFILES[profile][v]
-        arr, times = _var_array(src, v, tier, months, lazy)
-        tsel = np.flatnonzero((times >= np.datetime64(s)) & (times <= np.datetime64(e)))
+        arr, times, prods = _var_array(src, v, tier, months, lazy, prov.get(v))
+        keep = (times >= np.datetime64(s)) & (times <= np.datetime64(e))
+        if want is not None:
+            keep &= np.isin(times, want)
+        tsel = np.flatnonzero(keep)
+        if not len(tsel):
+            raise ValueError(f"no hour of the data falls in {s} .. {e}" + (" and in `times`" if want is not None else ""))
+        if want is not None and len(tsel) < len(want):
+            absent = want[~np.isin(want, times[tsel])]
+            import warnings
+            warnings.warn(f"{ARCO[v]}: {len(absent)} of the times are not in the data and are "
+                          f"left out: {[str(t)[:13] for t in absent[:3]]}", MissingTimesWarning, stacklevel=2)
         if time is None:
-            time = times[tsel]
+            time, product = times[tsel], prods[tsel]
         elif not np.array_equal(time, times[tsel]):
             raise ValueError(f"{ARCO[v]}: time axis differs from the other variables")
+        else:       # an hour is provisional if any variable's value for it is
+            product = np.where(prods[tsel] == "era5t", "era5t", product).astype(object)
         if lazy:
             arr = arr[tsel]
             if lat is not None:
@@ -215,7 +445,7 @@ def open_dataset(source="era5", profile="standard", variables=None, start=None, 
             if lon is not None:
                 arr = arr[:, :, xi]
         else:
-            arr = _eager(src, v, tier, months, tsel, yi, xi)
+            arr = _eager(src, v, tier, months, tsel, yi, xi, prov.get(v))
         eb = TIERS[v][tier]
         data_vars[ARCO[v]] = (("time", "latitude", "longitude"), arr, {
             "units": CF_UNITS.get(UNITS[v], UNITS[v]),
@@ -225,9 +455,11 @@ def open_dataset(source="era5", profile="standard", variables=None, start=None, 
             "error_bound_note": f"every value is within {eb:g} {UNITS[v]} of ERA5 (absolute, guaranteed)",
             "neve_tier": tier,
         })
+    is_t5 = product == "era5t"
     ds = xr.Dataset(
         data_vars,
-        coords={"time": time, "latitude": pack.LAT[yi], "longitude": pack.LON[xi]},
+        coords={"time": time, "latitude": pack.LAT[yi], "longitude": pack.LON[xi],
+                "product": ("time", product.astype(str))},
         attrs={
             "title": f"Névé ERA5, profile '{profile}'",
             "source": "ERA5 (ECMWF / Copernicus C3S) via ARCO-ERA5, compressed with error bounds by Névé",
@@ -235,7 +467,15 @@ def open_dataset(source="era5", profile="standard", variables=None, start=None, 
             "repository": src.repo and f"https://huggingface.co/datasets/{src.repo}",
             "revision": src.revision or "main",
             "licence": "CC-BY-4.0; contains modified Copernicus Climate Change Service information",
+            "provisional": int(bool(is_t5.any())),
+            "era5_time_range": _span(time[~is_t5]),
+            "era5t_time_range": _span(time[is_t5]),
         })
+    if is_t5.any():
+        ds.attrs["provisional_note"] = ("hours with product 'era5t' are provisional ERA5T: preliminary data "
+                                        "that final ERA5 replaces about 2-3 months later, normally unchanged")
+    ds["product"].attrs.update(long_name="ERA5 product of each hour",
+                               description="era5: final ERA5; era5t: provisional ERA5T")
     ds["latitude"].attrs.update(units="degrees_north", long_name="latitude")
     ds["longitude"].attrs.update(units="degrees_east", long_name="longitude")
     return ds

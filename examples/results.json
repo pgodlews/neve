@@ -1,0 +1,619 @@
+{
+ "katrina": {
+  "prompt": "Show me how Hurricane Katrina evolved, 24-30 August 2005.",
+  "calls": [
+   {
+    "tool": "list_coverage",
+    "args": {},
+    "summary": "572 months published, 1979-01 to 2026-08 (ranges: 1979-01..2026-08). Profiles: compact: not published yet; standard: 15 of 18 variables (not yet: sp, tcc, tp); fine: 15 of 18 variables (not yet: sp, tcc, tp).",
+    "cost": {
+     "bytes_fetched": 184797,
+     "mb_fetched": 0.185,
+     "requests": 35,
+     "local_bytes_read": 0,
+     "wall_s": 1.237,
+     "network_s_summed": 4.377,
+     "decode_s_summed": 0.0,
+     "blobs_decoded": 0
+    },
+    "client_s": 1.24,
+    "files": []
+   },
+   {
+    "tool": "storm_track",
+    "args": {
+     "start": "2005-08-24",
+     "end": "2005-08-30",
+     "bbox": [
+      -98,
+      18,
+      -72,
+      38
+     ]
+    },
+    "summary": "Deepest ERA5 minimum 933.16 hPa at 2005-08-29 10:00 (29.0, -89.5); strongest nearby gust 56.4 m/s at 2005-08-29 06:00. 168 hourly positions. ERA5 under-resolves the core: observed minima are lower and gusts higher.",
+    "cost": {
+     "bytes_fetched": 2387821,
+     "mb_fetched": 2.388,
+     "requests": 30,
+     "local_bytes_read": 0,
+     "wall_s": 1.49,
+     "network_s_summed": 3.297,
+     "decode_s_summed": 0.017,
+     "blobs_decoded": 84
+    },
+    "client_s": 2.6,
+    "files": [
+     "storm-77514a72.csv",
+     "storm-77514a72-pressure.png",
+     "storm-77514a72-track.png"
+    ]
+   },
+   {
+    "tool": "animate",
+    "args": {
+     "var": "i10fg",
+     "start": "2005-08-24",
+     "end": "2005-08-30",
+     "bbox": [
+      -98,
+      18,
+      -72,
+      38
+     ],
+     "step": "hourly"
+    },
+    "summary": "168 hourly frames of instantaneous 10m wind gust, 2005-08-24 00:00 UTC .. 2005-08-30 23:00 UTC, saved to animate-d397fe27.gif (7.83 MB). Overall max 56.40 m/s at 2005-08-29 06:00 (28.0, -88.75); min 0.22 m/s.",
+    "cost": {
+     "bytes_fetched": 1233525,
+     "mb_fetched": 1.234,
+     "requests": 12,
+     "local_bytes_read": 0,
+     "wall_s": 0.169,
+     "network_s_summed": 0.872,
+     "decode_s_summed": 0.009,
+     "blobs_decoded": 42
+    },
+    "client_s": 17.3,
+    "files": [
+     "animate-d397fe27.gif",
+     "animate-d397fe27-strip.png"
+    ]
+   }
+  ]
+ },
+ "gulfstream": {
+  "prompt": "Show the Gulf Stream off the US east coast: day by day through 2010, and month by month over several years.",
+  "calls": [
+   {
+    "tool": "animate",
+    "args": {
+     "var": "sst",
+     "start": "2010-01-01",
+     "end": "2010-12-31",
+     "bbox": [
+      -82,
+      25,
+      -55,
+      45
+     ],
+     "step": "daily",
+     "hour": 12,
+     "max_frames": 400
+    },
+    "summary": "365 daily frames of sea surface temperature, 2010-01-01 12:00 UTC .. 2010-12-31 12:00 UTC, saved to animate-86a0862b.gif (12.51 MB). Overall max 40.48 \u00b0C at 2010-05-06 12:00 (36.25, -71.5); min -1.17 \u00b0C.",
+    "cost": {
+     "bytes_fetched": 9978646,
+     "mb_fetched": 9.979,
+     "requests": 128,
+     "wall_s": 7.107,
+     "network_s_summed": 22.258,
+     "decode_s_summed": 0.281,
+     "blobs_decoded": 1460
+    },
+    "client_s": 43.99,
+    "files": [
+     "animate-86a0862b.gif",
+     "animate-86a0862b-strip.png"
+    ]
+   },
+   {
+    "tool": "animate",
+    "args": {
+     "var": "sst",
+     "start": "2008-01-01",
+     "end": "2014-12-31",
+     "bbox": [
+      -82,
+      25,
+      -55,
+      45
+     ],
+     "step": "monthly"
+    },
+    "summary": "84 monthly frames of sea surface temperature, 2008-01 .. 2014-12, saved to animate-0db696f8.gif (2.77 MB). Overall max 31.24 \u00b0C at 2014-08-01 00:00 (25.25, -81.75); min -1.70 \u00b0C.",
+    "cost": {
+     "bytes_fetched": 67924980,
+     "mb_fetched": 67.925,
+     "requests": 872,
+     "wall_s": 50.523,
+     "network_s_summed": 169.214,
+     "decode_s_summed": 2.046,
+     "blobs_decoded": 10228
+    },
+    "client_s": 59.16,
+    "files": [
+     "animate-0db696f8.gif",
+     "animate-0db696f8-strip.png"
+    ]
+   }
+  ]
+ },
+ "heatwave2003": {
+  "prompt": "How hot was the 2003 European heatwave in Paris, and how unusual was August 2003 compared with 1979-2002?",
+  "calls": [
+   {
+    "tool": "timeseries",
+    "args": {
+     "var": "t2m",
+     "lat": 48.86,
+     "lon": 2.35,
+     "start": "2003-07-25",
+     "end": "2003-08-20",
+     "step": "hourly"
+    },
+    "summary": "2m temperature at grid point 48.75\u00b0N 2.25\u00b0E (nearest to 48.86, 2.35), 648 hourly values 2003-07-25 00:00 .. 2003-08-20 23:00: min 12.36 \u00b0C (2003-08-20 05:00), max 38.19 \u00b0C (2003-08-12 15:00), mean 23.45 \u00b0C. Each value within \u00b10.1 \u00b0C of ERA5.",
+    "cost": {
+     "bytes_fetched": 1191087,
+     "mb_fetched": 1.191,
+     "requests": 10,
+     "wall_s": 1.648,
+     "network_s_summed": 2.629,
+     "decode_s_summed": 0.008,
+     "blobs_decoded": 27
+    },
+    "client_s": 1.69,
+    "files": [
+     "timeseries-5900c212.csv",
+     "timeseries-5900c212.png"
+    ]
+   },
+   {
+    "tool": "anomaly",
+    "args": {
+     "var": "t2m",
+     "period_start": "2003-08-01",
+     "period_end": "2003-08-31",
+     "reference_years": "1979-2002",
+     "lat": 48.86,
+     "lon": 2.35
+    },
+    "summary": "2m temperature, 2003-08-01..2003-08-31 at point 48.75\u00b0N 2.25\u00b0E: 22.83 \u00b0C vs 18.61 \u00b0C on average over 1979-2002, anomaly +4.21 \u00b0C (+3.2 standard deviations of the yearly means); above 24 of the 24 reference years' means. 0 of 24 reference years came from the local cache.",
+    "cost": {
+     "bytes_fetched": 24391462,
+     "mb_fetched": 24.391,
+     "requests": 128,
+     "wall_s": 6.692,
+     "network_s_summed": 22.972,
+     "decode_s_summed": 0.244,
+     "blobs_decoded": 775
+    },
+    "client_s": 6.77,
+    "files": [
+     "anomaly-9adcfa16.png"
+    ]
+   },
+   {
+    "tool": "anomaly",
+    "args": {
+     "var": "t2m",
+     "period_start": "2003-08-01",
+     "period_end": "2003-08-31",
+     "reference_years": "1979-2002",
+     "bbox": [
+      -10,
+      36,
+      25,
+      56
+     ]
+    },
+    "summary": "2m temperature, 2003-08-01..2003-08-31 at box [-10.0, 36.0, 25.0, 56.0] (mean over the box): 22.23 \u00b0C vs 19.86 \u00b0C on average over 1979-2002, anomaly +2.37 \u00b0C (+3.8 standard deviations of the yearly means); above 24 of the 24 reference years' means. 0 of 24 reference years came from the local cache.",
+    "cost": {
+     "bytes_fetched": 99256178,
+     "mb_fetched": 99.256,
+     "requests": 373,
+     "wall_s": 21.59,
+     "network_s_summed": 67.693,
+     "decode_s_summed": 1.255,
+     "blobs_decoded": 4650
+    },
+    "client_s": 21.67,
+    "files": [
+     "anomaly-1f19d873.png"
+    ]
+   },
+   {
+    "tool": "anomaly",
+    "args": {
+     "var": "t2m",
+     "period_start": "2003-08-01",
+     "period_end": "2003-08-31",
+     "reference_years": "1979-2002",
+     "bbox": [
+      -10,
+      36,
+      25,
+      56
+     ]
+    },
+    "summary": "2m temperature, 2003-08-01..2003-08-31 at box [-10.0, 36.0, 25.0, 56.0] (mean over the box): 22.23 \u00b0C vs 19.86 \u00b0C on average over 1979-2002, anomaly +2.37 \u00b0C (+3.8 standard deviations of the yearly means); above 24 of the 24 reference years' means. 24 of 24 reference years came from the local cache.",
+    "cost": {
+     "bytes_fetched": 4132038,
+     "mb_fetched": 4.132,
+     "requests": 14,
+     "wall_s": 2.27,
+     "network_s_summed": 2.157,
+     "decode_s_summed": 0.057,
+     "blobs_decoded": 186,
+     "cache_hit": true
+    },
+    "client_s": 2.35,
+    "files": [
+     "anomaly-1f19d873.png"
+    ],
+    "note": "same call again: reference years from the local cache"
+   }
+  ]
+ },
+ "greatstorm1987": {
+  "prompt": "Show the Great Storm of 15-16 October 1987 over southern England and the Channel.",
+  "calls": [
+   {
+    "tool": "field_map",
+    "args": {
+     "var": "msl",
+     "time": "1987-10-16T03",
+     "bbox": [
+      -12,
+      43,
+      10,
+      58
+     ]
+    },
+    "summary": "mean sea level pressure, 1987-10-16 03:00 UTC over [-12.0, 43.0, 10.0, 58.0]: min 956.02 hPa at (51.25, -2.5), max 1014.38 hPa at (46.0, 10.0), area-weighted mean 985.71 hPa.",
+    "cost": {
+     "bytes_fetched": 293976,
+     "mb_fetched": 0.294,
+     "requests": 15,
+     "local_bytes_read": 0,
+     "wall_s": 0.967,
+     "network_s_summed": 2.723,
+     "decode_s_summed": 0.006,
+     "blobs_decoded": 6
+    },
+    "client_s": 1.09,
+    "files": [
+     "field-f38d4294.png"
+    ]
+   },
+   {
+    "tool": "animate",
+    "args": {
+     "var": "i10fg",
+     "start": "1987-10-15T12",
+     "end": "1987-10-16T12",
+     "bbox": [
+      -12,
+      43,
+      10,
+      58
+     ],
+     "step": "hourly"
+    },
+    "summary": "25 hourly frames of instantaneous 10m wind gust, 1987-10-15 12:00 UTC .. 1987-10-16 12:00 UTC, saved to animate-8b557a23.gif (1.20 MB). Overall max 41.31 m/s at 1987-10-16 03:00 (50.25, -0.75); min 0.46 m/s.",
+    "cost": {
+     "bytes_fetched": 556983,
+     "mb_fetched": 0.557,
+     "requests": 15,
+     "local_bytes_read": 0,
+     "wall_s": 0.597,
+     "network_s_summed": 1.537,
+     "decode_s_summed": 0.006,
+     "blobs_decoded": 12
+    },
+    "client_s": 3.51,
+    "files": [
+     "animate-8b557a23.gif",
+     "animate-8b557a23-strip.png"
+    ]
+   },
+   {
+    "tool": "storm_track",
+    "args": {
+     "start": "1987-10-15T12",
+     "end": "1987-10-16T18",
+     "bbox": [
+      -15,
+      40,
+      15,
+      62
+     ]
+    },
+    "summary": "Deepest ERA5 minimum 951.44 hPa at 1987-10-15 22:00 (48.0, -6.0); strongest nearby gust 41.31 m/s at 1987-10-16 03:00. 31 hourly positions; 1 hourly steps over 150 km (check the box). ERA5 under-resolves the core: observed minima are lower and gusts higher.",
+    "cost": {
+     "bytes_fetched": 541533,
+     "mb_fetched": 0.542,
+     "requests": 24,
+     "local_bytes_read": 0,
+     "wall_s": 0.427,
+     "network_s_summed": 2.074,
+     "decode_s_summed": 0.008,
+     "blobs_decoded": 24
+    },
+    "client_s": 0.6,
+    "files": [
+     "storm-92cdb40d.csv",
+     "storm-92cdb40d-pressure.png",
+     "storm-92cdb40d-track.png"
+    ]
+   }
+  ]
+ },
+ "atmospheric_river": {
+  "prompt": "Show the atmospheric river that hit California around 7-10 February 2017.",
+  "calls": [
+   {
+    "tool": "animate",
+    "args": {
+     "var": "tcwv",
+     "start": "2017-02-05",
+     "end": "2017-02-11",
+     "bbox": [
+      -175,
+      10,
+      -110,
+      50
+     ],
+     "step": "3h"
+    },
+    "summary": "56 3h frames of total column water vapour, 2017-02-05 00:00 UTC .. 2017-02-11 21:00 UTC, saved to animate-5f9708fe.gif (3.72 MB). Overall max 59.06 kg/m2 at 2017-02-06 03:00 (10.25, -127.75); min 1.10 kg/m2.",
+    "cost": {
+     "bytes_fetched": 2601862,
+     "mb_fetched": 2.602,
+     "requests": 43,
+     "wall_s": 10.739,
+     "network_s_summed": 10.63,
+     "decode_s_summed": 0.064,
+     "blobs_decoded": 140
+    },
+    "client_s": 16.64,
+    "files": [
+     "animate-5f9708fe.gif",
+     "animate-5f9708fe-strip.png"
+    ]
+   }
+  ]
+ },
+ "northsea_energy": {
+  "prompt": "Find a low-wind, low-sun winter week in the North Sea before 2017 (wind at 100 m and solar radiation).",
+  "calls": [
+   {
+    "tool": "timeseries",
+    "args": {
+     "var": "ws100",
+     "lat": 54.75,
+     "lon": 2.0,
+     "start": "2015-11-01",
+     "end": "2016-02-29",
+     "step": "daily_mean"
+    },
+    "summary": "100 m wind speed at grid point 54.75\u00b0N 2.00\u00b0E (nearest to 54.75, 2.0), 121 daily_mean values 2015-11-01 00:00 .. 2016-02-29 00:00: min 3.07 m/s (2016-02-27 00:00), max 23.89 m/s (2015-12-05 00:00), mean 13.24 m/s. Each value within \u00b10.141421 m/s of ERA5.",
+    "cost": {
+     "bytes_fetched": 7414942,
+     "mb_fetched": 7.415,
+     "requests": 44,
+     "wall_s": 2.33,
+     "network_s_summed": 5.734,
+     "decode_s_summed": 0.087,
+     "blobs_decoded": 242
+    },
+    "client_s": 3.47,
+    "files": [
+     "timeseries-475e8be2.csv",
+     "timeseries-475e8be2.png"
+    ]
+   },
+   {
+    "tool": "timeseries",
+    "args": {
+     "var": "ssrd",
+     "lat": 54.75,
+     "lon": 2.0,
+     "start": "2015-11-01",
+     "end": "2016-02-29",
+     "step": "daily_mean"
+    },
+    "summary": "surface solar radiation downwards at grid point 54.75\u00b0N 2.00\u00b0E (nearest to 54.75, 2.0), 121 daily_mean values 2015-11-01 00:00 .. 2016-02-29 00:00: min 2.90 W/m\u00b2 (2015-12-26 00:00), max 109.05 W/m\u00b2 (2016-02-28 00:00), mean 34.50 W/m\u00b2. Each value within \u00b11 W/m\u00b2 of ERA5.",
+    "cost": {
+     "bytes_fetched": 2420671,
+     "mb_fetched": 2.421,
+     "requests": 20,
+     "wall_s": 0.413,
+     "network_s_summed": 1.508,
+     "decode_s_summed": 0.052,
+     "blobs_decoded": 121
+    },
+    "client_s": 0.78,
+    "files": [
+     "timeseries-19416c61.csv",
+     "timeseries-19416c61.png"
+    ],
+    "calm_week": {
+     "start": "2016-01-15",
+     "end": "2016-01-21",
+     "mean_ws100_ms": 8.76,
+     "season_mean_ws100_ms": 13.24,
+     "mean_ssrd_wm2": 32.2,
+     "season_mean_ssrd_wm2": 34.5
+    }
+   },
+   {
+    "tool": "animate",
+    "args": {
+     "var": "ws100",
+     "start": "2016-01-15",
+     "end": "2016-01-21",
+     "bbox": [
+      -5,
+      50,
+      12,
+      62
+     ],
+     "step": "daily_mean"
+    },
+    "summary": "7 daily_mean frames of 100 m wind speed, 2016-01-15 .. 2016-01-21, saved to animate-9d611da0.gif (0.28 MB). Overall max 17.87 m/s at 2016-01-15 00:00 (51.5, 2.75); min 0.45 m/s.",
+    "cost": {
+     "bytes_fetched": 1564608,
+     "mb_fetched": 1.565,
+     "requests": 22,
+     "wall_s": 3.758,
+     "network_s_summed": 3.669,
+     "decode_s_summed": 0.059,
+     "blobs_decoded": 56
+    },
+    "client_s": 4.46,
+    "files": [
+     "animate-9d611da0.gif",
+     "animate-9d611da0-strip.png"
+    ]
+   }
+  ]
+ },
+ "tornado2011": {
+  "prompt": "What did the atmosphere look like over the US Plains during the 27 April 2011 tornado outbreak?",
+  "calls": [
+   {
+    "tool": "field_map",
+    "args": {
+     "var": "cape",
+     "time": "2011-04-27T21",
+     "bbox": [
+      -105,
+      25,
+      -78,
+      45
+     ]
+    },
+    "summary": "convective available potential energy, 2011-04-27 21:00 UTC over [-105.0, 25.0, -78.0, 45.0]: min 0.00 J/kg at (45.0, -102.25), max 3565.79 J/kg at (32.25, -90.25), mean 499.73 J/kg.",
+    "cost": {
+     "bytes_fetched": 360233,
+     "mb_fetched": 0.36,
+     "requests": 11,
+     "wall_s": 1.02,
+     "network_s_summed": 1.002,
+     "decode_s_summed": 0.012,
+     "blobs_decoded": 4
+    },
+    "client_s": 1.1,
+    "files": [
+     "field-2f2f558e.png"
+    ]
+   },
+   {
+    "tool": "animate",
+    "args": {
+     "var": "cape",
+     "start": "2011-04-27T06",
+     "end": "2011-04-28T06",
+     "bbox": [
+      -105,
+      25,
+      -78,
+      45
+     ],
+     "step": "hourly"
+    },
+    "summary": "25 hourly frames of convective available potential energy, 2011-04-27 06:00 UTC .. 2011-04-28 06:00 UTC, saved to animate-efa2fc15.gif (0.85 MB). Overall max 4943.03 J/kg at 2011-04-27 06:00 (27.75, -99.5); min 0.00 J/kg.",
+    "cost": {
+     "bytes_fetched": 422844,
+     "mb_fetched": 0.423,
+     "requests": 10,
+     "wall_s": 0.739,
+     "network_s_summed": 0.721,
+     "decode_s_summed": 0.012,
+     "blobs_decoded": 8
+    },
+    "client_s": 3.45,
+    "files": [
+     "animate-efa2fc15.gif",
+     "animate-efa2fc15-strip.png"
+    ]
+   }
+  ]
+ },
+ "elnino1997": {
+  "prompt": "How strong was the 1997-98 El Ni\u00f1o in sea-surface temperature, against 1979-1996?",
+  "calls": [
+   {
+    "tool": "anomaly",
+    "args": {
+     "var": "sst",
+     "period_start": "1997-12-01",
+     "period_end": "1997-12-31",
+     "reference_years": "1979-1996",
+     "bbox": [
+      140,
+      -20,
+      -80,
+      20
+     ],
+     "day_stride": 3
+    },
+    "summary": "sea surface temperature, 1997-12-01..1997-12-31 at box [140.0, -20.0, -80.0, 20.0] (mean over the box): 27.85 \u00b0C vs 26.90 \u00b0C on average over 1979-1996, anomaly +0.96 \u00b0C (+3.3 standard deviations of the yearly means); above 18 of the 18 reference years' means. 0 of 18 reference years came from the local cache.",
+    "cost": {
+     "bytes_fetched": 59546222,
+     "mb_fetched": 59.546,
+     "requests": 1125,
+     "wall_s": 34.262,
+     "network_s_summed": 110.474,
+     "decode_s_summed": 2.064,
+     "blobs_decoded": 5852
+    },
+    "client_s": 34.33,
+    "files": [
+     "anomaly-c2b56569.png"
+    ]
+   },
+   {
+    "tool": "anomaly",
+    "args": {
+     "var": "sst",
+     "period_start": "1997-12-01",
+     "period_end": "1997-12-31",
+     "reference_years": "1979-1996",
+     "bbox": [
+      -170,
+      -5,
+      -120,
+      5
+     ],
+     "day_stride": 3
+    },
+    "summary": "sea surface temperature, 1997-12-01..1997-12-31 at box [-170.0, -5.0, -120.0, 5.0] (mean over the box): 29.39 \u00b0C vs 26.62 \u00b0C on average over 1979-1996, anomaly +2.76 \u00b0C (+2.4 standard deviations of the yearly means); above 18 of the 18 reference years' means. 0 of 18 reference years came from the local cache.",
+    "cost": {
+     "bytes_fetched": 16155149,
+     "mb_fetched": 16.155,
+     "requests": 279,
+     "wall_s": 6.941,
+     "network_s_summed": 21.353,
+     "decode_s_summed": 0.709,
+     "blobs_decoded": 1254
+    },
+    "client_s": 7.0,
+    "files": [
+     "anomaly-52ad99b4.png"
+    ]
+   }
+  ]
+ }
+}

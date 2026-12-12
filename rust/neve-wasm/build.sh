@@ -17,6 +17,9 @@ CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$root=neve${sep}--remap-path-prefix
     cargo build --release --target wasm32-unknown-unknown
 wasm-bindgen --target web --no-typescript --out-dir "$out" \
     "$target/wasm32-unknown-unknown/release/neve_wasm.wasm"
+# the licences of the Rust crates compiled into the module (rust/third_party_licenses.py)
+cp "$here/LICENSE" "$out/LICENSE"
+cp "$here/LICENSE-THIRD-PARTY.txt" "$out/LICENSE-THIRD-PARTY.txt"
 if command -v wasm-opt >/dev/null 2>&1; then
     wasm-opt -O3 --enable-bulk-memory --enable-nontrapping-float-to-int \
         "$out/neve_wasm_bg.wasm" -o "$out/neve_wasm_bg.wasm"

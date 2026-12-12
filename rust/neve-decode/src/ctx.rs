@@ -6,7 +6,21 @@
 //! error arrays and float32 sums of four float32 neighbours (numba keeps
 //! float32 + float32 in float32) before the sum is added to a float64.
 
+use crate::blob::alloc;
 use crate::rc::{self, Decoder, ResLayout};
+use crate::{Error, Result};
+
+/// x and mask hold T*Y*X values; returns (Y*X, T*Y*X).
+fn sizes(shape: (usize, usize, usize), mask: &[bool]) -> Result<(usize, usize)> {
+    let (tn, yn, xn) = shape;
+    match yn.checked_mul(xn).and_then(|yx| Some((yx, yx.checked_mul(tn)?))) {
+        Some((yx, n)) if n == mask.len() && K.checked_mul(yx).is_some() => Ok((yx, n)),
+        _ => Err(Error::Format(format!(
+            "shape {shape:?} does not match the mask ({} values)",
+            mask.len()
+        ))),
+    }
+}
 
 const K: usize = 6;
 
@@ -20,7 +34,7 @@ fn med_i(a: i64, b: i64, c: i64) -> i64 {
     if c <= mn {
         return mx;
     }
-    a + b - c
+    a.wrapping_add(b).wrapping_sub(c)
 }
 
 #[inline(always)]
@@ -77,8 +91,13 @@ const CTX_LAYOUT: ResLayout = ResLayout {
 };
 const CTX_NPROB: usize = CTX_LAYOUT.m0 + 64 * 64;
 
+/// Activity bucket. A valid stream's activity (a sum of absolute residuals) is never
+/// negative; one wrapped by impossible residuals of a corrupt stream counts as the
+/// largest (the digest check then refuses the blob).
 fn abucket(a: i64) -> usize {
-    if a <= 2 {
+    if a < 0 {
+        10
+    } else if a <= 2 {
         a as usize
     } else if a <= 4 {
         3
@@ -112,16 +131,22 @@ fn sbucket(s: i64) -> usize {
 }
 
 /// Decode a ctx stream into integers q (T*Y*X). The caller multiplies by 2*eb.
-pub fn decode_ints(payload: &[u8], shape: (usize, usize, usize), mask: &[bool]) -> Vec<i64> {
+/// Integer arithmetic wraps (as numba's int64 does): only a corrupt stream can
+/// overflow it, and the blob digest then refuses the result.
+pub fn decode_ints(
+    payload: &[u8],
+    shape: (usize, usize, usize),
+    mask: &[bool],
+) -> Result<Vec<i64>> {
     let (tn, yn, xn) = shape;
-    let yx = yn * xn;
-    let mut q = vec![0i64; tn * yx];
+    let (yx, n) = sizes(shape, mask)?;
+    let mut q = alloc(n, 0i64)?;
     let mut d = Decoder::new(payload);
     let mut pr = rc::probs(CTX_NPROB);
-    let mut rcur = vec![0i64; yx];
-    let mut rprev = vec![0i64; yx];
-    let mut ecur = vec![0f32; K * yx];
-    let mut eprev = vec![0f32; K * yx];
+    let mut rcur = alloc(yx, 0i64)?;
+    let mut rprev = alloc(yx, 0i64)?;
+    let mut ecur = alloc(K * yx, 0f32)?;
+    let mut eprev = alloc(K * yx, 0f32)?;
     let mut bsum = vec![0i64; CTX_NC * 3];
     let mut bcnt = vec![0i64; CTX_NC * 3];
     let mut p = [0f64; K];
@@ -156,19 +181,20 @@ pub fn decode_ints(payload: &[u8], shape: (usize, usize, usize), mask: &[bool]) 
                             b = q[base + ib];
                             c = q[base + ic];
                             dd = q[base + id];
-                            da = a - q[base - yx + ia];
-                            db = b - q[base - yx + ib];
-                            dc = c - q[base - yx + ic];
-                            ddd = dd - q[base - yx + id];
+                            da = a.wrapping_sub(q[base - yx + ia]);
+                            db = b.wrapping_sub(q[base - yx + ib]);
+                            dc = c.wrapping_sub(q[base - yx + ic]);
+                            ddd = dd.wrapping_sub(q[base - yx + id]);
                         }
                     }
                     p[0] = pv as f64;
-                    p[1] = (pv + da + db - dc) as f64;
-                    p[2] = (pv + med_i(da, db, dc)) as f64;
-                    p[3] = pv as f64 + 0.25 * ((da + db + db + ddd) as f64);
+                    p[1] = pv.wrapping_add(da).wrapping_add(db).wrapping_sub(dc) as f64;
+                    p[2] = pv.wrapping_add(med_i(da, db, dc)) as f64;
+                    p[3] = pv as f64
+                        + 0.25 * (da.wrapping_add(db).wrapping_add(db).wrapping_add(ddd) as f64);
                     p[4] = med_i(a, b, c) as f64;
                     p[5] = if t > 1 {
-                        (2 * pv - q[base - 2 * yx + y * xn + x]) as f64
+                        pv.wrapping_mul(2).wrapping_sub(q[base - 2 * yx + y * xn + x]) as f64
                     } else {
                         pv as f64
                     };
@@ -185,9 +211,9 @@ pub fn decode_ints(payload: &[u8], shape: (usize, usize, usize), mask: &[bool]) 
                     };
                     p[0] = a as f64;
                     p[1] = b as f64;
-                    p[2] = (a + b - c) as f64;
+                    p[2] = a.wrapping_add(b).wrapping_sub(c) as f64;
                     p[3] = med_i(a, b, c) as f64;
-                    p[4] = 0.5 * ((a + dd) as f64);
+                    p[4] = 0.5 * (a.wrapping_add(dd) as f64);
                     p[5] = a as f64;
                     nk = 5;
                 }
@@ -223,10 +249,11 @@ pub fn decode_ints(payload: &[u8], shape: (usize, usize, usize), mask: &[bool]) 
                 let mut sl = 0usize;
                 if let Some((na, nb_, nc, nd)) = nb {
                     let ra = rcur[at(na.0, na.1)];
-                    act += ra.abs()
-                        + rcur[at(nb_.0, nb_.1)].abs()
-                        + rcur[at(nc.0, nc.1)].abs()
-                        + rcur[at(nd.0, nd.1)].abs();
+                    act = act
+                        .wrapping_add(ra.wrapping_abs())
+                        .wrapping_add(rcur[at(nb_.0, nb_.1)].wrapping_abs())
+                        .wrapping_add(rcur[at(nc.0, nc.1)].wrapping_abs())
+                        .wrapping_add(rcur[at(nd.0, nd.1)].wrapping_abs());
                     sl = if ra == 0 {
                         0
                     } else if ra > 0 {
@@ -236,7 +263,7 @@ pub fn decode_ints(payload: &[u8], shape: (usize, usize, usize), mask: &[bool]) 
                     };
                 }
                 if t > 0 {
-                    act += rprev[y * xn + x].abs();
+                    act = act.wrapping_add(rprev[y * xn + x].wrapping_abs());
                 }
                 let c = abucket(act) * CTX_NS + sbucket((pmax - pmin + 0.5) as i64);
                 let bc = c * 3 + sl;
@@ -244,7 +271,7 @@ pub fn decode_ints(payload: &[u8], shape: (usize, usize, usize), mask: &[bool]) 
                 if bcnt[bc] > 0 {
                     corr = (bsum[bc] as f64 / bcnt[bc] as f64 + 0.5).floor() as i64;
                 }
-                let pred = pred0 + corr;
+                let pred = pred0.wrapping_add(corr);
                 let i = base + y * xn + x;
                 if mask[i] {
                     q[i] = pred;
@@ -261,7 +288,7 @@ pub fn decode_ints(payload: &[u8], shape: (usize, usize, usize), mask: &[bool]) 
                 for k in 0..nk {
                     ecur[k * yx + y * xn + x] = (v as f64 - p[k]).abs() as f32;
                 }
-                bsum[bc] += v - pred0;
+                bsum[bc] = bsum[bc].wrapping_add(v.wrapping_sub(pred0));
                 bcnt[bc] += 1;
                 if bcnt[bc] >= 128 {
                     bsum[bc] = bsum[bc].div_euclid(2); // Python floor division
@@ -272,7 +299,7 @@ pub fn decode_ints(payload: &[u8], shape: (usize, usize, usize), mask: &[bool]) 
         std::mem::swap(&mut rcur, &mut rprev);
         std::mem::swap(&mut ecur, &mut eprev);
     }
-    q
+    Ok(q)
 }
 
 // ------------------------------------------------------------------------- ctx3
@@ -319,20 +346,20 @@ pub fn decode_ctx3(
     eb: f64,
     lo: f64,
     hi: f64,
-) -> Vec<f64> {
+) -> Result<Vec<f64>> {
     let (tn, yn, xn) = shape;
-    let yx = yn * xn;
+    let (yx, n) = sizes(shape, mask)?;
     let lo = lo.max(-1e308);
     let hi = hi.min(1e308);
-    let mut x = vec![0f64; tn * yx];
+    let mut x = alloc(n, 0f64)?;
     let step = 2.0 * eb;
     let inv = 1.0 / step;
     let mut d = Decoder::new(payload);
     let mut pr = rc::probs(C3_NPROB);
-    let mut ecur = vec![0f32; K * yx];
-    let mut eprev = vec![0f32; K * yx];
-    let mut acur = vec![0f32; yx];
-    let mut aprev = vec![0f32; yx];
+    let mut ecur = alloc(K * yx, 0f32)?;
+    let mut eprev = alloc(K * yx, 0f32)?;
+    let mut acur = alloc(yx, 0f32)?;
+    let mut aprev = alloc(yx, 0f32)?;
     let mut bsum = vec![0f64; C3_NC * 3];
     let mut bcnt = vec![0f64; C3_NC * 3];
     let mut p = [0f64; K];
@@ -497,5 +524,5 @@ pub fn decode_ctx3(
         std::mem::swap(&mut acur, &mut aprev);
         std::mem::swap(&mut ecur, &mut eprev);
     }
-    x
+    Ok(x)
 }

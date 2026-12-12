@@ -1,9 +1,12 @@
 [project]
 name = "neve-rs"
-version = "0.1.0"
-description = "Fast Rust decoder for Névé ERA5 month packs (Python bindings to neve-decode)"
+version = "0.2.0"
+description = "Fast Rust decoder and encoder for Névé ERA5 month packs (Python bindings to neve-decode and neve-encode)"
 requires-python = ">=3.11"
 license = "MIT"
+# the MIT licence, and the licences of the Rust crates compiled in (zstd's BSD among
+# them); regenerate the second with rust/third_party_licenses.py
+license-files = ["LICENSE", "LICENSE-THIRD-PARTY.txt"]
 readme = "README.md"
 dependencies = ["numpy"]
 classifiers = [

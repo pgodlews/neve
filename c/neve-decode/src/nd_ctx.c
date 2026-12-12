@@ -241,6 +241,9 @@ int nd_decode_ctx2d(const nd_payload_in *in, double *x, nd_error *err)
         pos += 4;
         if (in->payload_len - pos < n)
             return nd_fail(err, ND_ERR_FORMAT, "ctx-2d: frame %u longer than the payload", (unsigned)t);
+        if (n < ND_RC_PRIMING)
+            return nd_fail(err, ND_ERR_FORMAT, "ctx-2d: frame %u of %u bytes, shorter than its %d priming bytes",
+                           (unsigned)t, (unsigned)n, ND_RC_PRIMING);
         rc = ctx_stream(in->payload + pos, n, 1, in->Y, in->X, in->M + t * YX, 2.0 * in->eb,
                         x + t * YX, err);
         if (rc) return rc;

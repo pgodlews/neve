@@ -143,12 +143,16 @@ def server(tmp_path):
     srv.shutdown()
 
 
-def fake_manifest(unit, tmp, content="x"):
+def fake_manifest(unit, tmp, content="x", days=None):
+    """A manifest of a t2m tier-2 build of the unit's month (every day, or `days`)."""
+    from neve import products
     f = tmp / f"tier2/t2m/{unit[:4]}/{unit}.e5c"; f.parent.mkdir(parents=True, exist_ok=True)
     f.write_bytes(b"pack-" + unit.encode())
-    m = dict(unit=unit, content_sha256=content,
+    dates = products.month_dates(unit)[:days]
+    m = dict(unit=unit, format=products.FORMAT, content_sha256=content,
              files=[dict(path=f"tier2/t2m/{unit[:4]}/{unit}.e5c", sha256=hashlib.sha256(f.read_bytes()).hexdigest(),
-                         bytes=f.stat().st_size)])
+                         bytes=f.stat().st_size)],
+             days=[dict(var="t2m", tier=2, date=d) for d in dates], seconds=1.0)
     mp = tmp / f"manifests/{unit[:4]}/{unit}.json"; mp.parent.mkdir(parents=True, exist_ok=True)
     mp.write_text(json.dumps(m))
     return m, f, mp
@@ -266,11 +270,12 @@ def test_worker_sends_while_next_builds(server, tmp_path, monkeypatch):
     url, toks, st = server
     events = []
 
-    def fake_build(unit, out, tiers, vars_, days, workers, label, log=None):
+    def fake_build(unit, out, tiers, vars_, days, workers, label, log=None, **kw):
         events.append(("build", unit, time.time()))
         time.sleep(0.3)
         m, _, mp = fake_manifest(unit, pathlib.Path(out))
         m["seconds"] = 0.3
+        mp.write_text(json.dumps(m))            # the manifest file is what was sent
         return m, mp
 
     slow_put = worker.Client.put_file

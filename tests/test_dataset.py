@@ -94,3 +94,187 @@ def test_profiles_table():
     p = neve.profiles()
     assert set(p) == {"compact", "standard", "fine"}
     assert p["standard"]["2m_temperature"] == 0.1 and len(p["fine"]) == 18
+
+
+# ---------------------------------------------------------------- reader: ranges and requests
+
+def test_merge_ranges():
+    assert pack.merge_ranges([(0, 10), (10, 20), (100, 110)], gap=0) == [(0, 20), (100, 110)]
+    assert pack.merge_ranges([(100, 110), (0, 10), (15, 20)], gap=5) == [(0, 20), (100, 110)]
+    assert pack.merge_ranges([(0, 10), (0, 10), (5, 8)], gap=0) == [(0, 10)]
+    assert pack.merge_ranges([(0, 10), (10, 20)], gap=0, max_request=15) == [(0, 10), (10, 20)]
+    assert pack.merge_ranges([(0, 50)], gap=0, max_request=15) == [(0, 50)]
+
+
+def _spy_pack(path, remote):
+    """A Pack whose range reads are recorded; remote=True routes them through the
+    concurrent, lock-free path (as for a URL) with a counter of threads used."""
+    P = pack.Pack(str(path), backend="numba")
+    log = {"reads": [], "threads": set()}
+    import threading
+    def ranged(a, b):
+        log["threads"].add(threading.get_ident())
+        with open(path, "rb") as f:
+            f.seek(a)
+            return f.read(b - a)
+    if remote:
+        P._ranged = ranged
+    inner = P._read
+    def spy(off, n):
+        log["reads"].append((off, n))
+        return inner(off, n)
+    P._read = spy
+    return P, log
+
+
+@pytest.mark.parametrize("remote", [False, True])
+def test_reads_fetch_exact_ranges_merged_and_concurrent(root, remote):
+    r, truth = root
+    path = r / f"tier{PROFILES['standard']['msl']}/msl/2020/2020-01.e5c"
+    ref = pack.Pack(str(path), backend="numba")
+    P, log = _spy_pack(path, remote)
+    blob = lambda t, d: (P.data0 + int(P.index[t, d, 0]), int(P.index[t, d, 1]))
+    # one tile-day: one request of exactly its bytes
+    P.tile_days(5, [1])
+    assert log["reads"] == [blob(5, 1)]
+    # one tile, both days: adjacent in the file, so one request
+    log["reads"].clear()
+    P.tile_days(7, [0, 1])
+    assert log["reads"] == [(blob(7, 0)[0], blob(7, 0)[1] + blob(7, 1)[1])]
+    # many tiles of one day: separate ranges, each exact, nothing else fetched
+    log["reads"].clear()
+    pack_gap = pack.MERGE_GAP
+    pack.MERGE_GAP = 0
+    try:
+        yi, xi = np.arange(0, 721), np.arange(0, 1440)
+        a = P.read_index([1], yi, xi)
+    finally:
+        pack.MERGE_GAP = pack_gap
+    assert sorted(log["reads"]) == sorted(blob(t, 1) for t in range(256))
+    assert np.array_equal(a, ref.read_index([1], yi, xi), equal_nan=True)
+    if remote:
+        assert len(log["threads"]) > 1                       # fetched concurrently
+
+
+def test_read_index_same_values_all_paths(root):
+    """Python path (numba, merged reads) equals the Rust path, for a box across tiles."""
+    r, _ = root
+    path = r / f"tier{PROFILES['standard']['t2m']}/t2m/2020/2020-02.e5c"
+    yi = np.flatnonzero((pack.LAT >= 30) & (pack.LAT <= 70)); xi = pack.lon_index((340, 40))
+    a = pack.Pack(str(path), backend="numba").read_index(None, yi, xi)
+    pytest.importorskip("neve_rs")
+    b = pack.Pack(str(path), backend="rust").read_index(None, yi, xi)
+    P = pack.Pack(str(path), backend="rust")
+    P._rs_pack = False                                       # Rust decoding of fetched bytes
+    c = P.read_index(None, yi, xi)
+    assert np.array_equal(a, b, equal_nan=True) and np.array_equal(a, c, equal_nan=True)
+
+
+def test_head_read_covers_a_31_day_index():
+    # preamble + a ~1 kB header + the index of a 31-day month in one read
+    assert pack.HEAD_READ >= 42 + 4096 + len(pack.TILES) * 31 * 3 * 8
+
+
+def test_observers_see_reads_and_decodes(root):
+    r, _ = root
+    path = r / f"tier{PROFILES['standard']['msl']}/msl/2020/2020-01.e5c"
+    seen = []
+    obs = lambda kind, **i: seen.append((kind, i))
+    pack.add_observer(obs)
+    try:
+        P = pack.Pack(str(path), backend="numba")
+        P.tile_days(3, [0, 1])
+    finally:
+        pack.remove_observer(obs)
+    reads = [i for k, i in seen if k == "read"]
+    dec = [i for k, i in seen if k == "decode"]
+    assert all(i["local"] for i in reads) and sum(i["bytes"] for i in reads[1:]) == int(P.index[3, :, 1].sum())
+    assert sum(i["blobs"] for i in dec) == 2
+
+
+# ---------------------------------------------------------------- times
+
+def test_times_with_offsets_are_utc(root):
+    r, truth = root
+    ds = neve.open_dataset(variables="msl", times=["2020-01-01T14:00+02:00"], lat=(40, 50), lon=(0, 10),
+                           root=r, lazy=False)
+    assert str(ds.time.values[0])[:13] == "2020-01-01T12"   # 14:00+02:00 is 12 UTC
+    ds = neve.open_dataset(variables="msl", start="2020-01-01T13:00+01:00", end="2020-01-02T01:00+01:00",
+                           lat=(40, 50), lon=(0, 10), root=r, lazy=False)
+    assert [str(t)[:13] for t in ds.time.values] == ["2020-01-01T12", "2020-01-02T00"]
+    with pytest.raises(ValueError, match="mix"):
+        neve.open_dataset(variables="msl", times=["2020-01-01T12+01:00", "2020-01-01T13"], root=r, lazy=False)
+    with pytest.raises(ValueError, match="offset"):
+        neve.open_dataset(variables="msl", start="2020-01-01T12+01:00", end="2020-01-02", root=r, lazy=False)
+    with pytest.raises(TypeError, match="list"):
+        neve.open_dataset(variables="msl", times="2020-01-01T12", root=r, lazy=False)
+    with pytest.raises(ValueError, match="NaT"):
+        neve.open_dataset(variables="msl", times=[np.datetime64("NaT", "ns")], root=r, lazy=False)
+    with pytest.raises(ValueError, match="on the hour"):
+        neve.open_dataset(variables="msl", times=["2020-01-01T12:30"], root=r, lazy=False)
+    # mixed precision is fine
+    ds = neve.open_dataset(variables="msl", times=["2020-01-01T12:00", "2020-01-02"], root=r,
+                           lat=(40, 41), lon=(0, 1), lazy=False)
+    assert ds.sizes["time"] == 2
+    with pytest.warns(dataset.MissingTimesWarning):          # 2 hours a day: 05 is not in the data
+        neve.open_dataset(variables="msl", times=["2020-01-01T00", "2020-01-01T05"], root=r,
+                          lat=(40, 41), lon=(0, 1), lazy=False)
+
+
+def test_month_and_year_ends():
+    s, e = dataset._time_range("2016-01-05", "2016-02")
+    assert str(e) == "2016-02-29 23:00:00"
+    s, e = dataset._time_range("2016-01-05", "2016")
+    assert str(e) == "2016-12-31 23:00:00"
+    s, e = dataset._time_range("2016-01-05", "2016-01-07")
+    assert str(e) == "2016-01-07 23:00:00"
+
+
+def test_times_open_only_the_months_needed(root, tmp_path):
+    """times in January and March read fine although February is not there."""
+    r, truth = root
+    tier = PROFILES["standard"]["msl"]
+    for m in ("2020-01", "2020-03"):
+        src = r / f"tier{tier}/msl/2020/2020-01.e5c"
+        dst = tmp_path / f"tier{tier}/msl/2020/{m}.e5c"
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        if m == "2020-01":
+            dst.write_bytes(src.read_bytes())
+        else:                                                # same blobs, March dates
+            P = pack.Pack(str(src), backend="numba")
+            blobs = [[bytes(P._read(P.data0 + int(P.index[t, d, 0]), int(P.index[t, d, 1])))
+                      for t in range(256)] for d in range(2)]
+            pack.write(dst, dict(var="msl", tier=tier, eb=TIERS["msl"][tier], hours_per_day=H,
+                                 dates=["2020-03-01", "2020-03-02"]), blobs)
+    ds = neve.open_dataset(variables="msl", times=["2020-01-02T00", "2020-03-01T12"], root=tmp_path,
+                           lat=(40, 41), lon=(0, 1), lazy=False)
+    assert [str(t)[:13] for t in ds.time.values] == ["2020-01-02T00", "2020-03-01T12"]
+    with pytest.raises(FileNotFoundError, match="2020-02"):
+        neve.open_dataset(variables="msl", start="2020-01-02", end="2020-03-01", root=tmp_path, lazy=False)
+
+
+def test_listing_and_pack_caches(root, tmp_path, monkeypatch):
+    r, _ = root
+    dataset.clear_caches()
+    path = str(r / f"tier{PROFILES['standard']['msl']}/msl/2020/2020-01.e5c")
+    assert dataset.open_pack(path) is dataset.open_pack(path)
+    # a month published after the first listing shows up once the listing expires
+    d = tmp_path / "x"
+    d.mkdir()
+    assert "a" not in dataset.listdir(str(d))
+    (d / "a").write_text("")
+    assert "a" not in dataset.listdir(str(d))                 # cached
+    monkeypatch.setattr(dataset, "LISTING_TTL", 0.0)
+    assert "a" in dataset.listdir(str(d))
+
+
+def test_one_hugging_face_file_system_for_all_threads():
+    pytest.importorskip("huggingface_hub")
+    import threading
+    got = []
+    def f():
+        got.append(pack.url_to_fs("hf://datasets/pgodlews/neve-era5/tier3/msl/2005/2005-08.e5c"))
+    for _ in range(3):
+        t = threading.Thread(target=f); t.start(); t.join()
+    assert len({id(fs) for fs, _ in got}) == 1
+    assert got[0][1] == "datasets/pgodlews/neve-era5/tier3/msl/2005/2005-08.e5c"

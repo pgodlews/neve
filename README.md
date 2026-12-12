@@ -18,11 +18,23 @@ pip install "neve[encode]"  # also the encoder, benchmarks and production tools
 ```
 
 On PyPI: [`neve`](https://pypi.org/project/neve/) and [`neve-rs`](https://pypi.org/project/neve-rs/).
+Python 3.11 to 3.14. On Intel Macs `neve` installs `neve-rs` instead of numba (numba has
+no Intel macOS wheels after 0.62.1); `pip install "neve[reference]"` adds numba where it
+still installs. Free-threaded CPython builds are not supported by `neve-rs`.
 
 Without the Rust decoder the first read compiles the Python decoders (about a minute,
 once); after that they load from cache. With it (`neve-rs`, built from `rust/neve-py`),
 `neve` uses it automatically; both give bit-identical values. `NEVE_BACKEND=numba` or
 `neve.set_backend("numba")` forces the Python one, `NEVE_BACKEND=rust` requires Rust.
+
+Encoding: the Python encoder (numba kernels) is the reference and the default where
+numba is installed. `NEVE_ENCODER=rust` (or `neve.backend.set_encoder("rust")`) encodes
+with the Rust encoder in `neve-rs` 0.2 instead; it is the default where numba is missing.
+Its blobs are byte-identical, so month manifests hash the same. Before using it, neve
+checks that its zstd and Python's produce the same bytes on a fixed set of payloads
+(zstd 1.5.7 and 1.6.0 both pass), so it works on Python 3.11 to 3.14.
+`NEVE_ENCODE_VERIFY=0` skips the full verifying decode but still decodes one tile in 17
+again. Speed and checks are in [`rust/neve-encode`](rust/neve-encode/README.md).
 
 ## Reading the data
 
@@ -49,9 +61,73 @@ Loading is lazy (dask): only what you compute is downloaded and decoded, one til
 `lon=(west, east)` boxes (longitude 0-360; may cross 0), `revision=` to pin a version,
 `root=` to read a local copy. `neve.profiles()` lists each profile's error bounds.
 
+Final ERA5 runs about 2-3 months behind real time. The months after it are published
+from ECMWF's provisional ERA5T (about 5 days behind) under `era5t/`, and replaced by
+final ERA5 when it arrives. They are read only when asked for:
+
+```python
+ds = neve.open_dataset("era5", variables=["t2m"], start="2026-11-01", end="2026-12-05",
+                       provisional=True)
+ds["product"]                                # "era5" or "era5t" for every hour
+ds.attrs["era5t_time_range"]                 # e.g. "2026-09-01T00 .. 2026-12-05T23"
+```
+
 To look at the data without installing anything, the [map](https://pgodlews.github.io/neve/map/)
 shows any published day on OpenStreetMap, decoded in the browser straight from Hugging Face
 (source in `web/map/`).
+
+## Asking an AI assistant (MCP)
+
+`neve-mcp` is an [MCP](https://modelcontextprotocol.io) server (stdio) that lets an assistant
+such as Claude answer weather questions from the dataset: time series at a place, maps,
+animations, storm tracks, climatologies and anomalies. Every result says what it cost:
+bytes and requests to Hugging Face, wall time and decode time.
+
+```bash
+pip install "neve[mcp]"                        # includes the Rust decoder
+claude mcp add neve-era5 -- uvx --from "neve[mcp]" neve-mcp      # Claude Code
+```
+
+or in a project's `.mcp.json` (Claude Code) or `claude_desktop_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "neve-era5": {
+      "command": "uvx",
+      "args": ["--from", "neve[mcp]", "neve-mcp"],
+      "env": {"NEVE_MCP_OUT": "/path/for/pictures"}
+    }
+  }
+}
+```
+
+From a checkout, use `"command": "uv", "args": ["run", "--project", "/path/to/neve",
+"--extra", "mcp", "neve-mcp"]`.
+
+| Tool | What it returns |
+|---|---|
+| `list_coverage` | published months, variables per profile, units, error bounds |
+| `timeseries(var, lat, lon, start, end, profile, step)` | values at the nearest grid point, ± bound, chart, CSV |
+| `field_map(var, time, bbox, profile)` | PNG of one hour over a box |
+| `animate(var, start, end, bbox, profile, step)` | GIF (or MP4) and a 6-frame strip; step hourly, 3h, daily, daily_mean or monthly |
+| `storm_track(start, end, bbox)` | hourly `msl` minimum and nearby max `i10fg`: table, pressure curve, track map |
+| `climatology` / `anomaly(var, period, reference_years, bbox or point)` | same calendar window over reference years, and how unusual the period was; cached on disk |
+
+`timeseries`, `field_map`, `animate`, `storm_track` and `anomaly` take `provisional=true` to
+read recent months that exist only as provisional ERA5T; such results are labelled, and
+`list_coverage` gives the provisional range.
+
+`bbox` is `[west, south, east, north]`. Pictures, animations and CSVs go to `NEVE_MCP_OUT`
+(default `~/.cache/neve-mcp/out`), climatologies to `NEVE_MCP_CACHE`; `NEVE_ROOT` reads a
+local copy instead of Hugging Face. The limits (ERA5 is a 0.25° reanalysis: hurricane cores
+too weak, no tornadoes; SST is a daily analysis) are in the tool descriptions and results.
+
+The agent skill in [`skills/neve-era5/`](skills/neve-era5/SKILL.md) tells an assistant
+how to use the tools; copy it to `~/.claude/skills/` (or a project's `.claude/skills/`).
+Worked examples with their measured costs (Katrina, the Gulf Stream, the 2003 heatwave, the
+1987 Great Storm, an atmospheric river, a North Sea calm, a tornado outbreak, El Niño
+1997-98) are in [`examples/README.md`](examples/README.md).
 
 ## Training
 
@@ -130,9 +206,14 @@ local float16 files and train from those.
 | `src/neve/report.py` | Turns the CSVs into the pick-and-mix tables in `REPORT.md`. |
 | `src/neve/dataset.py`, `pack.py` | Reading: `open_dataset` and month packs. |
 | `src/neve/training.py` | Training data: `NeveDataset` (PyTorch) and `NeveStream` (NumPy). |
-| `src/neve/backend.py` | Chooses the decoder: Rust when installed, else numba. |
+| `src/neve/backend.py` | Chooses the decoder (Rust when installed, else numba) and the encoder (numba unless `NEVE_ENCODER=rust`). |
+| `src/neve/rust_encode.py` | The Rust encoder behind the Python encoder's calls; byte-identical blobs. |
+| `src/neve/mcp/` | The MCP server `neve-mcp`: tools, cost meter, pictures (`neve[mcp]`). |
+| `src/neve/era5t.py`, `refresh.py` | Provisional ERA5T: upstream's dates, and the hourly job that keeps `era5t/` current and promotes months to final (`cloud/neve-refresh.*`). |
+| `skills/neve-era5/` | Agent skill for the MCP tools; `examples/` has measured example runs. |
 | `rust/neve-decode` | Independent Rust decoder, bit-exact with Python (see its README). |
-| `rust/neve-py` | Python bindings to it (`neve_rs`, the `fast` extra). |
+| `rust/neve-encode` | Rust encoder, byte-identical with the Python/numba encoder; shares the decoder's traversal (see its README). |
+| `rust/neve-py` | Python bindings to both (`neve_rs`, the `fast` extra). |
 | `rust/neve-wasm` | The same decoder compiled to WebAssembly for browsers. |
 | `web/map/` | The browser map: range reads from Hugging Face, decoding in Web Workers. |
 | `exp/` | Experiments: A/B scripts, EOF ("vectors") test, banded-precision test. |
@@ -147,6 +228,16 @@ D=$NEVE_DATA/week-2025-01-20
 uv run python src/fetch_week.py $D 2025-01-20T00 168
 cd src && uv run --project .. python -m neve.bench $D ../results/run --workers 14
 uv run --project .. python -m neve.report ../REPORT.md ../results/run
+```
+
+Keeping the published dataset current (on the build host; see DESIGN.md, "Provisional
+ERA5T"):
+
+```bash
+uv run --extra encode python -m neve.refresh --work /data/refresh --dry-run      # what it would do
+uv run --extra encode python -m neve.refresh --work /data/refresh --backfill     # first run
+# then hourly: cloud/neve-refresh.timer, or cron:
+# 17 * * * * cd /opt/neve && uv run --extra encode python -m neve.refresh --work /data/refresh --token-file /etc/neve/hf-token >> /data/refresh/refresh.log 2>&1
 ```
 
 ## Why chunks of 24 hours

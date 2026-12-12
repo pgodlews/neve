@@ -55,9 +55,15 @@ def compress(x, eb, method="hier2", dry_below=0.0, return_decoded=False, mask_co
         raise ValueError("wetdry: missing values are not supported (rain has none)")
     if x.size and float(x.min()) < -eb:
         raise ValueError("wetdry: rain below -eb in the source")
-    if not 0 <= dry_below <= eb:
+    # float32 values against the float64 threshold, whatever its type: comparing in
+    # float32 (NumPy 2 does, for a Python float) calls a value just above dry_below
+    # dry, and with dry_below = eb it then decodes 0, more than eb away (review).
+    # dry_below = 0 (production) classifies the same either way. The range check is
+    # in float64 too: float32(eb) is above eb for most eb and is refused.
+    dry_below = float(dry_below)
+    if not 0 <= dry_below <= float(eb):
         raise ValueError("wetdry: dry_below must be within [0, eb]")
-    wet = x > dry_below
+    wet = x.astype(np.float64) > dry_below
     xm = np.where(wet, x, np.nan).astype(np.float32)
     blob, y = safe.compress(xm, eb, method, 0.0, np.inf, return_decoded=True, mask_coder=mask_coder)
     y = np.where(wet, y, np.float32(0))
@@ -70,17 +76,31 @@ def compress(x, eb, method="hier2", dry_below=0.0, return_decoded=False, mask_co
         floor = float(x[s].min())
         c = _c32(max(deficit / int(s.sum()), floor), x[s], eb)
     out = MAGIC + struct.pack("<ff", c, np.float32(dry_below)) + blob
+    y = y.copy()
+    y[s] = c
+    # the delivered values (dry cells 0, corrected cells c) against the source
+    x64, y64 = x.astype(np.float64), y.astype(np.float64)
+    if not ((y64 == x64) | (np.abs(y64 - x64) <= eb)).all():
+        raise RuntimeError("wetdry: a decoded value is more than eb from the source; please report")
     if return_decoded:
-        y = y.copy()
-        y[s] = c
         return out, y
     return out
 
 
-def decompress(blob):
-    if blob[:4] != MAGIC:
+def _correction(blob):
+    """The per-tile value c: the encoder writes a finite value with the sign bit clear,
+    anything else is refused (a standalone blob could otherwise decode negative rain;
+    the wrapper has no checksum of its own, a pack's index digest covers it)."""
+    if blob[:4] != MAGIC or len(blob) < 12:
         raise ValueError("not a wetdry blob")
-    c, _ = struct.unpack("<ff", blob[4:12])
+    c, = struct.unpack("<f", blob[4:8])
+    if not np.isfinite(c) or np.signbit(c):
+        raise ValueError(f"wetdry correction {c} is not a finite non-negative value")
+    return c
+
+
+def decompress(blob):
+    c = _correction(blob)
     y = safe.decompress(blob[12:])
     wet = ~np.isnan(y)
     y = np.where(wet, y, np.float32(0)).astype(np.float32)

@@ -27,16 +27,20 @@ pub fn decode_blob(blob: &[u8], check_digest: bool) -> Result<Vec<f32>, JsError>
 /// pack) given their lengths; returns the values of all of them, concatenated.
 #[wasm_bindgen]
 pub fn decode_span(bytes: &[u8], lengths: &[u32], check_digest: bool) -> Result<Vec<f32>, JsError> {
-    let mut out = Vec::new();
+    let mut out: Vec<f32> = Vec::new();
     let mut o = 0usize;
     for &n in lengths {
-        let n = n as usize;
-        let b = bytes
-            .get(o..o + n)
+        // checked: o + n wraps in a 32-bit usize (wasm32) with lengths near 2^32
+        let b = o
+            .checked_add(n as usize)
+            .and_then(|e| bytes.get(o..e))
             .ok_or_else(|| JsError::new("decode_span: lengths exceed the bytes given"))?;
         let (_, y) = blob::decode_any(b, Options { check_digest }).map_err(js)?;
+        // an allocation failure is an error here, not a trap
+        out.try_reserve(y.len())
+            .map_err(|_| JsError::new("decode_span: out of memory"))?;
         out.extend_from_slice(&y);
-        o += n;
+        o += b.len();
     }
     if o != bytes.len() {
         return Err(JsError::new("decode_span: bytes left over after the last blob"));

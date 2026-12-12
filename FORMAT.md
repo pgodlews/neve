@@ -21,7 +21,10 @@ Conventions used throughout:
 * "A zstd frame" (mask, exceptions, bound map) means standard zstd data: one or more
   concatenated frames, decompressed and joined, with or without the content size in
   the frame header. Bytes that do not form a frame (for example trailing garbage) are
-  an error.
+  an error. (Encoders: the published blobs use one frame per section, zstd 1.5.7 at
+  level 19 in a single `ZSTD_e_end` call, content size in the header, no checksum. Any
+  decoder reads them; an encoder that must reproduce the bytes exactly needs that same
+  library version, as `rust/neve-encode` does.)
 * Arithmetic in the payload decoders is IEEE binary64 with round-to-nearest-even and
   **no fused multiply-add and no reassociation**: every expression must be evaluated
   exactly in the order written here (left to right as in Python). A decoder that
@@ -55,7 +58,19 @@ Contents:
 tier{N}/{var}/{YYYY}/{YYYY-MM}.e5c       one variable, one tier, one month (section 2)
 manifests/{YYYY}/{YYYY-MM}.json          provenance of one month
 manifests/{YYYY}/{YYYY-MM}.{group}.json  an add-on pass (extra variables for that month)
+
+era5t/tier{N}/{var}/{YYYY}/{YYYY-MM}.e5c provisional ERA5T: the days released so far
+era5t/manifests/{YYYY}/{YYYY-MM}.json    provenance of a provisional month
+era5t/STATUS.json                        upstream's dates and the provisional months
 ```
+
+Packs at the final paths hold whole months of final ERA5 and never change. Months that
+final ERA5 does not cover yet (it runs about 2-3 months behind real time) are published
+under `era5t/` from ECMWF's provisional ERA5T (about 5 days behind): only there may a
+pack hold part of a month, always its first N days, and such a pack is replaced as days
+are added. When final ERA5 covers the month, the final packs are added and the month's
+`era5t/` files deleted in one commit. A reader that wants final data only ignores
+`era5t/`; a pack there is otherwise read exactly like any other.
 
 `N` is the tier index 0 (coarsest) to 4 (finest) of section 14; `var` is the short name
 (`t2m`, `tp`, ...). The grid is ERA5 0.25°: 721 latitudes from 90 to -90
@@ -74,6 +89,13 @@ A manifest is a JSON object (not needed to decode; useful to verify):
 | `files` | list of `{path, sha256, bytes}`: SHA-256 (hex) of each whole `.e5c` file |
 | `days` | one row per (var, tier, date): `var, tier, eb, date, product` (`era5`/`era5t`), `source_sha256`, `encoded_sha256`, `decoded_sha256`, `max_err_over_eb`, `bytes` |
 | `content_sha256` | SHA-256 hex of `json.dumps(sorted((var, tier, date, source_sha256, encoded_sha256, decoded_sha256) for each row))` (Python `json.dumps` defaults, tuples as lists) |
+| `provisional` | provisional manifests only: `{first_date, last_date, days, era5t_from}` (`era5t_from`: the first ERA5T day, or null) |
+| `replaced_provisional` | final manifests of months that were published as ERA5T first: `days_compared`, `days_differing` (days on which some variable's `source_sha256` differed between ERA5T and final ERA5), `dates_differing`, `variables_differing` (`{var: days}`), `variable_days_compared`, `era5t_days`, `era5t_content_sha256`, `era5t_created_utc`, `era5t_files_removed`, `promoted_utc` |
+
+`era5t/STATUS.json` (not needed to decode) is rewritten with every change to `era5t/`:
+`final_until` and `era5t_until` (upstream's last final and last ERA5T day when it was
+written), `updated_utc`, and `months`: per provisional month `first_date`, `last_date`,
+`days`, `era5t_from`, `products`, `content_sha256`.
 
 `decoded_sha256` is the SHA-256 of the whole decoded day: the float32 array of shape
 `(24, 721, 1440)` as little-endian bytes in C order, NaN as `0x7FC00000`. A decoder
@@ -100,7 +122,20 @@ offset  size   field
 `null`), `hours_per_day` (24), `index_bytes`, `layout` (`"tile-major"`), `licence`,
 `month`, `n_days` (D), `source`, `tier` (int), `tiles` (`[16, 16]`), `var`, `version`
 (2). A reader needs `dates`, `n_days`, `hours_per_day`, `index_bytes`, `var` and
-`tier`; the rest is informational. The Python reader assumes the 16 x 16 tiling and the
+`tier`; the rest is informational.
+
+**`products` (optional).** A list of D strings, `"era5"` (final ERA5) or `"era5t"`
+(provisional ERA5T), one per entry of `dates`. It is written only when some day of the
+pack is ERA5T, so only under `era5t/`; a pack without it holds final ERA5 on every day
+(every pack at the final paths, which are byte-identical to packs written before the key
+existed). A reader that exposes it must refuse a list of another length or with other
+values; a reader that ignores it decodes the pack correctly but cannot tell ERA5T days
+from final ones. It is not part of the index digests. The Python reader treats
+`"products": null` as absent; the decoders that expose the key (Python `Pack.products`,
+Rust `neve_decode::pack::Pack::products` and `neve_rs.Pack.products`, C
+`nd_pack_product`, the map's `openPack(...).products`) all do the same and apply the
+checks above. Readers written before the key (`neve-rs` 0.1.0, earlier C and WASM
+builds) ignore it. The Python reader assumes the 16 x 16 tiling and the
 721 x 1440 grid regardless of `tiles`/`grid` (the Rust reader refuses other values).
 
 **Tiles.** 16 x 16 = 256 tiles, numbered row-major: tile `t = 16*r + c` covers rows
@@ -610,12 +645,14 @@ payload output). No other payload length is valid.
 After the payload decoder (float64 array `x`):
 
 1. `y = float32(x)` elementwise (round to nearest even, overflow to +-inf).
-2. Limits: `lo32 = float32(lo)` (round to nearest even). If `lo32` is not finite
-   (`lo` is infinite or NaN, or a finite `lo` beyond the float32 range, which converts
-   to an infinity), use `lo32 = -inf` instead: such a limit does not apply. `hi32`
-   likewise, with `+inf`. If either `lo32` or `hi32` is finite,
-   `y = clip(y, lo32, hi32)` with NumPy's semantics:
+2. Limits: `lo32 = float32(lo)` (round to nearest even; a finite `lo` beyond the
+   float32 range converts to an infinity) if `lo` is finite, else `-inf`; `hi32`
+   likewise, else `+inf`. If either **float32** limit (`lo32` or `hi32`) is finite,
+   `y = clip(y, lo32, hi32)` with NumPy's semantics, i.e. `min(max(y, lo32), hi32)`:
    `t = lo32 if y < lo32 else y; y = hi32 if t > hi32 else t` (NaN passes through).
+   So with `lo = 1e300` (`lo32 = +inf`) and `hi = 1` every value becomes 1.0, while with
+   `lo = 1e300` and `hi = +inf` both float32 limits are infinite and there is no clip.
+   Python, Rust and C agree on all of these (`c/neve-decode/tests/spec_probe.py`).
    See section 16 on the "round inward" intent of `_limits32`.
 3. Every masked point is set to NaN, bit pattern `0x7FC00000`.
 4. Every exception (section 6) is written over its point.
@@ -636,8 +673,9 @@ offset  size  field
 
 Decoding: decode the inner blob (with its digest check) to `y`; then for every point:
 NaN (dry) becomes `+0.0`; otherwise, if `y == 0.0` (which includes -0.0), it becomes `c`;
-other values are unchanged. Readers tell the two blob kinds apart by the first four
-bytes. In the dataset the inner blob is `hier2` or `const`, with limits `lo = 0`,
+other values are unchanged. `c` must be finite and non-negative (a rain amount);
+decoders refuse a wrapper whose `c` is negative (including -0.0), infinite or NaN.
+Readers tell the two blob kinds apart by the first four bytes. In the dataset the inner blob is `hier2` or `const`, with limits `lo = 0`,
 `hi = +inf`, and a zstd or context-coded (`02`) mask. There is no digest of the final
 rain values in the blob (the manifest's `decoded_sha256` covers them).
 
@@ -676,6 +714,9 @@ The header's `format` string and the binary versions moved together:
 | e5cm-3 | 2 | 3 | binary blob header, decoded-value digest, const / all-missing tiles |
 | e5cm-4 | 2 | 3 | rain through the `EWD1` wet/dry wrapper |
 
+Within e5cm-4 the optional header key `products` (section 2) marks ERA5T days in
+provisional packs. It changes nothing for packs without it, so it is not a new format.
+
 The current Python reader (and this specification) handles pack version 2 with blob
 version 3 only; it refuses older versions. Whether any e5cm-1/2 files were published is
 not recorded in the code **(inferred: no; the public dataset's files I checked are
@@ -695,19 +736,23 @@ e5cm-4)**.
   arm64 (verified: `clip(-0.0, 0, 1)` gives `-0.0`). `-0.0` before the clip is not
   reachable from the payload decoders in practice **(inferred)**, so this only matters
   for hand-made blobs.
-* **Short payloads.** The Python decoder primes the range decoder with 5 bytes without a
-  bounds check (numba does not check indexes); a valid stream always has at least 5 bytes.
-  The Rust decoder reads missing bytes as 0 there, as it does at the end of a stream.
-* **Section parsing.** Python slices sections without checking that their declared length
-  fits in the body (a short final section is silently truncated, and then the CRC would
-  have to match). The Rust decoder rejects such blobs; for CRC-valid blobs written by the
-  encoder there is no difference.
-* **Exception indexes.** Python assigns with NumPy fancy indexing, which would accept
-  negative indexes (counting from the end); the encoder never writes them, and the Rust
-  decoder rejects them.
-* **`hours_per_day`, `tiles`, `grid`.** The Python reader trusts the fixed 16 x 16 tiling;
-  a pack with other `tiles`/`grid` values would be mis-read by it and is refused by the
-  Rust reader.
+* **Malformed input.** Since neve 0.3 / neve-rs 0.2 the decoders refuse malformed input
+  with an error, never a crash, panic or trap. All of them (Python, Rust, C,
+  WebAssembly) refuse:
+  * a range-coded payload (or `ctx-2d` frame) shorter than its 5 priming bytes;
+  * a section whose declared length does not fit in the body, or a section count other
+    than 4;
+  * a zstd section that inflates beyond what its shape allows;
+  * an `EWD1` correction `c` that is negative, infinite or NaN (section 13);
+  * a `products` list of the wrong length or with values other than `era5`/`era5t`.
+
+  The Rust, C and WebAssembly decoders also refuse, before allocating: an empty shape,
+  a standalone blob of more than 2^28 values, an exception list that is not whole
+  12-byte records or holds an index outside the tile, a bound map whose shape differs
+  from the grid, and a pack whose `tiles`, `grid` or `hours_per_day` differ from the
+  fixed values or whose index points outside the file. The Python reader assumes the
+  fixed tiling and relies on the header/index checksum and each blob's CRC and digest.
+  Encoder-written files never contain any of these, so decoded values are unchanged.
 * **Float semantics.** numba compiles the decoders without fast-math, so no FMA
   contraction and no reassociation; float32 + float32 stays float32 (the four-term error
   sums in `ctx`/`ctx3`), while a float64 literal times a float32 gives float64. The

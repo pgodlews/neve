@@ -207,6 +207,11 @@ int nd_blob_parse(const uint8_t *b, size_t n, nd_blob_header *h, nd_error *err)
         h->kind = ND_KIND_EWD1;
         h->wd_c = nd_lef32(b + 4);
         h->wd_dry_below = nd_lef32(b + 8);
+        /* the encoder writes a finite c with the sign bit clear; anything else would
+         * decode negative or non-finite rain (the wrapper has no checksum of its own) */
+        if (rc == ND_OK && (!isfinite(h->wd_c) || signbit(h->wd_c)))
+            return nd_fail(err, ND_ERR_FORMAT, "EWD1 correction %g is not finite and non-negative",
+                           (double)h->wd_c);
         return rc;
     }
     if (n >= 4 && memcmp(b, "E5C1", 4) == 0) {
@@ -419,6 +424,14 @@ static int decode_e5c1(const nd_blob_header *h, const nd_options *opt, float *ou
         in.M = M;
         in.payload = h->payload;
         in.payload_len = h->payload_len;
+        /* a range-coded payload starts with the 5 bytes the decoder primes itself with;
+         * shorter ones are refused by every decoder (FORMAT.md section 16) rather than
+         * read as zero-extended (ctx-2d checks each frame) */
+        if (h->method != ND_METHOD_CTX2D && h->payload_len < ND_RC_PRIMING) {
+            rc = nd_fail(err, ND_ERR_FORMAT, "range-coded payload of %lu bytes, shorter than its %d priming bytes",
+                         (unsigned long)h->payload_len, ND_RC_PRIMING);
+            goto done;
+        }
         if (h->method == ND_METHOD_VARBOUND) {
             if (h->n_rules) {
                 rules = (double *)malloc(3 * h->n_rules * sizeof *rules);
@@ -446,18 +459,18 @@ static int decode_e5c1(const nd_blob_header *h, const nd_options *opt, float *ou
     }
 
     /* section 12: float32, clip to the float32 limits, NaN, exceptions, digest.
-     * A limit applies only if its float32 value is finite: a finite double limit whose
-     * float32 overflows (|lo| > FLT_MAX) is no limit. FORMAT.md tests the double
-     * ("if lo is finite"); the reference decoders were shown to skip such limits by
-     * spec_probe.py (finding 1 in README.md). */
+     * lo32 = float32(lo) if the double lo is finite, else -inf (hi likewise, +inf); a
+     * finite lo beyond the float32 range thus becomes +inf (IEEE conversion). The clip
+     * runs if either float32 limit is finite, as min(max(v, lo32), hi32): with lo32 =
+     * +inf and a finite hi32 every value becomes hi32. That is what the Python and
+     * Rust decoders do (spec_probe.py, mixed limits); if both float32 limits are
+     * infinite there is no clip. */
     {
-        float lo32 = (float)h->lo, hi32 = (float)h->hi;
-        int lo_fin = isfinite(lo32), hi_fin = isfinite(hi32);
+        float lo32 = isfinite(h->lo) ? (float)h->lo : -HUGE_VALF;
+        float hi32 = isfinite(h->hi) ? (float)h->hi : HUGE_VALF;
         float nanv = nd_nan32();
-        if (!lo_fin) lo32 = -HUGE_VALF;
-        if (!hi_fin) hi32 = HUGE_VALF;
         for (k = 0; k < N; k++) out[k] = (float)x[k];
-        if (lo_fin || hi_fin)
+        if (isfinite(lo32) || isfinite(hi32))
             for (k = 0; k < N; k++) {
                 float t = out[k] < lo32 ? lo32 : out[k];
                 out[k] = t > hi32 ? hi32 : t;

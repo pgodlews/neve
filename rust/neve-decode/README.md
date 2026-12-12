@@ -3,9 +3,14 @@
 An independent decoder for the Névé compressed ERA5 format, in Rust: month packs
 (`.e5c`, `E5CM` v2), tile blobs (`E5C1` v3, every payload method: `hier2`, `hier`,
 `varbound`, `ctx`, `ctx-2d`, `ctx3`, `const`), the rain wrapper (`EWD1`) and the
-context-coded masks. Decoding only. Written from [`FORMAT.md`](../../FORMAT.md) and the
+context-coded masks. Written from [`FORMAT.md`](../../FORMAT.md) and the
 Python reference (`src/neve`); its float32 output is bit-identical to the Python
 decoder's, and every blob's decoded-value digest is checked by default.
+
+The range coder (`rc.rs`) and the hierarchical traversal (`hier.rs`) are generic over
+the coding direction (`rc::Coder`): `hier::decode` runs the traversal with the decoder,
+`hier::encode` with `rc::Encoder`. The encoder, [`../neve-encode`](../neve-encode),
+builds on that, so encoder and decoder share one implementation of the predictor.
 
 Dependencies: `zstd`, `serde_json` (pack headers, manifests), `clap` (CLI). CRC-32,
 SHA-256 and BLAKE2b are implemented in `src/hash.rs` with test vectors. No `unsafe`.
@@ -28,7 +33,8 @@ cargo test --release
 ## CLI
 
 ```sh
-# header and a census of the blobs (methods, mask kinds, exceptions)
+# header (with the per-day products: era5, or era5t for provisional ERA5T days) and a
+# census of the blobs (methods, mask kinds, exceptions); `Pack::products` in the library
 neve-decode info tier2/t2m/1979/1979-01.e5c
 
 # whole month, whole globe -> (744, 721, 1440) float32

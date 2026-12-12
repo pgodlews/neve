@@ -78,6 +78,9 @@ ND_INLINE uint32_t nd_rc_byte(nd_rc *r)
     return b;
 }
 
+/* bytes the range decoder reads before the first symbol; payloads must have them */
+#define ND_RC_PRIMING 5
+
 ND_INLINE void nd_rc_init(nd_rc *r, const uint8_t *buf, size_t n)
 {
     int i;

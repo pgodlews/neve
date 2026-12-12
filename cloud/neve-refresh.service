@@ -1,0 +1,22 @@
+# Névé: keep the provisional ERA5T copy (era5t/) current and promote months to final.
+# Install: copy to /etc/systemd/system/ with neve-refresh.timer, adjust User, paths and
+# the token file (mode 600, owned by User) and the config (cloud/refresh.example.json), then
+#   systemctl daemon-reload && systemctl enable --now neve-refresh.timer
+# Logs: journalctl -u neve-refresh. First run by hand with --dry-run, then --backfill.
+[Unit]
+Description=Neve ERA5T refresh (provisional months, promotion to final ERA5)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=neve
+WorkingDirectory=/opt/neve
+# the Rust encoder, if built on this host, is byte-identical and faster
+# Environment=NEVE_ENCODER=rust
+ExecStart=/usr/bin/env uv run --extra encode --extra fast python -m neve.refresh \
+    --work /srv/neve-refresh --config /etc/neve/refresh.json --token-file /etc/neve/hf-token
+Nice=10
+IOSchedulingClass=idle
+# a long rebuild must not be killed by the next timer tick; the lock file also guards it
+TimeoutStartSec=12h

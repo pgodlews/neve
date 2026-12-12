@@ -1,5 +1,7 @@
-//! The adaptive binary range decoder shared by the payload codecs (ctx, ctx3, hier,
-//! hier2, varbound): `neve/ctx.py` `_bit` in decode mode.
+//! The adaptive binary range coder shared by the payload codecs (ctx, ctx3, hier,
+//! hier2, varbound): `neve/ctx.py` `_bit` and `_shift_low`. [`Decoder`] is decode
+//! mode; [`Encoder`] is encode mode (used by the `neve-encode` crate). Both implement
+//! [`Coder`], so a codec's traversal is written once and serves both directions.
 //!
 //! 32-bit LZMA-style range coder. Each context holds two 15-bit probabilities of a 0
 //! bit, a fast one (adapts by 1/16) and a slow one (1/128); the coder uses their mean,
@@ -94,6 +96,115 @@ impl<'a> Decoder<'a> {
     }
 }
 
+/// Encode mode of the same coder (`_bit` with enc=True, `_shift_low`, and the five
+/// final `_shift_low` calls of the flush). `low` keeps the carry in bit 32.
+pub struct Encoder {
+    low: u64,
+    range: u32,
+    cache: u8,
+    cache_size: u64,
+    out: Vec<u8>,
+}
+
+impl Default for Encoder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Encoder {
+    pub fn new() -> Self {
+        Self::with_capacity(1024)
+    }
+
+    pub fn with_capacity(n: usize) -> Self {
+        Encoder {
+            low: 0,
+            range: 0xFFFF_FFFF,
+            cache: 0,
+            cache_size: 1,
+            out: Vec::with_capacity(n),
+        }
+    }
+
+    #[inline(never)]
+    fn shift_low(&mut self) {
+        let low = self.low;
+        if !(0xFF00_0000..(1u64 << 32)).contains(&low) {
+            let carry = (low >> 32) as u8;
+            let mut temp = self.cache;
+            loop {
+                self.out.push(temp.wrapping_add(carry));
+                temp = 0xFF;
+                self.cache_size -= 1;
+                if self.cache_size == 0 {
+                    break;
+                }
+            }
+            self.cache = ((low >> 24) & 0xFF) as u8;
+        }
+        self.cache_size += 1;
+        self.low = (low & 0x00FF_FFFF) << 8;
+    }
+
+    #[inline(always)]
+    pub fn bit(&mut self, p: &mut Prob, bit: u32) {
+        let mut q = (p.f as u32 + p.s as u32) >> 1;
+        q = q.clamp(48, ONE - 48);
+        let bound = (self.range >> PB) * q;
+        // branch-free: the bits an encoder codes are as unpredictable as the data
+        let one = bit != 0;
+        let mask = (one as u32).wrapping_neg(); // all ones for a 1 bit
+        self.low += (bound & mask) as u64;
+        self.range = if one { self.range - bound } else { bound };
+        while self.range < TOP {
+            self.range <<= 8;
+            self.shift_low();
+        }
+        // 0: p += (ONE - p) >> n;  1: p -= p >> n  (both computed, one selected)
+        let (f, s) = (p.f as u32, p.s as u32);
+        let (f0, f1) = (f + ((ONE - f) >> 4), f - (f >> 4));
+        let (s0, s1) = (s + ((ONE - s) >> 7), s - (s >> 7));
+        p.f = (if one { f1 } else { f0 }) as u16;
+        p.s = (if one { s1 } else { s0 }) as u16;
+    }
+
+    /// Flush (five `_shift_low`) and return the coded bytes.
+    pub fn finish(mut self) -> Vec<u8> {
+        for _ in 0..5 {
+            self.shift_low();
+        }
+        self.out
+    }
+}
+
+/// One direction of the range coder. A codec traversal generic over `Coder` is
+/// compiled once per direction; `ENCODE` is a constant, so each copy keeps only its
+/// own branch.
+pub trait Coder {
+    const ENCODE: bool;
+    /// Code one signed residual (see [`residual`]). Encoder: writes `r` and returns
+    /// it. Decoder: ignores `r` and returns the decoded value.
+    fn residual(&mut self, p: &mut [Prob], l: &ResLayout, c: usize, sctx: usize, r: i64) -> i64;
+}
+
+impl Coder for Decoder<'_> {
+    const ENCODE: bool = false;
+    #[inline(always)]
+    fn residual(&mut self, p: &mut [Prob], l: &ResLayout, c: usize, sctx: usize, _r: i64) -> i64 {
+        residual(self, p, l, c, sctx)
+    }
+}
+
+impl Coder for Encoder {
+    const ENCODE: bool = true;
+    #[inline(always)]
+    fn residual(&mut self, p: &mut [Prob], l: &ResLayout, c: usize, sctx: usize, r: i64) -> i64 {
+        encode_residual(self, p, l, c, sctx, r);
+        r
+    }
+}
+
 /// Layout of the residual models of one codec: zero flags at Z0 + c, sign flags at
 /// `s0 + c * nsign + sctx`, exponent bits at `e0 + c * 64 + i`, mantissa bits at
 /// `m0 + k * 64 + j` (shared by all contexts).
@@ -128,5 +239,90 @@ pub fn residual(d: &mut Decoder, p: &mut [Prob], l: &ResLayout, c: usize, sctx: 
         m.wrapping_neg()
     } else {
         m
+    }
+}
+
+/// Encode one signed residual (`_res` / `_residual` with enc=True): the mirror of
+/// [`residual`].
+#[inline(never)]
+pub fn encode_residual(
+    e: &mut Encoder,
+    p: &mut [Prob],
+    l: &ResLayout,
+    c: usize,
+    sctx: usize,
+    r: i64,
+) {
+    if r == 0 {
+        e.bit(&mut p[c], 1);
+        return;
+    }
+    e.bit(&mut p[c], 0);
+    e.bit(&mut p[l.s0 + c * l.nsign + sctx], (r < 0) as u32);
+    let m = r.unsigned_abs();
+    // k = floor(log2(m)): the position of the leading 1
+    let k = 63 - m.leading_zeros() as usize;
+    let eb = l.e0 + c * 64;
+    for i in 0..k {
+        e.bit(&mut p[eb + i], 1);
+    }
+    if k < 63 {
+        e.bit(&mut p[eb + k], 0);
+    }
+    let mb = l.m0 + k * 64;
+    for i in 0..k {
+        e.bit(&mut p[mb + i], ((m >> (k - 1 - i)) & 1) as u32);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Encoder and decoder agree on residuals of every size, through the Coder trait.
+    #[test]
+    fn residual_roundtrip() {
+        let l = ResLayout {
+            s0: 4,
+            nsign: 3,
+            e0: 16,
+            m0: 16 + 4 * 64,
+        };
+        let n = l.m0 + 64 * 64;
+        let mut vals: Vec<i64> = vec![
+            0,
+            1,
+            -1,
+            2,
+            -2,
+            3,
+            1 << 20,
+            -(1 << 41) + 7,
+            i64::MAX,
+            -i64::MAX,
+        ];
+        let mut s: u64 = 0x9E37_79B9_7F4A_7C15;
+        for _ in 0..5000 {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            let k = (s % 50) as u32;
+            vals.push(((s >> 8) as i64 % (1i64 << k).max(1)) * if s & 1 == 1 { -1 } else { 1 });
+        }
+        let mut pe = probs(n);
+        let mut e = Encoder::new();
+        for (i, &v) in vals.iter().enumerate() {
+            assert_eq!(Coder::residual(&mut e, &mut pe, &l, i % 4, i % 3, v), v);
+        }
+        let buf = e.finish();
+        let mut pd = probs(n);
+        let mut d = Decoder::new(&buf);
+        for (i, &v) in vals.iter().enumerate() {
+            assert_eq!(
+                Coder::residual(&mut d, &mut pd, &l, i % 4, i % 3, 0),
+                v,
+                "value {i}"
+            );
+        }
     }
 }

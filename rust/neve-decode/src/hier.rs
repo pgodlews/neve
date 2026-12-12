@@ -3,11 +3,14 @@
 //! per-value rules and a per-grid-point bound map).
 //!
 //! The three share one traversal; `MODE` selects the differences at compile time.
+//! The traversal is also generic over the range coder's direction ([`rc::Coder`]):
+//! [`decode`] runs it with the decoder, [`encode`] with the encoder, so encoder and
+//! decoder cannot drift apart.
 //! Every floating-point expression is written in the same order as the Python/numba
 //! source (no fused multiply-add, no reassociation), which is what makes the output
 //! bit-identical.
 
-use crate::rc::{self, Decoder, Prob, ResLayout};
+use crate::rc::{self, Coder, Decoder, Encoder, Prob, ResLayout};
 
 pub const HIER: u8 = 0;
 pub const HIER2: u8 = 1;
@@ -49,29 +52,17 @@ const fn layout(mode: u8) -> Layout {
     }
 }
 
+/// Roughness bucket: the number of thresholds g is not below (`_gb`: g < 0.1 -> 0,
+/// ..., g >= 40 -> 9; NaN -> 9 as in the if-chain). Branch-free: g is noisy data.
 #[inline(always)]
+#[allow(clippy::neg_cmp_op_on_partial_ord)] // !(g < t), not g >= t: NaN counts as above
 fn gb(g: f64) -> usize {
-    if g < 0.1 {
-        0
-    } else if g < 0.25 {
-        1
-    } else if g < 0.5 {
-        2
-    } else if g < 1.0 {
-        3
-    } else if g < 2.0 {
-        4
-    } else if g < 4.0 {
-        5
-    } else if g < 8.0 {
-        6
-    } else if g < 16.0 {
-        7
-    } else if g < 40.0 {
-        8
-    } else {
-        9
+    const T: [f64; 9] = [0.1, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 40.0];
+    let mut k = 0usize;
+    for t in T {
+        k += !(g < t) as usize;
     }
+    k
 }
 
 /// Neighbours at -3h (a), -h (b), +h (c), +3h (d) -> (cubic-ish, linear-ish).
@@ -115,8 +106,8 @@ fn minbound(a: f64, b: f64, eb: f64, r: &Rules) -> f64 {
     m
 }
 
-struct Ctx<'a, 'b> {
-    d: Decoder<'b>,
+struct Ctx<'a, C: Coder> {
+    d: C,
     p: Vec<Prob>,
     lay: Layout,
     mask: &'a [bool],
@@ -125,9 +116,10 @@ struct Ctx<'a, 'b> {
     rules: &'a Rules,
 }
 
-impl<'a, 'b> Ctx<'a, 'b> {
+impl<'a, C: Coder> Ctx<'a, C> {
     /// `_code_point` of hier / hier2: snap the prediction to the limits, fill a
-    /// missing point with it, else read the residual and clamp.
+    /// missing point with it, else code the residual and clamp. Encoding, x[i] holds
+    /// the value to code on entry; both directions leave the reconstruction there.
     #[inline(always)]
     fn point(
         &mut self,
@@ -148,7 +140,12 @@ impl<'a, 'b> Ctx<'a, 'b> {
             x[i] = pred;
             return pred;
         }
-        let r = rc::residual(&mut self.d, &mut self.p, &self.lay.res, c, 0);
+        let r = if C::ENCODE {
+            ((x[i] - pred) / step + 0.5).floor() as i64
+        } else {
+            0
+        };
+        let r = self.d.residual(&mut self.p, &self.lay.res, c, 0, r);
         let mut v = pred + r as f64 * step;
         if v < self.lo {
             v = self.lo;
@@ -179,7 +176,12 @@ impl<'a, 'b> Ctx<'a, 'b> {
             return pred;
         }
         let step = 2.0 * e;
-        let r = rc::residual(&mut self.d, &mut self.p, &self.lay.res, c, 0);
+        let r = if C::ENCODE {
+            ((x[i] - pred) / step + 0.5).floor() as i64
+        } else {
+            0
+        };
+        let r = self.d.residual(&mut self.p, &self.lay.res, c, 0, r);
         let mut v = pred + r as f64 * step;
         if v < self.lo {
             v = self.lo;
@@ -191,7 +193,14 @@ impl<'a, 'b> Ctx<'a, 'b> {
         let need = minbound(v - e - pad, v + e + pad, eb, self.rules);
         if need < e {
             let s2 = 2.0 * need;
-            let r2 = rc::residual(&mut self.d, &mut self.p, &self.lay.res, self.lay.nc - 1, 0);
+            let r2 = if C::ENCODE {
+                ((x[i] - v) / s2 + 0.5).floor() as i64
+            } else {
+                0
+            };
+            let r2 = self
+                .d
+                .residual(&mut self.p, &self.lay.res, self.lay.nc - 1, 0, r2);
             v += r2 as f64 * s2;
             if v < self.lo {
                 v = self.lo;
@@ -220,7 +229,98 @@ pub fn decode<const MODE: u8>(
     rules: &Rules,
     ebmap: Option<&[f64]>,
     x: &mut [f64],
-) -> usize {
+) -> crate::Result<usize> {
+    check_lengths(shape, mask, ebmap, x)?;
+    Ok(run::<MODE, _>(
+        Decoder::new(payload),
+        shape,
+        mask,
+        eb,
+        lo,
+        hi,
+        rules,
+        ebmap,
+        x,
+    )
+    .position())
+}
+
+/// `x` and `mask` hold T*Y*X values, `ebmap` (if any) Y*X.
+fn check_lengths(
+    shape: (usize, usize, usize),
+    mask: &[bool],
+    ebmap: Option<&[f64]>,
+    x: &[f64],
+) -> crate::Result<()> {
+    let (tn, yn, xn) = shape;
+    let yx = yn.checked_mul(xn);
+    let n = yx.and_then(|v| v.checked_mul(tn));
+    if n.is_none()
+        || n != Some(x.len())
+        || mask.len() != x.len()
+        || ebmap.is_some_and(|m| Some(m.len()) != yx)
+    {
+        return Err(crate::Error::Format(format!(
+            "shape {shape:?} does not match the buffers ({} values, {} mask, {:?} bounds)",
+            x.len(),
+            mask.len(),
+            ebmap.map(|m| m.len())
+        )));
+    }
+    Ok(())
+}
+
+/// Encode a hier or hier2 payload (`hier2.encode` / `hier.encode`: `_run` with
+/// enc=True). `x` holds the values to code with missing points set to 0.0 (the Python
+/// wrapper's `np.where(m, 0.0, x)`); on return it holds the reconstruction, exactly
+/// what [`decode`] of the returned payload produces before float32 rounding. Other
+/// arguments as for [`decode`]. Both are tested byte for byte against the Python
+/// encoder (rust/neve-encode). Panics if `x` or `mask` do not hold T*Y*X values.
+///
+/// `VARBOUND` is refused at compile time: the traversal could code it, but it is not
+/// tested against `varbound.encode` (whose bound map is the raw map, min()-ed with eb
+/// inside, unlike the map [`decode`] takes), so bound maps and value rules stay with
+/// the Python encoder:
+///
+/// ```compile_fail
+/// use neve_decode::hier::{self, Rules};
+/// let mut x = vec![0.0f64; 4];
+/// hier::encode::<{ hier::VARBOUND }>((1, 2, 2), &[false; 4], 0.1, f64::NEG_INFINITY,
+///                                    f64::INFINITY, &Rules::default(), None, &mut x);
+/// ```
+#[allow(clippy::too_many_arguments)]
+pub fn encode<const MODE: u8>(
+    shape: (usize, usize, usize),
+    mask: &[bool],
+    eb: f64,
+    lo: f64,
+    hi: f64,
+    rules: &Rules,
+    ebmap: Option<&[f64]>,
+    x: &mut [f64],
+) -> Vec<u8> {
+    const {
+        assert!(
+            MODE == HIER || MODE == HIER2,
+            "hier::encode: only HIER and HIER2 are implemented (VARBOUND is not tested)"
+        )
+    };
+    let enc = Encoder::with_capacity(x.len() / 2 + 1024);
+    run::<MODE, _>(enc, shape, mask, eb, lo, hi, rules, ebmap, x).finish()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run<const MODE: u8, C: Coder>(
+    coder: C,
+    shape: (usize, usize, usize),
+    mask: &[bool],
+    eb: f64,
+    lo: f64,
+    hi: f64,
+    rules: &Rules,
+    ebmap: Option<&[f64]>,
+    x: &mut [f64],
+) -> C {
     let (tn, yn, xn) = shape;
     let yx = yn * xn;
     let n = tn * yx;
@@ -233,7 +333,7 @@ pub fn decode<const MODE: u8>(
     let lay = layout(MODE);
     let nprob = lay.nprob;
     let mut cx = Ctx {
-        d: Decoder::new(payload),
+        d: coder,
         p: rc::probs(nprob),
         lay,
         mask,
@@ -297,13 +397,13 @@ pub fn decode<const MODE: u8>(
     while s >= 2 {
         let h = s / 2;
         let li0 = lvl.min(NL - 1) * NP;
-        level_pass::<MODE, 0>(&mut cx, x, &g, h, s, li0, eb, step, ebmap, &mut st);
-        level_pass::<MODE, 1>(&mut cx, x, &g, h, s, li0 + 1, eb, step, ebmap, &mut st);
-        level_pass::<MODE, 2>(&mut cx, x, &g, h, s, li0 + 2, eb, step, ebmap, &mut st);
+        level_pass::<MODE, 0, C>(&mut cx, x, &g, h, s, li0, eb, step, ebmap, &mut st);
+        level_pass::<MODE, 1, C>(&mut cx, x, &g, h, s, li0 + 1, eb, step, ebmap, &mut st);
+        level_pass::<MODE, 2, C>(&mut cx, x, &g, h, s, li0 + 2, eb, step, ebmap, &mut st);
         s = h;
         lvl += 1;
     }
-    cx.d.position()
+    cx.d
 }
 
 struct Grid {
@@ -361,8 +461,8 @@ fn fetch<const PASS: usize>(
 
 /// One pass of one level: PASS 0 fills hours, 1 latitudes, 2 longitudes.
 #[allow(clippy::too_many_arguments)]
-fn level_pass<const MODE: u8, const PASS: usize>(
-    cx: &mut Ctx,
+fn level_pass<const MODE: u8, const PASS: usize, C: Coder>(
+    cx: &mut Ctx<C>,
     x: &mut [f64],
     g: &Grid,
     h: usize,

@@ -1,5 +1,9 @@
 /* Self-tests: hash vectors, JSON reader, tile edges; with a fixture directory also
- * decodes every *.blob listed in expected.txt and compares the SHA-256 of the output.
+ * decodes every *.blob listed in expected.txt and compares the SHA-256 of the output,
+ * refuses the malformed reproductions in malformed/ and crafted ones (short payloads,
+ * bad EWD1 corrections), checks the mixed float32 limit case, and fuzzes truncated and
+ * corrupted fixture and real-pack blobs (run under `make asan` to catch memory errors),
+ * and reads the optional `products` header key (products/mixed.e5c and edited copies).
  *
  *   nd_selftest [FIXTURE_DIR [PACK]]
  *
@@ -8,9 +12,11 @@
 #include "../src/nd_hash.h"
 #include "../src/nd_json.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <dirent.h>
 
 static int fails = 0, checks = 0;
 
@@ -213,12 +219,303 @@ static void test_pack_mem(const char *path)
     free(data);
 }
 
+/* ------------------------------------------------------------------ products (ERA5T) */
+
+/* data (a pack) with its header's products value replaced by repl (NULL: key removed),
+ * the SHA-256 resealed; opened from memory. Returns nd_pack_open_mem's status. */
+static int open_with_products(const uint8_t *data, size_t n, const char *repl, uint8_t **out, nd_pack **p,
+                              nd_error *e)
+{
+    static const char key[] = "\"products\":[\"era5\",\"era5\",\"era5t\"]";
+    uint32_t L = (uint32_t)data[6] | (uint32_t)data[7] << 8 | (uint32_t)data[8] << 16 | (uint32_t)data[9] << 24;
+    const char *h = (const char *)data + 42, *at = NULL;
+    size_t i, kl = strlen(key), pre, rl, L2, rest;
+    nd_sha256_ctx sc;
+    uint8_t *b;
+    for (i = 0; i + kl <= L; i++) if (!memcmp(h + i, key, kl)) { at = h + i; break; }
+    if (!at) return -100;
+    pre = (size_t)(at - h);
+    if (repl) rl = strlen(repl) + 11;                       /* "products": + value */
+    else { rl = 0; if (h[pre + kl] == ',') kl++; }          /* drop the key and its comma */
+    L2 = L - kl + rl;
+    rest = n - 42 - L;
+    b = (uint8_t *)malloc(42 + L2 + rest);
+    memcpy(b, data, 42);
+    memcpy(b + 42, h, pre);
+    if (repl) { memcpy(b + 42 + pre, "\"products\":", 11); memcpy(b + 42 + pre + 11, repl, rl - 11); }
+    memcpy(b + 42 + pre + rl, h + pre + kl, L - pre - kl);
+    memcpy(b + 42 + L2, data + 42 + L, rest);
+    b[6] = (uint8_t)L2; b[7] = (uint8_t)(L2 >> 8); b[8] = (uint8_t)(L2 >> 16); b[9] = (uint8_t)(L2 >> 24);
+    nd_sha256_init(&sc);
+    nd_sha256_update(&sc, b + 42, L2 + 256 * 3 * 24);
+    nd_sha256_final(&sc, b + 10);
+    *out = b;
+    return nd_pack_open_mem(b, 42 + L2 + rest, p, e);
+}
+
+static void test_products(const char *dir)
+{
+    static const char *bad[] = {"[\"era5\",\"era5t\"]", "[\"era5\",\"era5\",\"era5t\",\"era5\"]", "[]",
+                                "[\"era5\",\"era5\",\"final\"]", "[\"era5\",\"era5\",\"ERA5T\"]",
+                                "[\"era5\",\"era5\",1]", "[\"era5\",\"era5\",null]", "[\"era5\",\"era5\",\"era5\\u0000t\"]",
+                                "[\"era5\",\"era5\",\"era5t\\u0000\"]", "\"era5t\"", "{\"0\":\"era5\"}", "true"};
+    char path[4096];
+    uint8_t *data, *b;
+    size_t n, i;
+    nd_pack *p;
+    nd_error e;
+    float *v = (float *)malloc(46 * 90 * sizeof(float));
+    int rc, d, k;
+    snprintf(path, sizeof path, "%s/products/mixed.e5c", dir);
+    checks++;
+    if (read_all(path, &data, &n) || nd_pack_open(path, &p, &e)) { fails++; printf("FAIL cannot open %s\n", path); free(v); return; }
+    /* written by neve.pack.write: days 0-1 era5, day 2 era5t; tile t of day d is 280 + d */
+    if (nd_pack_n_days(p) != 3 || strcmp(nd_pack_product(p, 0), "era5") || strcmp(nd_pack_product(p, 1), "era5") ||
+        strcmp(nd_pack_product(p, 2), "era5t") || nd_pack_product(p, 3) || nd_pack_product(p, -1)) {
+        fails++;
+        printf("FAIL products of mixed.e5c\n");
+    }
+    for (d = 0; d < 3; d++) {
+        checks++;
+        if (nd_pack_decode_tile(p, 0, d, NULL, v, &e)) { fails++; printf("FAIL mixed.e5c day %d: %s\n", d, e.msg); continue; }
+        for (k = 0; k < 45 * 90; k++) if (v[k] != 280.0f + (float)d) break;
+        if (k < 45 * 90) { fails++; printf("FAIL mixed.e5c day %d: value %g\n", d, v[k]); }
+    }
+    nd_pack_close(p);
+    free(v);
+    /* key absent or null: all era5 */
+    for (i = 0; i < 2; i++) {
+        checks++;
+        rc = open_with_products(data, n, i ? "null" : NULL, &b, &p, &e);
+        if (rc) { fails++; printf("FAIL products %s: %d %s\n", i ? "null" : "absent", rc, rc == -100 ? "" : e.msg); }
+        else {
+            for (d = 0; d < 3; d++) if (strcmp(nd_pack_product(p, d), "era5")) break;
+            if (d < 3) { fails++; printf("FAIL products %s: day %d not era5\n", i ? "null" : "absent", d); }
+            nd_pack_close(p);
+        }
+        if (rc != -100) free(b);
+    }
+    /* the resealed copy itself opens (so the refusals below are the products check) */
+    checks++;
+    rc = open_with_products(data, n, "[\"era5t\",\"era5\",\"era5t\"]", &b, &p, &e);
+    if (rc || strcmp(nd_pack_product(p, 0), "era5t") || strcmp(nd_pack_product(p, 1), "era5")) {
+        fails++;
+        printf("FAIL products resealed copy\n");
+    }
+    if (!rc) nd_pack_close(p);
+    if (rc != -100) free(b);
+    for (i = 0; i < sizeof bad / sizeof *bad; i++) {
+        checks++;
+        rc = open_with_products(data, n, bad[i], &b, &p, &e);
+        if (rc == ND_OK) { fails++; printf("FAIL products %s: accepted\n", bad[i]); nd_pack_close(p); }
+        /* (strings with NUL are refused by the JSON reader already) */
+        else if (rc != ND_ERR_FORMAT || (!strstr(e.msg, "products") && !strstr(bad[i], "\\u0000"))) { fails++; printf("FAIL products %s: %d %s\n", bad[i], rc, e.msg); }
+        if (rc != -100) free(b);
+    }
+    free(data);
+    printf("products: mixed pack, absent, null and %d bad lists checked\n", (int)(sizeof bad / sizeof *bad));
+}
+
+/* ------------------------------------------------------------------ malformed input */
+
+static void put16(uint8_t *p, unsigned v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
+static void put32(uint8_t *p, uint32_t v) { int i; for (i = 0; i < 4; i++) p[i] = (uint8_t)(v >> (8 * i)); }
+static void putf64(uint8_t *p, double v) { uint64_t u; int i; memcpy(&u, &v, 8); for (i = 0; i < 8; i++) p[i] = (uint8_t)(u >> (8 * i)); }
+
+/* recompute the CRC of an E5C1 blob (or the one inside an EWD1 wrapper) */
+static void reseal(uint8_t *b, size_t n)
+{
+    size_t o = (n >= 4 && memcmp(b, "EWD1", 4) == 0) ? 12 : 0;
+    if (n >= o + 10) put32(b + o + 6, nd_crc32(0, b + o + 10, n - o - 10));
+}
+
+/* an E5C1 v3 blob, no rules, sections payload/mask/outliers/ebmap; returns its length */
+static size_t make_e5c1(uint8_t *b, int method, unsigned T, unsigned Y, unsigned X, double lo, double hi,
+                        const uint8_t dig[8], const uint8_t *payload, size_t plen)
+{
+    size_t i = 10;
+    int k;
+    memcpy(b, "E5C1", 4);
+    put16(b + 4, 3);
+    b[i++] = (uint8_t)method;
+    put16(b + i, T); put16(b + i + 2, Y); put16(b + i + 4, X); i += 6;
+    putf64(b + i, 0.1); putf64(b + i + 8, lo); putf64(b + i + 16, hi); i += 24;
+    b[i++] = 0;
+    memcpy(b + i, dig, 8); i += 8;
+    put32(b + i, (uint32_t)plen); i += 4;
+    memcpy(b + i, payload, plen); i += plen;
+    for (k = 0; k < 3; k++) { put32(b + i, 0); i += 4; }
+    reseal(b, i);
+    return i;
+}
+
+static int decode_rc(const uint8_t *b, size_t n, int check_digest, float **v)
+{
+    nd_options o;
+    nd_blob_header h;
+    nd_error e;
+    nd_options_init(&o);
+    o.check_digest = check_digest;
+    *v = NULL;
+    return nd_blob_decode(b, n, &o, v, &h, &e);
+}
+
+/* refused with the digest check on and (so a digest mismatch cannot hide it) off */
+static void refused(const char *what, const uint8_t *b, size_t n)
+{
+    float *v;
+    int cd;
+    for (cd = 1; cd >= 0; cd--) {
+        checks++;
+        if (decode_rc(b, n, cd, &v) == ND_OK) { fails++; printf("FAIL %s: accepted (digest check %s)\n", what, cd ? "on" : "off"); }
+        free(v);
+    }
+}
+
+static void test_malformed(const char *dir)
+{
+    static const char *files[] = {"ctx.bin", "length.bin", "wrap.bin", "wrap-hier.bin", "zero.bin"};
+    static const int methods[] = {ND_METHOD_CTX, ND_METHOD_CTX3, ND_METHOD_HIER, ND_METHOD_HIER2, ND_METHOD_VARBOUND};
+    char path[4096];
+    uint8_t *b, blob[256], zero8[8] = {0}, dig[8];
+    size_t n, i, m;
+    float *v, one = 1.0f;
+    nd_pack *p;
+    nd_error e;
+    nd_blake2b_ctx bc;
+    for (i = 0; i < sizeof files / sizeof *files; i++) {
+        snprintf(path, sizeof path, "%s/malformed/%s", dir, files[i]);
+        checks++;
+        if (read_all(path, &b, &n)) { fails++; printf("FAIL cannot read %s\n", path); continue; }
+        refused(files[i], b, n);
+        free(b);
+    }
+    snprintf(path, sizeof path, "%s/malformed/empty.e5c", dir);
+    checks++;
+    if (nd_pack_open(path, &p, &e) == ND_OK) { fails++; printf("FAIL empty.e5c: opened\n"); nd_pack_close(p); }
+    /* range-coded payloads shorter than the 5 priming bytes */
+    for (i = 0; i < sizeof methods / sizeof *methods; i++)
+        for (m = 0; m < 5; m++) {
+            n = make_e5c1(blob, methods[i], 1, 1, 1, -INFINITY, INFINITY, zero8, zero8, m);
+            refused("short payload", blob, n);
+        }
+    {   /* ctx-2d with one 3-byte frame */
+        uint8_t fr[7] = {3, 0, 0, 0, 0, 0, 0};
+        n = make_e5c1(blob, ND_METHOD_CTX2D, 1, 1, 1, -INFINITY, INFINITY, zero8, fr, 7);
+        refused("short ctx-2d frame", blob, n);
+    }
+    /* mixed limits: const 0.0, lo = 1e300 (float32 +inf), hi = 1: the clip gives 1.0,
+     * as the Python and Rust decoders do (spec_probe.py) */
+    {
+        uint8_t pl[8];
+        int rc;
+        putf64(pl, 0.0);
+        nd_blake2b_init(&bc, 8);
+        nd_blake2b_update(&bc, &one, 4);
+        nd_blake2b_final(&bc, dig);
+        n = make_e5c1(blob, ND_METHOD_CONST, 1, 1, 1, 1e300, 1.0, dig, pl, 8);
+        checks++;
+        rc = decode_rc(blob, n, 1, &v);
+        if (rc != ND_OK || v[0] != 1.0f) { fails++; printf("FAIL mixed limits: rc %d\n", rc); }
+        free(v);
+    }
+    /* EWD1 corrections that are negative, -0.0 or not finite */
+    snprintf(path, sizeof path, "%s/wd-drizzle.blob", dir);
+    checks++;
+    if (read_all(path, &b, &n)) { fails++; printf("FAIL cannot read %s\n", path); return; }
+    {
+        float bad[] = {-5e-5f, -0.0f, NAN, INFINITY, -INFINITY};
+        uint8_t *q = (uint8_t *)malloc(n);
+        for (i = 0; i < 5; i++) {
+            uint32_t u;
+            memcpy(q, b, n);
+            memcpy(&u, &bad[i], 4);
+            put32(q + 4, u);
+            refused("EWD1 correction", q, n);
+        }
+        free(q);
+    }
+    free(b);
+}
+
+static uint64_t rng_state = 0x9E3779B97F4A7C15ull;
+static uint64_t rnd(void)
+{
+    rng_state ^= rng_state >> 12;
+    rng_state ^= rng_state << 25;
+    rng_state ^= rng_state >> 27;
+    return rng_state * 0x2545F4914F6CDD1Dull;
+}
+
+/* truncations and single-byte corruptions (CRC re-sealed so they reach the payload
+ * decoders); nothing may crash; most must be refused */
+static void fuzz_dir(const char *dir, long *tried, long *ok_count)
+{
+    DIR *d = opendir(dir);
+    struct dirent *de;
+    char path[4096];
+    if (!d) return;
+    while ((de = readdir(d))) {
+        uint8_t *b, *q;
+        size_t n, i, k, o;
+        float *v;
+        size_t L = strlen(de->d_name);
+        if (L < 6 || strcmp(de->d_name + L - 5, ".blob") != 0) continue;
+        snprintf(path, sizeof path, "%s/%s", dir, de->d_name);
+        if (read_all(path, &b, &n)) continue;
+        q = (uint8_t *)malloc(n + 1);
+        o = (n >= 4 && memcmp(b, "EWD1", 4) == 0) ? 12 : 0;
+        for (k = 0; k < 120; k++) {
+            size_t len = k < 80 ? (k < n ? k : n - 1) : (size_t)(rnd() % n);
+            memcpy(q, b, len);
+            (*tried)++;
+            if (decode_rc(q, len, 1, &v) == ND_OK) (*ok_count)++;
+            free(v);
+            reseal(q, len);
+            (*tried)++;
+            if (decode_rc(q, len, 0, &v) == ND_OK) (*ok_count)++;
+            free(v);
+        }
+        for (k = 0; k < 60 && n > o + 10; k++) {
+            memcpy(q, b, n);
+            i = o + 10 + (size_t)(rnd() % (n - o - 10));
+            if (k % 2) q[i] = (uint8_t)rnd();
+            else q[i] ^= (uint8_t)(1u << (rnd() % 8));
+            reseal(q, n);
+            (*tried)++;
+            if (decode_rc(q, n, 1, &v) == ND_OK) (*ok_count)++;
+            free(v);
+            (*tried)++;
+            if (decode_rc(q, n, 0, &v) == ND_OK) (*ok_count)++;
+            free(v);
+        }
+        free(q);
+        free(b);
+    }
+    closedir(d);
+}
+
+static void test_fuzz(const char *dir)
+{
+    char path[4096];
+    long tried = 0, ok_count = 0;
+    fuzz_dir(dir, &tried, &ok_count);
+    snprintf(path, sizeof path, "%s/real", dir);
+    fuzz_dir(path, &tried, &ok_count);
+    checks++;
+    if (tried < 10000 || ok_count * 2 > tried) { fails++; printf("FAIL fuzz: %ld accepted of %ld\n", ok_count, tried); }
+    printf("fuzz: %ld mutated blobs, %ld refused, no crash\n", tried, tried - ok_count);
+}
+
 int main(int argc, char **argv)
 {
     test_hashes();
     test_json();
     test_tiles();
     if (argc > 1) test_fixtures(argv[1]);
+    if (argc > 1) test_malformed(argv[1]);
+    if (argc > 1) test_products(argv[1]);
+    if (argc > 1) test_fuzz(argv[1]);
     if (argc > 2) test_pack_mem(argv[2]);
     printf("%d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;

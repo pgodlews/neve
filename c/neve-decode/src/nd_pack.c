@@ -35,6 +35,7 @@ struct nd_pack {
     int tier;
     int n_days, hpd;
     char **dates;
+    uint8_t *era5t;         /* per day: 1 if the header's products says "era5t" */
     uint8_t *index;         /* 256 * D * 24 bytes */
     uint64_t data_start;
 };
@@ -92,6 +93,13 @@ static int json_int_array2(const nd_json *v, long long a, long long b)
            v->items[1]->type == NDJ_NUMBER && v->items[0]->num == (double)a && v->items[1]->num == (double)b;
 }
 
+/* 1 if v is the JSON string s exactly (no embedded NUL tricks) */
+static int json_str_is(const nd_json *v, const char *s)
+{
+    size_t n = strlen(s);
+    return v->type == NDJ_STRING && v->slen == n && memcmp(v->str, s, n) == 0;
+}
+
 static int open_common(nd_pack *p, nd_error *err)
 {
     uint8_t fixed[FIXED], digest[32];
@@ -145,6 +153,21 @@ static int open_common(nd_pack *p, nd_error *err)
     for (i = 0; i < (size_t)nd; i++) {
         if (dates->items[i]->type != NDJ_STRING) return nd_fail(err, ND_ERR_FORMAT, "pack header: date %lu not a string", (unsigned long)i);
         p->dates[i] = dates->items[i]->str;
+    }
+    /* optional products: one "era5" or "era5t" per day; absent (or null, as the Python
+     * reader treats it) means all "era5" */
+    p->era5t = (uint8_t *)calloc((size_t)nd, 1);
+    if (!p->era5t) return nd_fail(err, ND_ERR_NOMEM, "out of memory");
+    v = nd_json_get(p->json, "products");
+    if (v && v->type != NDJ_NULL) {
+        if (v->type != NDJ_ARRAY || (long long)v->n != nd)
+            return nd_fail(err, ND_ERR_FORMAT, "pack header: products is not a list of n_days entries");
+        for (i = 0; i < (size_t)nd; i++) {
+            if (json_str_is(v->items[i], "era5t")) p->era5t[i] = 1;
+            else if (!json_str_is(v->items[i], "era5"))
+                return nd_fail(err, ND_ERR_FORMAT, "pack header: products[%lu] is not \"era5\" or \"era5t\"",
+                               (unsigned long)i);
+        }
     }
 
     isize = (size_t)ib;
@@ -219,6 +242,7 @@ void nd_pack_close(nd_pack *p)
     free(p->header);
     nd_json_free(p->json);
     free(p->dates);
+    free(p->era5t);
     free(p->index);
     free(p);
 }
@@ -228,6 +252,10 @@ int nd_pack_tier(const nd_pack *p) { return p->tier; }
 int nd_pack_n_days(const nd_pack *p) { return p->n_days; }
 int nd_pack_hours_per_day(const nd_pack *p) { return p->hpd; }
 const char *nd_pack_date(const nd_pack *p, int d) { return (d >= 0 && d < p->n_days) ? p->dates[d] : NULL; }
+const char *nd_pack_product(const nd_pack *p, int d)
+{
+    return (d >= 0 && d < p->n_days) ? (p->era5t[d] ? "era5t" : "era5") : NULL;
+}
 uint64_t nd_pack_file_size(const nd_pack *p) { return p->size; }
 const char *nd_pack_header_json(const nd_pack *p, size_t *len)
 {

@@ -1,34 +1,48 @@
-# Build neve-rs (the Rust decoder's Python bindings, rust/neve-py) for every platform,
-# test the wheels, and publish them to PyPI when a tag neve-rs-v* is pushed.
+# Build neve-rs (Python bindings to the Rust decoder and encoder, rust/neve-py) for every platform,
+# test the wheels and both sdists, and publish neve-rs to PyPI when a tag neve-rs-v* is pushed.
 # Wheels are abi3 (CPython 3.11+), so one wheel per platform covers every Python version.
+# Free-threaded CPython (3.13t, 3.14t) cannot load abi3 wheels and is not supported.
 # Publishing uses PyPI trusted publishing: no token is stored in this repository.
+#
+# Versions are pinned: maturin 1.16.0, Cargo.lock (--locked), Python 3.11 (oldest) and
+# 3.14 (newest), manylinux 2014 (glibc 2.17), musllinux 1.2, macOS 10.12 (x86_64) and
+# 11.0 (arm64). Actions are pinned by major tag (pin by commit SHA when publishing).
 name: neve-rs wheels
 
 on:
   push:
     branches: [main]
-    paths: ["rust/**", ".github/workflows/neve-rs-wheels.yml"]
+    paths: ["rust/**", "src/neve/**", "tests/**", "pyproject.toml", ".github/workflows/neve-rs-wheels.yml"]
     tags: ["neve-rs-v*"]
   pull_request:
-    paths: ["rust/**", ".github/workflows/neve-rs-wheels.yml"]
+    paths: ["rust/**", "src/neve/**", "tests/**", "pyproject.toml", ".github/workflows/neve-rs-wheels.yml"]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+env:
+  MATURIN_VERSION: "1.16.0"
+
 jobs:
   wheels:
-    name: wheel ${{ matrix.os }} ${{ matrix.target }}
+    name: wheel ${{ matrix.os }} ${{ matrix.target }} ${{ matrix.manylinux }}
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: linux, runner: ubuntu-latest, target: x86_64, manylinux: auto }
-          - { os: linux, runner: ubuntu-latest, target: aarch64, manylinux: auto }
-          - { os: macos, runner: macos-latest, target: aarch64 }
-          - { os: macos, runner: macos-latest, target: x86_64 }
-          - { os: windows, runner: windows-latest, target: x64 }
+          - { os: linux, runner: ubuntu-latest, target: x86_64, manylinux: "2014", tag: manylinux_2_17_x86_64 }
+          - { os: linux, runner: ubuntu-24.04-arm, target: aarch64, manylinux: "2014", tag: manylinux_2_17_aarch64 }
+          - { os: musllinux, runner: ubuntu-latest, target: x86_64, manylinux: musllinux_1_2, tag: musllinux_1_2_x86_64 }
+          - { os: musllinux, runner: ubuntu-24.04-arm, target: aarch64, manylinux: musllinux_1_2, tag: musllinux_1_2_aarch64 }
+          - { os: macos, runner: macos-latest, target: aarch64, macos: "11.0", tag: macosx_11_0_arm64 }
+          - { os: macos, runner: macos-latest, target: x86_64, macos: "10.12", tag: macosx_10_12_x86_64 }
+          - { os: windows, runner: windows-latest, target: x64, tag: win_amd64 }
+          - { os: windows, runner: windows-11-arm, target: aarch64, tag: win_arm64 }
+    env:
+      # the oldest macOS the wheel loads on: the wheel tag follows it (no newer SDK symbols)
+      MACOSX_DEPLOYMENT_TARGET: ${{ matrix.macos }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -36,10 +50,26 @@ jobs:
           python-version: "3.12"
       - uses: PyO3/maturin-action@v1
         with:
+          maturin-version: ${{ env.MATURIN_VERSION }}
           working-directory: rust/neve-py
           target: ${{ matrix.target }}
           manylinux: ${{ matrix.manylinux || 'auto' }}
-          args: --release --out dist
+          # x86-64 baseline target CPU (no target-cpu=native): runs on any x86-64 machine
+          args: --release --locked --out dist
+      - name: wheel tag and licence files
+        shell: bash
+        run: |
+          ls rust/neve-py/dist
+          python - <<'EOF'
+          import glob, sys, zipfile
+          (w,) = glob.glob("rust/neve-py/dist/*.whl")
+          assert w.endswith("-cp311-abi3-${{ matrix.tag }}.whl"), w
+          names = zipfile.ZipFile(w).namelist()
+          lic = [n for n in names if n.endswith(".dist-info/licenses/LICENSE-THIRD-PARTY.txt")]
+          assert lic and any(n.endswith(".dist-info/licenses/LICENSE") for n in names), names
+          assert b"zstd C library" in zipfile.ZipFile(w).read(lic[0])
+          print("ok", w)
+          EOF
       - uses: actions/upload-artifact@v4
         with:
           name: wheel-${{ matrix.os }}-${{ matrix.target }}
@@ -49,26 +79,73 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # the third-party licence file must match the locked dependency graph
+      - run: cargo fetch --locked --manifest-path rust/neve-py/Cargo.toml
+      - run: python rust/third_party_licenses.py rust/neve-py rust/neve-py/LICENSE-THIRD-PARTY.txt --check
+      - run: cargo fetch --locked --manifest-path rust/neve-wasm/Cargo.toml --target wasm32-unknown-unknown
+      - run: python rust/third_party_licenses.py rust/neve-wasm rust/neve-wasm/LICENSE-THIRD-PARTY.txt --target wasm32-unknown-unknown --check
       - uses: PyO3/maturin-action@v1
         with:
+          maturin-version: ${{ env.MATURIN_VERSION }}
           working-directory: rust/neve-py
           command: sdist
           args: --out dist
+      - name: licence files in the sdist
+        run: tar tzf rust/neve-py/dist/*.tar.gz | grep -E '/LICENSE-THIRD-PARTY.txt$' && tar tzf rust/neve-py/dist/*.tar.gz | grep -E '/LICENSE$'
       - uses: actions/upload-artifact@v4
         with:
           name: sdist
           path: rust/neve-py/dist/*.tar.gz
 
+  # The neve-rs sdist from its artifact: builds with Rust and a C compiler (it always
+  # needs both), then the same decoder and encoder smoke test as the wheels.
+  sdist-install:
+    needs: sdist
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdist
+          path: sdist
+      - run: python -m pip install numpy pyzstd && python -m pip install --no-binary neve-rs sdist/*.tar.gz
+      - run: python rust/neve-py/ci_smoke.py rust/neve-decode/tests/fixtures rust/neve-encode/tests/fixtures
+
+  # The pure-Python neve package: build its sdist and wheel, install the sdist (no Rust
+  # needed: neve-rs is an optional extra) and run the decoder tests from it.
+  neve-sdist:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install build && python -m build --sdist --wheel --outdir neve-dist .
+      - name: install from the sdist, outside the source tree
+        run: |
+          python -m pip install pytest neve-dist/neve-*.tar.gz
+          mkdir /tmp/t && tar xzf neve-dist/neve-*.tar.gz -C /tmp/t
+          cd /tmp/t/neve-* && rm -rf src && python -m pytest -q tests/test_safe.py tests/test_wetdry.py
+          python -c "import neve, importlib.metadata as m; print('neve', m.version('neve'), neve.get_backend())"
+
   # Each native wheel on its own platform, on the oldest and newest supported Python:
-  # it must import and decode every fixture blob bit-identically to the reference.
+  # it must decode every fixture blob bit-identically to the reference decoder, encode
+  # every encoder fixture byte-identically to the Python encoder, and write the golden
+  # zstd bytes. macos-15-intel is the Intel macOS runner (macos-13 was retired).
   smoke:
     needs: wheels
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
-        python: ["3.11", "3.13"]
+        runner: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest, windows-11-arm]
+        python: ["3.11", "3.14"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -81,30 +158,66 @@ jobs:
           merge-multiple: true
       - name: install the wheel for this platform
         shell: bash
-        run: python -m pip install numpy && python -m pip install --no-index --find-links dist neve-rs
-      - name: decode the fixture blobs
+        run: python -m pip install numpy pyzstd && python -m pip install --no-index --find-links dist neve-rs
+      - name: decode and encode the fixtures
         shell: bash
-        run: python rust/neve-py/ci_smoke.py rust/neve-decode/tests/fixtures
+        run: python rust/neve-py/ci_smoke.py rust/neve-decode/tests/fixtures rust/neve-encode/tests/fixtures
 
-  # The full parity suite (Rust bindings against the Python reference decoder) on Linux.
+  # musllinux wheels inside Alpine (musl libc), oldest and newest Python. docker run
+  # rather than a job container: JavaScript actions do not run in Alpine on arm64.
+  smoke-musl:
+    needs: wheels
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+        python: ["3.11", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wheel-musllinux-*
+          path: dist
+          merge-multiple: true
+      - run: >-
+          docker run --rm -v "$PWD":/w -w /w python:${{ matrix.python }}-alpine sh -c
+          "python -m pip install numpy pyzstd && python -m pip install --no-index --find-links dist neve-rs &&
+          python rust/neve-py/ci_smoke.py rust/neve-decode/tests/fixtures rust/neve-encode/tests/fixtures"
+
+  # The full parity suite (Rust bindings against the Python reference decoder and
+  # encoder) on Linux, oldest and newest Python: zstd comes from backports.zstd on 3.11
+  # (1.6.0) and from the standard library on 3.14 (1.5.7); the golden check must pass
+  # on both. NEVE_REQUIRE_RUST_ENCODER=1 turns any skip of an encoder test into a failure.
   parity:
     needs: wheels
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.14"]
+    env:
+      NEVE_REQUIRE_RUST_ENCODER: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python }}
       - uses: actions/download-artifact@v4
         with:
           name: wheel-linux-x86_64
           path: dist
-      - run: python -m pip install ".[encode]" pytest && python -m pip install --no-index --find-links dist neve-rs
-      - run: python -m pytest -q tests/test_backend.py tests/test_training.py
+      - run: python -m pip install . pytest && python -m pip install --no-index --find-links dist neve-rs
+      - name: the Rust encoder is enabled
+        run: python -c "from neve import backend; p = backend.rust_encoder_problem(); assert p is None, p; print('Rust encoder enabled')"
+      - run: python -m pytest -q tests/test_backend.py tests/test_training.py tests/test_rust_encoder.py tests/test_versions.py tests/test_safe.py tests/test_wetdry.py
+      # the decoder's malformed-input tests and the encoder's byte-identity fixtures, without Python
+      - run: cargo test --release --locked --manifest-path rust/neve-decode/Cargo.toml
+      - run: cargo test --release --locked --manifest-path rust/neve-encode/Cargo.toml
 
   publish:
     if: startsWith(github.ref, 'refs/tags/neve-rs-v')
-    needs: [wheels, sdist, smoke, parity]
+    needs: [wheels, sdist, sdist-install, neve-sdist, smoke, smoke-musl, parity]
     runs-on: ubuntu-latest
     environment: pypi
     permissions:

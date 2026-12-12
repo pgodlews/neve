@@ -54,7 +54,9 @@ def _pack(h, dig, sections):
 
 
 def _unpack(blob):
-    if blob[:4] != MAGIC:
+    """Header, digest and the four sections. Malformed blobs raise ValueError, the
+    same blobs the Rust and C decoders refuse (FORMAT.md section 16)."""
+    if blob[:4] != MAGIC or len(blob) < 10:
         raise ValueError("not an neve blob")
     ver, crc = struct.unpack("<HI", blob[4:10])
     if ver != VERSION:
@@ -62,16 +64,44 @@ def _unpack(blob):
     body = blob[10:]
     if zlib.crc32(body) != crc:
         raise ValueError("checksum mismatch: blob is corrupt")
+    if len(body) < _HEAD.size:
+        raise ValueError("blob header truncated")
     mi, T, Y, X, eb, lo, hi, nr = _HEAD.unpack_from(body)
     i = _HEAD.size
+    if len(body) < i + 24 * nr + 8:
+        raise ValueError("blob rules/digest truncated")
     rules = np.frombuffer(body[i:i + 24 * nr], "<f8").reshape(-1, 3).tolist(); i += 24 * nr
     dig = body[i:i + 8]; i += 8
     secs = []
     while i < len(body):
+        if i + 4 > len(body):
+            raise ValueError("section length truncated")
         n = struct.unpack("<I", body[i:i + 4])[0]
+        if i + 4 + n > len(body):
+            raise ValueError("section truncated")
         secs.append(body[i + 4:i + 4 + n]); i += 4 + n
+    if len(secs) != 4:
+        raise ValueError(f"expected 4 sections, found {len(secs)}")
+    if not 1 <= mi < len(METHODS):
+        raise ValueError(f"unknown method index {mi}")
+    if min(T, Y, X) == 0:
+        raise ValueError(f"blob shape {(T, Y, X)} is empty")
     h = dict(m=METHODS[mi], s=[T, Y, X], eb=eb, lo=lo, hi=hi, r=rules)
     return h, dig, secs
+
+
+def _zstd_dec(b, cap, what):
+    """Every zstd frame of b, at most cap bytes of output (no zstd bomb)."""
+    d = pyzstd.EndlessZstdDecompressor()
+    try:
+        out = d.decompress(b, max_length=cap + 1)
+    except pyzstd.ZstdError as e:                  # a corrupt frame: malformed input
+        raise ValueError(f"{what}: {e}") from None
+    if len(out) > cap or d.needs_input is False:
+        raise ValueError(f"{what}: decompressed size exceeds {cap} bytes")
+    if not d.at_frame_edge:
+        raise ValueError(f"{what}: truncated zstd frame")
+    return out
 
 
 def _mask_enc(m, coder="zstd"):
@@ -101,7 +131,11 @@ def _mask_dec(b, shape):
     if b[:1] == b"\x02":
         from . import ctxmask
         return ctxmask.decode(b[1:], shape)
-    pk = np.frombuffer(pyzstd.decompress(b), np.uint8).reshape(shape[0], -1).copy()
+    exact = shape[0] * ((shape[1] * shape[2] + 7) // 8)
+    raw = _zstd_dec(b, 8 * exact + 4096, "mask")    # rows may be longer, not without limit
+    if len(raw) % shape[0] or (len(raw) // shape[0]) * 8 < shape[1] * shape[2]:
+        raise ValueError("mask: packed rows do not fit the shape")
+    pk = np.frombuffer(raw, np.uint8).reshape(shape[0], -1).copy()
     for i in range(1, shape[0]):
         pk[i] ^= pk[i - 1]
     n = int(np.prod(shape[1:]))
@@ -118,12 +152,20 @@ def _ebmap_enc(e):
             + pyzstd.compress(idx.astype(np.uint8).tobytes(), 19))
 
 
-def _ebmap_dec(b):
+def _ebmap_dec(b, grid=None):
     if not b:
         return None
+    if len(b) < 5:
+        raise ValueError("ebmap truncated")
     Y, X = struct.unpack("<HH", b[:4]); n = b[4]
+    if grid is not None and (Y, X) != tuple(grid):
+        raise ValueError(f"bound map shape {(Y, X)} != grid {tuple(grid)}")
+    if len(b) < 5 + 8 * n:
+        raise ValueError("ebmap values truncated")
     vals = np.frombuffer(b[5:5 + 8 * n], "<f8")
-    idx = np.frombuffer(pyzstd.decompress(b[5 + 8 * n:]), np.uint8)
+    idx = np.frombuffer(_zstd_dec(b[5 + 8 * n:], Y * X, "ebmap"), np.uint8)
+    if len(idx) != Y * X or (len(idx) and idx.max() >= n):
+        raise ValueError("ebmap indexes do not match its shape and bounds")
     return vals[idx].reshape(Y, X)
 
 
@@ -230,9 +272,12 @@ def compress(x, eb, method="hier2", lo=-np.inf, hi=np.inf, rules=(), ebmap=None,
     # it, which keeps the bound. Larger excursions are stored exactly as exceptions,
     # so the limit holds for every other point (review: widening the limit for the
     # whole tile let dry neighbours decode negative). Real ERA5 has none at our tiers.
+    # Python floats from here on: a NumPy float32 limit would make the thresholds
+    # float32 arithmetic (NEP 50) and classify points near a limit differently from
+    # the Rust encoder, which gets the limits as float64 (review). Same for float limits.
     lo_e, hi_e = float(lo), float(hi)
     if valid.any():
-        beyond = valid & ((x < lo - eb_min + margin) | (x > hi + eb_min - margin))
+        beyond = valid & ((x < lo_e - eb_min + margin) | (x > hi_e + eb_min - margin))
         out |= beyond
         valid &= ~beyond
     if valid.any():
@@ -281,7 +326,7 @@ def compress(x, eb, method="hier2", lo=-np.inf, hi=np.inf, rules=(), ebmap=None,
         outl = b"" if not len(oi) else pyzstd.compress(
             np.diff(oi, prepend=0).astype("<i8").tobytes() + x.ravel()[oi].astype("<f4").tobytes(), 19)
         secs = [payload, mask_b, outl, ebm_b]
-        y = decompress(_pack(hdr, bytes(8), secs), check=False)
+        y = _decode_unchecked(_pack(hdr, bytes(8), secs))
         return _pack(hdr, _digest(y), secs), y   # digest of what this machine decodes
 
     oi = np.flatnonzero(out)
@@ -297,6 +342,17 @@ def compress(x, eb, method="hier2", lo=-np.inf, hi=np.inf, rules=(), ebmap=None,
     return (blob, y) if return_decoded else blob
 
 
+def _decode_unchecked(blob):
+    """What a decoder delivers for blob, digest not checked: the Rust decoder when the
+    backend switch selects it (neve.backend: NEVE_BACKEND, default rust when neve_rs is
+    installed), else decompress(). Both give the same float32 bits, so the blob (and
+    its digest) does not depend on the choice; Rust is 1.3-1.6x faster here."""
+    from . import backend
+    if backend.resolve() == "rust":
+        return backend.neve_rs().decode_blobs(blob, [(0, len(blob))], threads=1, check_digest=False)[0]
+    return decompress(blob, check=False)
+
+
 def decompress(blob, check=True):
     """Decode a blob to float32. check=True compares the result with the digest the
     encoder stored: a decoder that differs (another CPU, compiler or library version)
@@ -305,6 +361,12 @@ def decompress(blob, check=True):
     h, dig, (payload, mb, outl, eb_b) = _unpack(blob)
     shape = tuple(h["s"]); method = h["m"]; eb_e = h["eb"]
     lo, hi = h["lo"], h["hi"]
+    if method != "const" and method != "ctx-2d" and len(payload) < 5:
+        # range-coded payloads start with the 5 bytes the decoder primes itself with
+        # (numba would index past the end); the Rust and C decoders refuse these too
+        raise ValueError(f"range-coded payload of {len(payload)} bytes, shorter than its 5 priming bytes")
+    if method == "const" and len(payload) not in (0, 8):
+        raise ValueError("const payload must be 0 or 8 bytes")
     m_all = _mask_dec(mb, shape)
     mu = m_all.astype(np.uint8)
     if method == "const":
@@ -314,12 +376,17 @@ def decompress(blob, check=True):
     elif method == "ctx-2d":
         frames, i = [], 0
         for t in range(shape[0]):
+            if len(payload) - i < 4:
+                raise ValueError("ctx-2d frame length truncated")
             n = struct.unpack("<I", payload[i:i + 4])[0]
+            if n < 5 or i + 4 + n > len(payload):
+                raise ValueError("ctx-2d frame truncated or shorter than its 5 priming bytes")
             frames.append(ctx.decode_ints(payload[i + 4:i + 4 + n], (1,) + shape[1:], mu[t:t + 1]))
             i += 4 + n
         y = np.concatenate(frames) * (2 * eb_e)
     elif method == "varbound":
-        y = varbound.decode(payload, shape, mu, eb_e, lo, hi, [tuple(r) for r in h["r"]], _ebmap_dec(eb_b))
+        y = varbound.decode(payload, shape, mu, eb_e, lo, hi, [tuple(r) for r in h["r"]],
+                            _ebmap_dec(eb_b, shape[1:]))
     else:
         y = {"ctx3": ctx3, "hier": hier, "hier2": hier2}[method].decode(payload, shape, mu, eb_e, lo, hi)
     y = y.astype(np.float32)
@@ -328,8 +395,13 @@ def decompress(blob, check=True):
         np.clip(y, lo32, hi32, out=y)       # every method keeps the stored limits
     y[m_all] = np.nan
     if outl:
-        raw = pyzstd.decompress(outl); n = len(raw) // 12
+        raw = _zstd_dec(outl, 12 * y.size, "exceptions")   # at most one per value
+        if len(raw) % 12:
+            raise ValueError("outlier list length is not a multiple of 12")
+        n = len(raw) // 12
         oi = np.cumsum(np.frombuffer(raw[:8 * n], "<i8"))
+        if n and (oi.min() < 0 or oi.max() >= y.size):
+            raise ValueError("outlier index out of range")
         y.ravel()[oi] = np.frombuffer(raw[8 * n:], "<f4")
     if check and _digest(y) != dig:
         raise ValueError("decoded values differ from what the encoder produced (decoder "

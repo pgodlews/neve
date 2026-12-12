@@ -1,0 +1,12 @@
+# Runs neve-refresh.service every hour; a run that finds ARCO-ERA5's dates unchanged
+# makes one ~200-byte request and exits. Overlapping runs exit at once (lock file).
+[Unit]
+Description=Hourly Neve ERA5T refresh
+
+[Timer]
+OnCalendar=*-*-* *:17:00
+RandomizedDelaySec=120
+Persistent=true
+
+[Install]
+WantedBy=timers.target

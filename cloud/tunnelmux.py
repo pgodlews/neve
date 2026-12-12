@@ -16,6 +16,10 @@ lock = threading.Lock()
 
 
 def pipe(a, b):
+    """Copy a -> b. When a's peer closes its sending side, pass on just that (half-close
+    b for writing): the other direction keeps flowing, so a client that has sent its
+    request and shut its side still gets the whole answer. A reset or broken socket
+    ends both directions, so the other pipe stops as well."""
     try:
         while True:
             d = a.recv(1 << 20)
@@ -23,13 +27,16 @@ def pipe(a, b):
                 break
             b.sendall(d)
     except OSError:
-        pass
-    finally:
         for s in (a, b):
             try:
                 s.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
+        return
+    try:
+        b.shutdown(socket.SHUT_WR)
+    except OSError:
+        pass
 
 
 def handle(c, ports):
@@ -46,11 +53,13 @@ def handle(c, ports):
         c.close(); return
     with lock:
         active[p] += 1
-    t = threading.Thread(target=pipe, args=(u, c), daemon=True); t.start()
-    pipe(c, u); t.join()
-    c.close(); u.close()
-    with lock:
-        active[p] -= 1
+    try:
+        t = threading.Thread(target=pipe, args=(u, c), daemon=True); t.start()
+        pipe(c, u); t.join()
+    finally:
+        c.close(); u.close()
+        with lock:
+            active[p] -= 1
 
 
 def main():

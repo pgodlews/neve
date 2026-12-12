@@ -76,6 +76,7 @@ float *day = malloc(sizeof(float) * 24 * 721 * 1440);
 nd_pack_decode_hours(p, 0, 24, NULL, 8 /* threads */, day, &e);   /* day 0, whole globe */
 float tile[24 * 46 * 90];
 nd_pack_decode_tile(p, 133, 0, NULL, tile, &e);                     /* (24, 45, 90) */
+nd_pack_product(p, 0);              /* "era5", or "era5t" for a provisional ERA5T day */
 nd_pack_close(p);
 
 float *v; nd_blob_header h;
@@ -180,7 +181,13 @@ all 47 fixtures and all 643 generated cases with no change to the decoding logic
    mutated fixture blob (C refused it with a digest mismatch); settled by a probe pack:
    Python and Rust accept only the unclipped digest, for `lo = 1e300` and for
    `hi = -1e300`, and a `lo` just above `FLT_MAX` that rounds to `FLT_MAX` does clip.
-   Fixed in C. Production limits (0, 1, +-inf) are unaffected. (E1)
+   Precisely: `lo32 = float32(lo)` if the double `lo` is finite (so `+inf` for
+   `lo = 1e300`), and the clip runs when *either* float32 limit is finite. With both
+   overflowing there is no clip; with one finite, `min(max(v, lo32), hi32)` applies:
+   `lo = 1e300, hi = 1` gives `1.0` everywhere, `lo = -1, hi = -1e300` gives `-inf`
+   (the "mixed" probes; C first treated an overflowing limit as no limit and
+   disagreed there, fixed after the 2026-12 review). Production limits (0, 1, +-inf)
+   are unaffected. (E1)
 2. **Section 4: length of the zstd mask rows (low).** `n_row = len / T`, but each row is
    also described as padded to exactly `ceil(Y*X/8)` bytes; the text does not say
    whether longer rows are valid. A probe with rows one byte longer is accepted by
@@ -214,6 +221,12 @@ all 47 fixtures and all 643 generated cases with no change to the decoding logic
    large a standalone blob may be (up to 65535^3 values). C refuses empty shapes, checks
    a pack blob's shape before decoding (the spec says readers check it after), and
    refuses standalone blobs above 2^28 values by default. (E9)
+10. **Sections 8, 13: short payloads and the EWD1 correction (low).** A range-coded
+    payload (or `ctx-2d` frame) shorter than the 5 bytes the decoder primes itself with
+    was read zero-extended by C and Rust and past its end by numba; all three decoders
+    now refuse it. The `EWD1` correction `c` is outside the inner blob's CRC and digest;
+    a flipped sign bit decoded negative rain. The encoder writes a finite `c` with the
+    sign bit clear and all three decoders refuse anything else (2026-12 review).
 
 Confirmed as written (probes or full parity): the signed-zero clip of section 16
 (`-0.0` stays `-0.0` at `lo = 0`), the minimal header of section 2, the manifest

@@ -20,18 +20,23 @@ Current:
 
 Proposed:
 
-> 2. Limits: `lo32 = float32(lo)` (round to nearest even). If `lo32` is not finite
->    (`lo` is infinite or NaN, or a finite `lo` beyond the float32 range, which converts
->    to an infinity), use `lo32 = -inf` instead: such a limit does not apply. `hi32`
->    likewise, with `+inf`. If either `lo32` or `hi32` is finite,
->    `y = clip(y, lo32, hi32)` with NumPy's semantics:
+> 2. Limits: `lo32 = float32(lo)` (round to nearest even; a finite `lo` beyond the
+>    float32 range converts to an infinity) if `lo` is finite, else `-inf`; `hi32`
+>    likewise, else `+inf`. If either **float32** limit (`lo32` or `hi32`) is finite,
+>    `y = clip(y, lo32, hi32)` with NumPy's semantics, i.e. `min(max(y, lo32), hi32)`
+>    (so with `lo32 = +inf` and a finite `hi32` every value becomes `hi32`); if both
+>    are infinite there is no clip:
 
-Why: read literally, the current text turns `lo = 1e300` into `lo32 = +inf` and clips
-every value to `+inf`. Probe: a const tile of 5.0 with `lo = 1e300` is accepted by Python
-and Rust only with the digest of 5.0 (no clip); the same for `hi = -1e300`. A `lo` just
-above `FLT_MAX` that rounds to `FLT_MAX` does clip (to `FLT_MAX`) in all three. First seen
-as a disagreement between the C and Rust decoders on a mutated fixture blob. Production
-limits (0, 1, +-inf) are unaffected.
+Why: "if either is finite" can be read of the double limits or of their float32
+values; only the second is right. Read of the doubles, `lo = 1e300` clips every value
+to `+inf`. Probes: a const tile of 5.0 with `lo = 1e300` (and `hi = +inf`) is accepted
+by Python and Rust only with the digest of 5.0 (no clip); the same for `hi = -1e300`. A
+`lo` just above `FLT_MAX` that rounds to `FLT_MAX` does clip (to `FLT_MAX`) in all
+three. Mixed limits: const 0.0 with `lo = 1e300, hi = 1` decodes to 1.0, and const 5.0
+with `lo = -1, hi = -1e300` to `-inf`, in Python and Rust. (An earlier version of this
+erratum proposed treating an overflowing limit as no limit, `lo32 = -inf`; that
+disagrees with the reference in the mixed case and the C decoder followed it until the
+2026-12 review.) Production limits (0, 1, +-inf) are unaffected.
 
 ## E2. Section 4, zstd variant: row length (finding 2)
 

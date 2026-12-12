@@ -258,6 +258,15 @@ static int pack_info(const args_t *a)
     printf("var: %s\ntier: %d\ndays: %d (%s .. %s)\nhours_per_day: %d\nfile bytes: %llu\n", nd_pack_var(p),
            nd_pack_tier(p), nd_pack_n_days(p), nd_pack_date(p, 0), nd_pack_date(p, nd_pack_n_days(p) - 1),
            nd_pack_hours_per_day(p), (unsigned long long)nd_pack_file_size(p));
+    /* products: "era5 (all N days)", or the counts and the ERA5T dates */
+    for (k = 0, d = 0; d < nd_pack_n_days(p); d++) k += !strcmp(nd_pack_product(p, d), "era5t");
+    if (!k) printf("products: era5 (all %d days)\n", nd_pack_n_days(p));
+    else {
+        printf("products: %d era5, %d era5t (era5t:", nd_pack_n_days(p) - k, k);
+        for (d = 0; d < nd_pack_n_days(p); d++)
+            if (!strcmp(nd_pack_product(p, d), "era5t")) printf(" %s", nd_pack_date(p, d));
+        printf(")\n");
+    }
     for (t = 0; t < ND_TILES; t++)
         for (d = 0; d < nd_pack_n_days(p); d++) {
             uint8_t *b;

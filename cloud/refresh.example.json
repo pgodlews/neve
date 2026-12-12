@@ -1,0 +1,9 @@
+{
+  "repo": "pgodlews/neve-era5",
+  "profiles": ["compact", "standard", "fine"],
+  "vars": null,
+  "strategy": "auto",
+  "workers": null,
+  "memory_budget": "24G",
+  "disk_budget": "60G"
+}

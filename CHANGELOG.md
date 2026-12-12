@@ -1,0 +1,56 @@
+# Changelog
+
+Decoded values of published data never change within a major version; see
+[DESIGN.md](DESIGN.md#dataset-versioning-adopted-2026-12-11).
+
+## neve 0.3.0, neve-rs 0.2.0 (unreleased)
+
+Published data are unchanged: every pack and manifest written by this version for the
+main pass is byte-identical to the published ones.
+
+### Reading
+- Provisional ERA5T: `open_dataset(..., provisional=True)` reads months not yet final
+  from `era5t/`; every dataset has a per-hour `product` coordinate (`era5` or `era5t`)
+  and `era5_time_range` / `era5t_time_range` attributes. Packs holding ERA5T days carry
+  an optional `products` header key (FORMAT.md); final packs are unchanged.
+- Much faster reads from Hugging Face: merged and concurrent range requests, one shared
+  file system object, a single 192 KiB request to open a pack. A 32-tile day went from
+  10.6 s to about 0.65 s and a global day from 92 s to about 3 s, downloading only the
+  bytes needed.
+- `times=` for exact hours, exact range reads, UTC offsets converted to UTC, ends such
+  as "2016-01" meaning the whole month.
+- Intel Macs: `neve` installs `neve-rs` instead of numba (numba has no Intel macOS wheels
+  after 0.62.1); `neve[reference]` adds numba back.
+
+### Rust package (`neve-rs` 0.2.0)
+- The Rust encoder: byte-identical to the Python encoder, about 1.3x faster with full
+  verification and 2x without; enabled with `NEVE_ENCODER=rust`, and the default where
+  numba is missing. It checks zstd by comparing output bytes, so Python 3.11 to 3.14
+  all work.
+- Hardened decoders (Rust, C, WebAssembly): checked sizes and offsets, refused short or
+  malformed payloads, no panics or traps on corrupt input (fuzzed with about 50,000
+  mutations); column-major arrays are encoded in logical order.
+- Wheels: Linux (glibc and musl, x86_64 and aarch64), macOS (Intel and Apple Silicon),
+  Windows (x86_64 and arm64); third-party licences included.
+
+### MCP server and skill (new)
+- `neve-mcp`: seven tools that let an AI assistant read, map, animate and summarise ERA5
+  from the dataset, with cost estimates and limits before any download, area-weighted
+  box means, whole-circle and dateline boxes, and availability read from the dataset.
+  The skill is in `skills/neve-era5/`.
+
+### Building
+- Planner and combined passes: products are (variable, tier, format); `dispatch plan`
+  queues what is wanted minus what is published or queued, for any mix of profiles.
+- Hardware-aware workers: normal, low-memory and micro (2 GB) strategies, chosen from
+  CPUs, memory (container limits included) and disk; all write the same bytes.
+- Dispatcher: strict manifest and upload validation, lease checks on every call,
+  rollback on errors, file-level cross-checks, stall detection, `release`, `min_worker`.
+- Provisional ERA5T: `python -m neve.refresh` keeps `era5t/` up to date hourly and
+  promotes a month to final in one commit when ECMWF publishes it.
+- Manifests record the encoder, zstd and `neve-rs` versions (outside the content hash).
+- The error bound is checked over finite values and infinities must decode exactly.
+
+## neve 0.2.1, neve-rs 0.1.0 and earlier
+
+See the git history up to tag `v0.2.1`.

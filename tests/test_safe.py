@@ -98,3 +98,122 @@ def test_small_excursions_are_clamped_within_bound(method):
     yc = safe.decompress(safe.compress(c, 1e-3, method, lo=0.0, hi=1.0))
     check(c, yc, 1e-3)
     assert (yc <= 1).all()
+
+
+# ---------------------------------------------------------------- review 2026-12-12
+
+@pytest.mark.parametrize("eb", [0.1, 0.05, 0.001])
+def test_float32_limits_classify_like_float_limits(eb):
+    """A point one float32 step inside -eb from lo = 0: NumPy float32 limits made the
+    exception thresholds float32 arithmetic (NEP 50) and stored the point as 0.0;
+    Python-float limits (and the Rust encoder) code it. Same blob for every limit type."""
+    x = np.nextafter(np.float32(-eb), np.float32(0)).reshape(1, 1, 1)
+    ref = safe.compress(x, eb, lo=0.0, hi=1.0)
+    for t in (np.float32, np.float64, int):
+        assert safe.compress(x, eb, lo=t(0), hi=t(1)) == ref, t
+
+
+def _seal(h, secs, dig=b"\0" * 8):
+    return safe._pack(h, dig, secs)
+
+
+HEAD = dict(m="hier2", s=[1, 1, 1], eb=0.1, lo=-np.inf, hi=np.inf, r=[])
+
+
+@pytest.mark.parametrize("method", ["hier2", "hier", "varbound", "ctx", "ctx3"])
+@pytest.mark.parametrize("n", range(5))
+def test_short_range_coded_payload_is_refused(method, n):
+    """Fewer than the 5 priming bytes: numba read past the end, Rust read zeros; every
+    decoder now refuses (FORMAT.md section 16)."""
+    b = _seal(dict(HEAD, m=method), [b"\0" * n, b"", b"", b""])
+    with pytest.raises(ValueError, match="priming"):
+        safe.decompress(b, check=False)
+
+
+def test_malformed_containers_are_refused():
+    ok = safe.compress(np.ones((1, 2, 2), np.float32), 0.1)
+    h, dig, secs = safe._unpack(ok)
+    assert safe.decompress(ok).shape == (1, 2, 2)
+    body = ok[10:]
+    # a final section declaring more bytes than the body holds (was silently truncated)
+    bad = body[:-4 - len(secs[3])] + struct.pack("<I", 0xFFFFFFFF) + secs[3]
+    with pytest.raises(ValueError, match="section"):
+        safe.decompress(ok[:6] + struct.pack("<I", __import__("zlib").crc32(bad)) + bad)
+    # three sections, an empty shape, an unknown method, a truncated header
+    with pytest.raises(ValueError, match="sections"):
+        safe.decompress(_seal(h, secs[:3]))
+    with pytest.raises(ValueError, match="empty"):
+        safe.decompress(_seal(dict(h, s=[0, 2, 2]), secs))
+    with pytest.raises(ValueError):
+        safe.decompress(ok[:20])
+    # exceptions: a length that is not a multiple of 12, an index out of range
+    import pyzstd
+    for raw, msg in ((b"\0" * 13, "multiple of 12"),
+                     (struct.pack("<qf", 4, 1.0), "out of range"),
+                     (struct.pack("<qf", -1, 1.0), "out of range")):
+        with pytest.raises(ValueError, match=msg):
+            safe.decompress(_seal(h, [secs[0], secs[1], pyzstd.compress(raw), secs[3]]), check=False)
+
+
+def test_zstd_bombs_are_capped():
+    import pyzstd
+    bomb = pyzstd.compress(b"\0" * (1 << 20), 3)
+    h = dict(HEAD, m="const", s=[2, 2, 2])
+    for secs in ([struct.pack("<d", 1.0), bomb, b"", b""], [struct.pack("<d", 1.0), b"", bomb, b""]):
+        with pytest.raises(ValueError, match="exceeds"):
+            safe.decompress(_seal(h, secs), check=False)
+
+
+def test_bound_map_of_another_shape_is_refused():
+    """Python broadcast a (1, X) bound map over a (Y, X) blob; Rust and C refuse it."""
+    x = smooth((2, 6, 8), base=280.0)
+    b = safe.compress(x, 0.1, ebmap=np.full((6, 8), 0.05))
+    assert safe.decompress(b).shape == x.shape
+    h, dig, (p, m, o, e) = safe._unpack(b)
+    e2 = struct.pack("<HH", 1, 8) + e[4:]
+    with pytest.raises(ValueError, match="bound map shape"):
+        safe.decompress(_seal(h, [p, m, o, e2], dig), check=False)
+
+
+def _reseal(b):
+    import zlib
+    o = 12 if b[:4] == b"EWD1" else 0
+    if len(b) < o + 10:
+        return b
+    return b[:o + 6] + struct.pack("<I", zlib.crc32(b[o + 10:])) + b[o + 10:]
+
+
+def test_fuzz_truncated_and_corrupted_blobs():
+    """Truncated and corrupted blobs (fixtures and tiles from real packs, CRC re-sealed
+    so corruption reaches the payload decoders): the reference decoder raises
+    ValueError (or decodes, digest off), nothing else: no IndexError, no zstd error
+    type, no crash. The Rust and C decoders run the same fuzz (tests/malformed.rs,
+    nd_selftest)."""
+    from neve import wetdry
+    fx = pathlib.Path(__file__).parents[1] / "rust/neve-decode/tests/fixtures"
+    blobs = sorted(fx.glob("*.blob")) + sorted((fx / "real").glob("*.blob"))
+    assert len(blobs) >= 60
+    r = np.random.default_rng(12)
+    tried = refused = 0
+    for p in blobs:
+        b = p.read_bytes()
+        o = 12 if b[:4] == b"EWD1" else 0
+        muts = [b[:n] for n in sorted(set(r.integers(0, len(b), 8)) | {0, 3, 11, 12, 30, 60})]
+        for _ in range(10):
+            q = bytearray(b)
+            i = int(r.integers(o + 10, len(b)))
+            q[i] ^= 1 << int(r.integers(8))
+            muts.append(_reseal(bytes(q)))
+        muts += [_reseal(m) for m in muts[:6]]
+        for m in muts:
+            for check in (True, False):
+                tried += 1
+                try:
+                    if m[:4] == wetdry.MAGIC:
+                        wetdry._correction(m)
+                        safe.decompress(m[12:], check=check)
+                    else:
+                        safe.decompress(m, check=check)
+                except ValueError:
+                    refused += 1
+    assert refused > tried // 2, (refused, tried)

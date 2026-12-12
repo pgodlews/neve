@@ -54,6 +54,42 @@ fn rd_f64(b: &[u8], i: usize) -> f64 {
     f64::from_le_bytes(a)
 }
 
+/// Largest blob this decoder decodes, in values (2^28, as the C decoder's default):
+/// a standalone blob may declare up to 65535^3 values (FORMAT.md section 3); the
+/// decoder refuses more than this before allocating anything.
+pub const MAX_VALUES: usize = 1 << 28;
+
+/// Range-coded payloads (every method but `const`) start with the 5 bytes the
+/// decoder primes itself with; the encoder always writes at least that many.
+pub const MIN_CODED_PAYLOAD: usize = 5;
+
+/// T*Y*X of a blob shape: every dimension at least 1 (the encoder refuses empty
+/// arrays), the product computed without overflow and at most [`MAX_VALUES`].
+pub fn n_values(shape: (usize, usize, usize)) -> Result<usize> {
+    let (tn, yn, xn) = shape;
+    if tn == 0 || yn == 0 || xn == 0 {
+        return Err(Error::Format(format!("blob shape {shape:?} is empty")));
+    }
+    tn.checked_mul(yn)
+        .and_then(|v| v.checked_mul(xn))
+        .filter(|&n| n <= MAX_VALUES)
+        .ok_or_else(|| {
+            Error::Format(format!(
+                "blob shape {shape:?} exceeds the decoder's limit of {MAX_VALUES} values"
+            ))
+        })
+}
+
+/// A vector of n copies of v, or an error if the memory cannot be had (no abort:
+/// WebAssembly traps on an aborted allocation).
+pub(crate) fn alloc<T: Clone>(n: usize, v: T) -> Result<Vec<T>> {
+    let mut a = Vec::new();
+    a.try_reserve_exact(n)
+        .map_err(|_| Error::Format(format!("cannot allocate {n} values")))?;
+    a.resize(n, v);
+    Ok(a)
+}
+
 /// Parse and CRC-check a blob. Returns its header and sections.
 pub fn parse(blob: &[u8]) -> Result<(Header, Sections<'_>)> {
     if blob.len() < 10 || &blob[..4] != MAGIC {
@@ -106,10 +142,11 @@ pub fn parse(blob: &[u8]) -> Result<(Header, Sections<'_>)> {
             return Err(Error::Format("section length truncated".into()));
         }
         let n = rd_u32(body, i) as usize;
-        if i + 4 + n > body.len() {
-            return Err(Error::Format("section truncated".into()));
-        }
-        secs.push(&body[i + 4..i + 4 + n]);
+        let sec = (i + 4)
+            .checked_add(n)
+            .and_then(|e| body.get(i + 4..e))
+            .ok_or_else(|| Error::Format("section truncated".into()))?;
+        secs.push(sec);
         i += 4 + n;
     }
     if secs.len() != 4 {
@@ -120,6 +157,9 @@ pub fn parse(blob: &[u8]) -> Result<(Header, Sections<'_>)> {
     }
     if method as usize >= METHODS.len() || method == 0 {
         return Err(Error::Format(format!("unknown method index {method}")));
+    }
+    if shape.0 == 0 || shape.1 == 0 || shape.2 == 0 {
+        return Err(Error::Format(format!("blob shape {shape:?} is empty")));
     }
     let h = Header {
         method,
@@ -141,22 +181,42 @@ pub fn parse(blob: &[u8]) -> Result<(Header, Sections<'_>)> {
     ))
 }
 
+fn too_big(cap: usize) -> Error {
+    Error::Format(format!("zstd: decompressed size exceeds {cap} bytes"))
+}
+
+/// Every zstd frame of `b` (concatenated frames allowed, as pyzstd decompresses them),
+/// at most `cap` bytes of output: a frame that would expand further is an error, found
+/// without producing more than `cap + 1` bytes.
 #[cfg(feature = "zstd-c")]
-fn zstd_dec(b: &[u8]) -> Result<Vec<u8>> {
-    zstd::stream::decode_all(b).map_err(|e| Error::Format(format!("zstd: {e}")))
+fn zstd_dec(b: &[u8], cap: usize) -> Result<Vec<u8>> {
+    use std::io::Read;
+    let mut d = zstd::stream::read::Decoder::with_buffer(b)
+        .map_err(|e| Error::Format(format!("zstd: {e}")))?;
+    let mut out = Vec::new();
+    (&mut d)
+        .take(cap as u64 + 1)
+        .read_to_end(&mut out)
+        .map_err(|e| Error::Format(format!("zstd: {e}")))?;
+    if out.len() > cap {
+        return Err(too_big(cap));
+    }
+    Ok(out)
 }
 
 /// Pure-Rust zstd (feature `zstd-pure`, for WebAssembly): every frame of `b`, skippable
 /// frames skipped, content checksums checked when the frame carries one.
+/// At most `cap` bytes of output, checked block by block (a block is at most 128 KiB),
+/// and no window larger than `cap` (at least 1 MiB) is allocated.
 #[cfg(all(feature = "zstd-pure", not(feature = "zstd-c")))]
-fn zstd_dec(b: &[u8]) -> Result<Vec<u8>> {
+fn zstd_dec(b: &[u8], cap: usize) -> Result<Vec<u8>> {
     use ruzstd::decoding::errors::{FrameDecoderError, ReadFrameHeaderError};
     use ruzstd::decoding::{BlockDecodingStrategy, FrameDecoder};
-    use std::io::Read;
     let fmt = |e: &dyn std::fmt::Display| Error::Format(format!("zstd: {e}"));
     let mut input = b;
     let mut out = Vec::new();
     let mut dec = FrameDecoder::new();
+    dec.set_max_window_size(cap.max(1 << 20) as u64);
     while !input.is_empty() {
         match dec.reset(&mut input) {
             Ok(()) => {}
@@ -171,12 +231,25 @@ fn zstd_dec(b: &[u8]) -> Result<Vec<u8>> {
             }
             Err(e) => return Err(fmt(&e)),
         }
-        dec.decode_blocks(&mut input, BlockDecodingStrategy::All)
-            .map_err(|e| fmt(&e))?;
+        loop {
+            let done = dec
+                .decode_blocks(&mut input, BlockDecodingStrategy::UptoBlocks(1))
+                .map_err(|e| fmt(&e))?;
+            dec.collect_to_writer(&mut out).map_err(|e| fmt(&e))?;
+            if out.len() > cap {
+                return Err(too_big(cap));
+            }
+            if done {
+                break;
+            }
+        }
         if !dec.is_finished() {
             return Err(Error::Format("zstd: truncated frame".into()));
         }
-        dec.read_to_end(&mut out).map_err(|e| fmt(&e))?;
+        dec.collect_to_writer(&mut out).map_err(|e| fmt(&e))?;
+        if out.len() > cap {
+            return Err(too_big(cap));
+        }
         if let (Some(want), Some(got)) = (dec.get_checksum_from_data(), dec.get_calculated_checksum()) {
             if want != got {
                 return Err(Error::Integrity("zstd: content checksum mismatch".into()));
@@ -193,24 +266,27 @@ compile_error!("neve-decode needs a zstd backend: feature `zstd-c` (default) or 
 /// frame of per-hour packbits rows XOR-ed with the previous row.
 pub fn decode_mask(b: &[u8], shape: (usize, usize, usize)) -> Result<Vec<bool>> {
     let (tn, yn, xn) = shape;
-    let n = tn * yn * xn;
+    let n = n_values(shape)?;
     if b.is_empty() {
-        return Ok(vec![false; n]);
+        return alloc(n, false);
     }
     if b == [1u8] {
-        return Ok(vec![true; n]);
+        return alloc(n, true);
     }
     if b[0] == 2 {
         return ctxmask::decode(&b[1..], shape);
     }
-    let mut pk = zstd_dec(b)?;
-    if tn == 0 || pk.len() % tn != 0 {
+    let per = yn * xn;
+    let exact = tn * per.div_ceil(8);
+    // rows may be longer than ceil(Y*X/8) bytes (only the first Y*X bits are read, as
+    // in the Python decoder), but not without limit: 8x the exact size, as in C
+    let mut pk = zstd_dec(b, 8 * exact + 4096)?;
+    if pk.len() % tn != 0 {
         return Err(Error::Format(
             "mask: packed length does not split into hours".into(),
         ));
     }
     let row = pk.len() / tn;
-    let per = yn * xn;
     if row * 8 < per {
         return Err(Error::Format("mask: packed rows too short".into()));
     }
@@ -221,7 +297,7 @@ pub fn decode_mask(b: &[u8], shape: (usize, usize, usize)) -> Result<Vec<bool>> 
             *c ^= *p;
         }
     }
-    let mut m = vec![false; n];
+    let mut m = alloc(n, false)?;
     for t in 0..tn {
         let r = &pk[t * row..(t + 1) * row];
         let o = &mut m[t * per..(t + 1) * per];
@@ -234,6 +310,14 @@ pub fn decode_mask(b: &[u8], shape: (usize, usize, usize)) -> Result<Vec<bool>> 
 
 /// Per-grid-point bound map: <u16 Y, u16 X, u8 n, n x f64 values, zstd(u8 indexes)>.
 pub fn decode_ebmap(b: &[u8]) -> Result<Option<(usize, usize, Vec<f64>)>> {
+    decode_ebmap_for(b, None)
+}
+
+/// [`decode_ebmap`], refusing a map whose shape is not `grid` before decompressing it.
+fn decode_ebmap_for(
+    b: &[u8],
+    grid: Option<(usize, usize)>,
+) -> Result<Option<(usize, usize, Vec<f64>)>> {
     if b.is_empty() {
         return Ok(None);
     }
@@ -242,18 +326,24 @@ pub fn decode_ebmap(b: &[u8]) -> Result<Option<(usize, usize, Vec<f64>)>> {
     }
     let y = rd_u16(b, 0) as usize;
     let x = rd_u16(b, 2) as usize;
+    if grid.is_some_and(|g| g != (y, x)) {
+        return Err(Error::Format("ebmap shape does not match the grid".into()));
+    }
     let n = b[4] as usize;
     if b.len() < 5 + 8 * n {
         return Err(Error::Format("ebmap values truncated".into()));
     }
+    let yx = n_values((1, y, x))?;
     let vals: Vec<f64> = (0..n).map(|k| rd_f64(b, 5 + 8 * k)).collect();
-    let idx = zstd_dec(&b[5 + 8 * n..])?;
-    if idx.len() != y * x {
+    let idx = zstd_dec(&b[5 + 8 * n..], yx)?;
+    if idx.len() != yx {
         return Err(Error::Format(
             "ebmap index length does not match its shape".into(),
         ));
     }
-    let mut out = Vec::with_capacity(idx.len());
+    let mut out: Vec<f64> = Vec::new();
+    out.try_reserve_exact(yx)
+        .map_err(|_| Error::Format(format!("cannot allocate {yx} values")))?;
     for &k in &idx {
         out.push(
             *vals
@@ -295,12 +385,46 @@ impl Default for Options {
 
 /// Decode an `E5C1` blob to float32 values, (hour, lat, lon) row-major.
 pub fn decode(blob: &[u8], opt: Options) -> Result<(Header, Vec<f32>)> {
+    decode_shaped(blob, opt, None)
+}
+
+/// A range-coded payload (or `ctx-2d` frame) must hold the 5 priming bytes.
+fn coded(p: &[u8]) -> Result<&[u8]> {
+    if p.len() < MIN_CODED_PAYLOAD {
+        return Err(Error::Format(format!(
+            "range-coded payload of {} bytes, shorter than its {MIN_CODED_PAYLOAD} priming bytes",
+            p.len()
+        )));
+    }
+    Ok(p)
+}
+
+/// [`decode`]; with `expect`, a blob of another shape is refused before anything is
+/// decoded or allocated (pack tiles, whose shape is known in advance).
+pub fn decode_shaped(
+    blob: &[u8],
+    opt: Options,
+    expect: Option<(usize, usize, usize)>,
+) -> Result<(Header, Vec<f32>)> {
     let (h, s) = parse(blob)?;
     let shape = h.shape;
+    if expect.is_some_and(|e| e != shape) {
+        return Err(Error::Format(format!(
+            "blob shape {shape:?}, expected {:?}",
+            expect.unwrap_or_default()
+        )));
+    }
+    let n = n_values(shape)?;
     let (tn, yn, xn) = shape;
-    let n = tn * yn * xn;
     let mask = decode_mask(s.mask, shape)?;
     let name = h.method_name();
+    let to32 = |x: &[f64]| -> Result<Vec<f32>> {
+        let mut y = alloc(x.len(), 0f32)?;
+        for (o, &v) in y.iter_mut().zip(x) {
+            *o = v as f32;
+        }
+        Ok(y)
+    };
     let mut y: Vec<f32> = match name {
         "const" => {
             let v = if s.payload.is_empty() {
@@ -310,50 +434,57 @@ pub fn decode(blob: &[u8], opt: Options) -> Result<(Header, Vec<f32>)> {
             } else {
                 return Err(Error::Format("const payload must be 0 or 8 bytes".into()));
             };
-            vec![v as f32; n]
+            alloc(n, v as f32)?
         }
         "ctx" => {
-            let q = ctx::decode_ints(s.payload, shape, &mask);
+            let q = ctx::decode_ints(coded(s.payload)?, shape, &mask)?;
             let st = 2.0 * h.eb;
-            q.iter().map(|&v| (v as f64 * st) as f32).collect()
+            let mut y = alloc(n, 0f32)?;
+            for (o, &v) in y.iter_mut().zip(&q) {
+                *o = (v as f64 * st) as f32;
+            }
+            y
         }
         "ctx-2d" => {
             let st = 2.0 * h.eb;
-            let mut out = Vec::with_capacity(n);
+            let mut out = alloc(n, 0f32)?;
             let mut i = 0usize;
             let per = yn * xn;
             for t in 0..tn {
-                if i + 4 > s.payload.len() {
+                if s.payload.len() - i < 4 {
                     return Err(Error::Format("ctx-2d frame length truncated".into()));
                 }
                 let m = rd_u32(s.payload, i) as usize;
-                let fr = s
-                    .payload
-                    .get(i + 4..i + 4 + m)
+                let fr = (i + 4)
+                    .checked_add(m)
+                    .and_then(|e| s.payload.get(i + 4..e))
                     .ok_or_else(|| Error::Format("ctx-2d frame truncated".into()))?;
-                let q = ctx::decode_ints(fr, (1, yn, xn), &mask[t * per..(t + 1) * per]);
-                out.extend(q.iter().map(|&v| (v as f64 * st) as f32));
+                let q = ctx::decode_ints(coded(fr)?, (1, yn, xn), &mask[t * per..(t + 1) * per])?;
+                for (o, &v) in out[t * per..(t + 1) * per].iter_mut().zip(&q) {
+                    *o = (v as f64 * st) as f32;
+                }
                 i += 4 + m;
             }
             out
         }
         "ctx3" => {
-            let x = ctx::decode_ctx3(s.payload, shape, &mask, h.eb, h.lo, h.hi);
-            x.iter().map(|&v| v as f32).collect()
+            let x = ctx::decode_ctx3(coded(s.payload)?, shape, &mask, h.eb, h.lo, h.hi)?;
+            to32(&x)?
         }
         "hier" | "hier2" | "varbound" => {
-            let mut x = vec![0f64; n];
+            let payload = coded(s.payload)?;
+            let mut x = alloc(n, 0f64)?;
             let none = Rules::default();
             match name {
                 "hier" => {
                     hier::decode::<{ hier::HIER }>(
-                        s.payload, shape, &mask, h.eb, h.lo, h.hi, &none, None, &mut x,
-                    );
+                        payload, shape, &mask, h.eb, h.lo, h.hi, &none, None, &mut x,
+                    )?;
                 }
                 "hier2" => {
                     hier::decode::<{ hier::HIER2 }>(
-                        s.payload, shape, &mask, h.eb, h.lo, h.hi, &none, None, &mut x,
-                    );
+                        payload, shape, &mask, h.eb, h.lo, h.hi, &none, None, &mut x,
+                    )?;
                 }
                 _ => {
                     let rules = Rules {
@@ -362,22 +493,16 @@ pub fn decode(blob: &[u8], opt: Options) -> Result<(Header, Vec<f32>)> {
                         eb: h.rules.iter().map(|r| r[2]).collect(),
                     };
                     // varbound._ebmap: min(map, eb) per (y, x), or eb everywhere
-                    let em: Vec<f64> = match decode_ebmap(s.ebmap)? {
-                        None => vec![h.eb; yn * xn],
-                        Some((my, mx, v)) => {
-                            if (my, mx) != (yn, xn) {
-                                return Err(Error::Format(
-                                    "ebmap shape does not match the grid".into(),
-                                ));
-                            }
-                            // np.minimum: NaN propagates
-                            v.into_iter()
-                                .map(|e| if e.is_nan() || e < h.eb { e } else { h.eb })
-                                .collect()
-                        }
+                    let em: Vec<f64> = match decode_ebmap_for(s.ebmap, Some((yn, xn)))? {
+                        None => alloc(yn * xn, h.eb)?,
+                        // np.minimum: NaN propagates
+                        Some((_, _, v)) => v
+                            .into_iter()
+                            .map(|e| if e.is_nan() || e < h.eb { e } else { h.eb })
+                            .collect(),
                     };
                     hier::decode::<{ hier::VARBOUND }>(
-                        s.payload,
+                        payload,
                         shape,
                         &mask,
                         h.eb,
@@ -386,10 +511,10 @@ pub fn decode(blob: &[u8], opt: Options) -> Result<(Header, Vec<f32>)> {
                         &rules,
                         Some(&em),
                         &mut x,
-                    );
+                    )?;
                 }
             }
-            x.iter().map(|&v| v as f32).collect()
+            to32(&x)?
         }
         _ => return Err(Error::Format(format!("method {name:?} cannot be decoded"))),
     };
@@ -409,7 +534,8 @@ pub fn decode(blob: &[u8], opt: Options) -> Result<(Header, Vec<f32>)> {
         }
     }
     if !s.outliers.is_empty() {
-        let raw = zstd_dec(s.outliers)?;
+        // at most one exception per value: 8 bytes of index delta + 4 of value
+        let raw = zstd_dec(s.outliers, 12 * n)?;
         let k = raw.len() / 12;
         if raw.len() != 12 * k {
             return Err(Error::Format(
@@ -423,7 +549,7 @@ pub fn decode(blob: &[u8], opt: Options) -> Result<(Header, Vec<f32>)> {
             pos = pos.wrapping_add(i64::from_le_bytes(a));
             let o = 8 * k + 4 * j;
             let v = f32::from_le_bytes([raw[o], raw[o + 1], raw[o + 2], raw[o + 3]]);
-            if pos < 0 || pos as usize >= n {
+            if pos < 0 || pos as u64 >= n as u64 {
                 return Err(Error::Format("outlier index out of range".into()));
             }
             y[pos as usize] = v;
@@ -437,14 +563,36 @@ pub fn decode(blob: &[u8], opt: Options) -> Result<(Header, Vec<f32>)> {
     Ok((h, y))
 }
 
-/// Decode an `EWD1` rain blob: dry cells (missing in the inner blob) become 0, wet
-/// cells that decode to exactly 0 become the stored per-tile value c.
-pub fn decode_wetdry(blob: &[u8], opt: Options) -> Result<(Header, Vec<f32>)> {
+/// The `EWD1` wrapper's per-tile correction c: the encoder writes a finite value with
+/// the sign bit clear (0, or a rain amount in (0, eb]); anything else is refused, so a
+/// standalone rain blob cannot decode to negative rain. (The wrapper itself carries no
+/// checksum: a pack's index digest covers it, a standalone blob needs its own.)
+pub fn wetdry_c(blob: &[u8]) -> Result<f32> {
     if blob.len() < 12 || &blob[..4] != WETDRY_MAGIC {
         return Err(Error::Format("not a wetdry blob (magic EWD1)".into()));
     }
     let c = f32::from_le_bytes([blob[4], blob[5], blob[6], blob[7]]);
-    let (h, mut y) = decode(&blob[12..], opt)?;
+    if !c.is_finite() || c.is_sign_negative() {
+        return Err(Error::Format(format!(
+            "wetdry correction {c} is not a finite non-negative value"
+        )));
+    }
+    Ok(c)
+}
+
+/// Decode an `EWD1` rain blob: dry cells (missing in the inner blob) become 0, wet
+/// cells that decode to exactly 0 become the stored per-tile value c.
+pub fn decode_wetdry(blob: &[u8], opt: Options) -> Result<(Header, Vec<f32>)> {
+    decode_wetdry_shaped(blob, opt, None)
+}
+
+fn decode_wetdry_shaped(
+    blob: &[u8],
+    opt: Options,
+    expect: Option<(usize, usize, usize)>,
+) -> Result<(Header, Vec<f32>)> {
+    let c = wetdry_c(blob)?;
+    let (h, mut y) = decode_shaped(&blob[12..], opt, expect)?;
     for v in y.iter_mut() {
         if v.is_nan() {
             *v = 0.0;
@@ -457,10 +605,19 @@ pub fn decode_wetdry(blob: &[u8], opt: Options) -> Result<(Header, Vec<f32>)> {
 
 /// Decode either kind of tile blob, by its magic.
 pub fn decode_any(blob: &[u8], opt: Options) -> Result<(Header, Vec<f32>)> {
+    decode_any_shaped(blob, opt, None)
+}
+
+/// [`decode_any`]; with `expect`, a blob of another shape is refused before decoding.
+pub fn decode_any_shaped(
+    blob: &[u8],
+    opt: Options,
+    expect: Option<(usize, usize, usize)>,
+) -> Result<(Header, Vec<f32>)> {
     if blob.len() >= 4 && &blob[..4] == WETDRY_MAGIC {
-        decode_wetdry(blob, opt)
+        decode_wetdry_shaped(blob, opt, expect)
     } else {
-        decode(blob, opt)
+        decode_shaped(blob, opt, expect)
     }
 }
 

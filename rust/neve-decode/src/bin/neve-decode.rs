@@ -179,6 +179,27 @@ fn parse_hour(s: &str) -> Result<(i32, u32, u32, usize)> {
     Ok((y, m, dd, h))
 }
 
+/// One line for `info`: "era5 (all N days)", or the counts and the ERA5T dates.
+fn products_summary(p: &Pack) -> String {
+    let t: Vec<&str> = p
+        .products
+        .iter()
+        .zip(&p.dates)
+        .filter(|(x, _)| x.as_str() == "era5t")
+        .map(|(_, d)| d.as_str())
+        .collect();
+    if t.is_empty() {
+        format!("era5 (all {} days)", p.n_days())
+    } else {
+        format!(
+            "{} era5, {} era5t (era5t: {})",
+            p.n_days() - t.len(),
+            t.len(),
+            t.join(", ")
+        )
+    }
+}
+
 fn run(cli: Cli) -> Result<()> {
     let threads = cli.threads.unwrap_or_else(pack::default_threads);
     let opt = Options {
@@ -198,6 +219,8 @@ fn run(cli: Cli) -> Result<()> {
                             serde_json::json!(format!("{} .. {} ({} days)", first, last, d.len())),
                         );
                     }
+                    // per-day product, always shown (all "era5" when the key is absent)
+                    o.insert("products".into(), serde_json::json!(products_summary(&p)));
                 }
                 println!("{}", serde_json::to_string_pretty(&h).unwrap_or_default());
                 let mut methods = std::collections::BTreeMap::<String, usize>::new();
@@ -205,12 +228,12 @@ fn run(cli: Cli) -> Result<()> {
                 for t in 0..pack::NTILES {
                     for d in 0..p.n_days() {
                         let b = p.read_blob(t, d)?;
-                        if &b[..4] == blob::WETDRY_MAGIC {
+                        if b.starts_with(blob::WETDRY_MAGIC) {
                             wet += 1;
                         }
                         let hd = blob::peek_any(&b)?;
-                        let (_, s) = blob::parse(if &b[..4] == blob::WETDRY_MAGIC {
-                            &b[12..]
+                        let (_, s) = blob::parse(if b.starts_with(blob::WETDRY_MAGIC) {
+                            b.get(12..).unwrap_or(&[])
                         } else {
                             &b
                         })?;
@@ -461,7 +484,7 @@ fn run(cli: Cli) -> Result<()> {
             }
             let comp: i64 = (0..pack::NTILES)
                 .flat_map(|t| ds.iter().map(move |&d| (t, d)))
-                .map(|(t, d)| p.entry(t, d)[1])
+                .map(|(t, d)| p.entry(t, d).map(|e| e[1]).unwrap_or(0))
                 .sum();
             println!(
                 "{} days {d0}:{d1}: {nval} values, {:.1} MB compressed, {:.3} s, {:.0} MB/s float32 out, {:.3} s per day, threads {threads}, digest {}",
@@ -484,5 +507,19 @@ fn main() -> ExitCode {
             eprintln!("neve-decode: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn info_shows_products() {
+        let f = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/products/mixed.e5c");
+        let mut p = Pack::open(f).unwrap();
+        assert_eq!(products_summary(&p), "2 era5, 1 era5t (era5t: 2026-11-30)");
+        p.products = vec!["era5".into(); 3];
+        assert_eq!(products_summary(&p), "era5 (all 3 days)");
     }
 }
