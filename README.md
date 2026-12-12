@@ -204,17 +204,20 @@ local float16 files and train from those.
 ### Google Colab training recipes
 
 Self-contained notebooks in [`notebooks/`](https://github.com/pgodlews/neve/tree/main/notebooks)
-run out of the box on a free Colab T4 GPU (~2–17 min each, with knobs to scale up to L4/A100),
+run out of the box on free Google Colab runtimes (CPU micro recipes in ~3–5 min on `compact`
+with no GPU needed; T4 GPU recipes in ~2–17 min, with knobs to scale up to L4/A100),
 autosave checkpoints and plots to Google Drive, and automatically release the Colab runtime when
 finished:
 
-| Recipe | Model & task | Open in Colab |
-|---|---|---|
-| [01 — Weather forecasting](https://github.com/pgodlews/neve/blob/main/notebooks/01_weather_forecasting.ipynb) | 2D Residual U-Net, 6 h forecast & 48 h autoregressive rollout (`window=2`, `lon` wraparound) | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/pgodlews/neve/blob/main/notebooks/01_weather_forecasting.ipynb) |
-| [02 — Spatial super-resolution](https://github.com/pgodlews/neve/blob/main/notebooks/02_super_resolution.ipynb) | EDSR PixelShuffle CNN, 1.0° → 0.25° global random patches (`patch=(128, 256)`) | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/pgodlews/neve/blob/main/notebooks/02_super_resolution.ipynb) |
-| [03 — Renewable energy forecasting](https://github.com/pgodlews/neve/blob/main/notebooks/03_renewable_energy_forecasting.ipynb) | Multi-horizon U-Net for 100 m wind power & solar (`ssrd >= 0`) over the North Sea | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/pgodlews/neve/blob/main/notebooks/03_renewable_energy_forecasting.ipynb) |
-| [04 — Extreme weather nowcasting](https://github.com/pgodlews/neve/blob/main/notebooks/04_extreme_weather_nowcasting.ipynb) | Tail-weighted U-Net for 3 h wind gusts & pressure (`tiers={"msl": 4}`, `fill_nan=0.0`, Storm Ciarán) | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/pgodlews/neve/blob/main/notebooks/04_extreme_weather_nowcasting.ipynb) |
-| [05 — PyTorch & JAX/Optax quickstart](https://github.com/pgodlews/neve/blob/main/notebooks/05_pytorch_jax_quickstart.ipynb) | Data slicing cookbook, Colab throughput benchmark, minimal PyTorch & JAX/Optax loops | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/pgodlews/neve/blob/main/notebooks/05_pytorch_jax_quickstart.ipynb) |
+| Recipe | Runtime | Model & task | Open in Colab |
+|---|---|---|---|
+| [00 — CPU micro forecaster](https://github.com/pgodlews/neve/blob/main/notebooks/00_cpu_micro_forecaster.ipynb) | **CPU** (~5 min) | Tiny 2D U-Net on `compact` ERA5 (~200 MB), 6 h forecast over UK & Central Europe | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/pgodlews/neve/blob/main/notebooks/00_cpu_micro_forecaster.ipynb) |
+| [01 — Weather forecasting](https://github.com/pgodlews/neve/blob/main/notebooks/01_weather_forecasting.ipynb) | T4 GPU | 2D Residual U-Net, 6 h forecast & 48 h autoregressive rollout (`window=2`, `lon` wraparound) | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/pgodlews/neve/blob/main/notebooks/01_weather_forecasting.ipynb) |
+| [02 — Spatial super-resolution](https://github.com/pgodlews/neve/blob/main/notebooks/02_super_resolution.ipynb) | T4 GPU | EDSR PixelShuffle CNN, 1.0° → 0.25° global random patches (`patch=(128, 256)`) | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/pgodlews/neve/blob/main/notebooks/02_super_resolution.ipynb) |
+| [03 — Renewable energy forecasting](https://github.com/pgodlews/neve/blob/main/notebooks/03_renewable_energy_forecasting.ipynb) | T4 GPU | Multi-horizon U-Net for 100 m wind power & solar (`ssrd >= 0`) over the North Sea | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/pgodlews/neve/blob/main/notebooks/03_renewable_energy_forecasting.ipynb) |
+| [04 — Extreme weather nowcasting](https://github.com/pgodlews/neve/blob/main/notebooks/04_extreme_weather_nowcasting.ipynb) | T4 GPU | Tail-weighted U-Net for 3 h wind gusts & pressure (`tiers={"msl": 4}`, `fill_nan=0.0`, Storm Ciarán) | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/pgodlews/neve/blob/main/notebooks/04_extreme_weather_nowcasting.ipynb) |
+| [05 — PyTorch & JAX/Optax quickstart](https://github.com/pgodlews/neve/blob/main/notebooks/05_pytorch_jax_quickstart.ipynb) | T4 GPU | Data slicing cookbook, Colab throughput benchmark, minimal PyTorch & JAX/Optax loops | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/pgodlews/neve/blob/main/notebooks/05_pytorch_jax_quickstart.ipynb) |
+| [06 — CPU city weather & rain](https://github.com/pgodlews/neve/blob/main/notebooks/06_cpu_city_rain_forecaster.ipynb) | **CPU** (~3 min) | 1D-CNN on 18 months of Warsaw weather & wet/dry rain (`open_dataset` range reads, `compact`) | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/pgodlews/neve/blob/main/notebooks/06_cpu_city_rain_forecaster.ipynb) |
 
 ## Layout
 
