@@ -17,6 +17,8 @@ pip install "neve[fast]"    # adds the Rust decoder: same values, multi-threaded
 pip install "neve[encode]"  # also the encoder, benchmarks and production tools
 ```
 
+On PyPI: [`neve`](https://pypi.org/project/neve/) and [`neve-rs`](https://pypi.org/project/neve-rs/).
+
 Without the Rust decoder the first read compiles the Python decoders (about a minute,
 once); after that they load from cache. With it (`neve-rs`, built from `rust/neve-py`),
 `neve` uses it automatically; both give bit-identical values. `NEVE_BACKEND=numba` or

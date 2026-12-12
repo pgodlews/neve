@@ -12,6 +12,12 @@ classifiers = [
   "Topic :: Scientific/Engineering :: Atmospheric Science",
 ]
 
+[project.urls]
+Source = "https://github.com/pgodlews/neve"
+Dataset = "https://huggingface.co/datasets/pgodlews/neve-era5"
+"Python package" = "https://pypi.org/project/neve/"
+Map = "https://pgodlews.github.io/neve/map/"
+
 [build-system]
 requires = ["maturin>=1.7,<2"]
 build-backend = "maturin"

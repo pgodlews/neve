@@ -43,6 +43,7 @@ encode = [
 [project.urls]
 Dataset = "https://huggingface.co/datasets/pgodlews/neve-era5"
 Source = "https://github.com/pgodlews/neve"
+Map = "https://pgodlews.github.io/neve/map/"
 
 [tool.uv.sources]
 neve-rs = { path = "rust/neve-py" }

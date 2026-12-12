@@ -23,8 +23,8 @@ whole record instead of tens of terabytes.
 
 > **Status (12 December 2026): version 1, upload in progress.** Published so far: 15 of the
 > 18 variables in the standard and fine profiles, month by month from January 1979 (1979 to
-> early 1994 at the time of writing; the rest of the record, to August 2026, follows over the
-> next days). Still to come: rain (`tp`), surface pressure (`sp`) and cloud cover (`tcc`),
+> 2014 complete and most of 2015 to 2017 at the time of writing; the rest of the record, to August 2026,
+> follows over the next days). Still to come: rain (`tp`), surface pressure (`sp`) and cloud cover (`tcc`),
 > and the compact profile. A month appears only once every one of its files has been built,
 > decoded and checked; published files do not change within version 1 (see "Provenance and
 > versioning").
@@ -32,6 +32,15 @@ whole record instead of tens of terabytes.
 A *névé* is snow that has been compressed but has not yet turned to ice: smaller, still
 recognisably snow, not the original. That is what this dataset is: not lossless, but never
 further from ERA5 than it says.
+
+- **Code, decoders and format:** [github.com/pgodlews/neve](https://github.com/pgodlews/neve)
+  (MIT). Install from PyPI: [`neve`](https://pypi.org/project/neve/) (`pip install "neve[fast]"`,
+  which adds the Rust decoder [`neve-rs`](https://pypi.org/project/neve-rs/)). The repository also
+  has a clean-room C decoder and the file format specification.
+- **See it first:** the [map](https://pgodlews.github.io/neve/map/) shows any published day,
+  decoded in your browser straight from this repository.
+- **Software DOI:** [10.5281/zenodo.25108407](https://doi.org/10.5281/zenodo.25108407). The
+  dataset gets its own DOI when version 1 is complete.
 
 ## What is in it
 
@@ -131,6 +140,26 @@ Neural compression (CRA5, on Hugging Face) is about 0.07 bits per value for 268 
 but has no per-point bound: on four test hours (1980-2024) its 2 m temperature error
 reached 12.6 to 17.0 K, with a root-mean-square error of about 1.1 K.
 
+### What you download: hourly vs 6-hourly
+
+The smallest piece you can fetch is one tile (1/256 of the globe) for one day. The 24 hours
+of a tile-day are compressed together, each hour predicted from the others, and that is
+much of where the compression comes from. So reading every 6th hour downloads the same as
+reading every hour, while GRIB and ARCO-ERA5 can fetch single hours. One variable for one
+year (2 m temperature, 1980):
+
+| Source | Every hour | Every 6 hours |
+|---|---|---|
+| ERA5 as GRIB (16 bits per value, as the Copernicus download service delivers it) | about 18 GB | about 3.0 GB |
+| ARCO-ERA5 (Blosc-LZ4, about 18 bits per value) | about 20 GB | about 3.4 GB |
+| **Névé standard** | **1.2 GB** | **1.2 GB** |
+| Névé fine | 3.7 GB | 3.7 GB |
+
+Névé sizes are the published files; GRIB and ARCO-ERA5 sizes are computed from their bits
+per value. For hourly training, standard downloads about 15 times less than GRIB and fine
+about 5 times less. For 6-hourly training standard still downloads about 2.5 times less,
+but fine downloads slightly more than GRIB: pick fine for its precision, not for size.
+
 ## Reading
 
 ```python
@@ -185,6 +214,30 @@ the tiles it needs) and uses every hour of them, shuffling days per epoch and ho
 buffer. Every sample appears once per epoch across workers and GPUs.
 `ds.error_bounds` says how close each variable is to ERA5. Without PyTorch,
 `neve.training.NeveStream` gives the same samples as NumPy arrays (for JAX and others).
+
+### Which profile to train on
+
+Standard. In a small test, a forecaster trained on standard scored the same as one
+trained on ERA5 itself: 2 m temperature at 1°, trained on 1980, tested on 1981, three
+seeds each, errors in K (root-mean-square):
+
+| Trained on | 6 h ahead | 24 h ahead | 72 h ahead |
+|---|---|---|---|
+| Névé standard (±0.1 K) | 0.930 ± 0.006 | 1.695 ± 0.010 | 2.839 ± 0.019 |
+| Névé fine (±0.01 K) | 0.930 ± 0.009 | 1.695 ± 0.009 | 2.835 ± 0.015 |
+| ERA5 (from ARCO-ERA5) | 0.929 ± 0.006 | 1.695 ± 0.004 | 2.843 ± 0.007 |
+| Persistence (no model) | 2.630 | 2.055 | 2.935 |
+
+The bounds are small next to the other errors in training: this model's 6-hour error is
+0.93 K and ERA5's own uncertainty is about 0.3 K, against ±0.1 K for standard. The test
+is a modest one (one variable, a small model, and averaging to 1° smooths part of the
+compression error), so take fine instead of standard when:
+
+* your model's error gets close to the bound (short-range errors of 0.1 to 0.2 K);
+* the model learns hour-to-hour changes: a 1-hour difference can be off by twice the
+  bound (±0.2 K at standard);
+* you report scores against ERA5: compare with fine, or with ERA5 itself, so the
+  compression error does not end up in your score.
 
 ## Provenance and versioning
 
