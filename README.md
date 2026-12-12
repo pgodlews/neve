@@ -79,7 +79,8 @@ plane = neve.decompress_array(blob, index=3)
   points. The sample can miss local structure. Use `layout="stack"` to force
   joint prediction or `layout="slices"` to decode individual planes independently.
   The checksum still reads the entire buffer. The [cross-domain benchmark](results/grids.md)
-  measures size and speed including selection costs.
+  measures size and speed including selection costs. On [16-bit imaging
+  data](results/imaging.md) integer codecs can be smaller at tight bounds.
 - Input can be float16, float32 or float64. Output is float32. NaNs stay
   missing. Unachievable tolerances raise an error. To tighten the bound near
   a threshold, use e.g. `eb=0.1, rules=[(25.9, 26.1, 0.01)]`. A `(Y, X)`

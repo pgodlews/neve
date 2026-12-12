@@ -30,7 +30,11 @@ NATIVE = "https://zenodo.org/records/22909109/files/xrmhw_glorys_4d_subset.nc?do
 RAYLEIGH = ("https://huggingface.co/datasets/polymathic-ai/rayleigh_benard/"
             "resolve/10e143ebedae8a9b1c699b95d5b1eb8feaae09b5/"
             "data/test/rayleigh_benard_Rayleigh_1e10_Prandtl_1.hdf5")
+IMAGING = "https://gitlab.com/scikit-image/data/-/raw/2cdc5ce89b334d28f06a58c9f0ca21aa6992a5ba/"
 HASHES = {
+    "brain.tiff": "bcdbaf424fbad7b1fb0f855f608c68e5a838f35affc323ff04ea17f678eef5c6",
+    "cells3d.tif": "afc7c7d80d38bfde09788b4064ac1e64ec14e88454ab785ebdc8dbba5ca3b222",
+    "nickel_solidification.tif": "50ef9a52c621b7c0c506ad1fe1b8ee8a158a4d7c8e50ddfce1e273a422dca3f9",
     "rb-buoyancy.bin": "ef99cafe58f34c74edde7d65bc351a598dfefd622151b37673792fba33ae09df",
     "rb-pressure.bin": "c46a92dd92cabd4bee73014cd22316467ac462beb914985d155d55aa53ea1c2c",
     "rb-velocity.bin": "db1bdd740695894e2dd81bee88e237dd30cbbb4d163999d33b21e0d58b8d154a",
@@ -110,6 +114,53 @@ def convection(cache):
             yield "convection", v, x, [float(np.ptp(x))*k for k in (.01, .001, .0001)]
 
 
+def imaging(cache):
+    """Full uint16 volumes, exactly representable as float32. Bounds in intensity units."""
+    import tifffile
+
+    for sample, name, fields in [
+        ("unc", "brain.tiff", ("brain",)),
+        ("cells3d", "cells3d.tif", ("membrane", "nuclei")),
+        ("nickel", "nickel_solidification.tif", ("radiograph",)),
+    ]:
+        x = tifffile.imread(fetch(cache, name, IMAGING + name))
+        if x.dtype != np.uint16 or x.ndim != (4 if len(fields) > 1 else 3):
+            raise ValueError(f"unexpected TIFF format for {name}")
+        for i, field in enumerate(fields):
+            channel = x[:, i] if x.ndim == 4 else x
+            yield sample, field, channel.astype(np.float32), (1, 16, 128)
+
+
+def integer_baseline(x, eb, name):
+    """Native uint16 controls for imaging only. Charge all compressed payloads."""
+    a = x.astype(np.uint16)
+    if not np.array_equal(a, x) or int(eb) != eb or not 1 <= eb <= 255:
+        raise ValueError("expected uint16 intensities and an integer tolerance from 1 to 255")
+    if name == "jpeg-ls":
+        import imagecodecs
+
+        blobs = [imagecodecs.jpegls_encode(frame, level=int(eb)) for frame in a]
+        y = np.stack([imagecodecs.jpegls_decode(b) for b in blobs])
+        return sum(map(len, blobs)), y.astype(np.float32)
+
+    import pyzstd
+
+    # Round to the nearest multiple of an odd step, exact at both bin edges.
+    # Promote before addition and clip the last bin back to the uint16 range.
+    step = 2 * int(eb) + 1
+    q = ((a.astype(np.uint32) + int(eb)) // step).astype("<u2")
+    if name == "delta-zstd":
+        q[..., 1:] = q[..., 1:] - q[..., :-1]
+    elif name != "quant-zstd":
+        raise ValueError(name)
+    blob = pyzstd.compress(q.tobytes(), 19)
+    q = np.frombuffer(pyzstd.decompress(blob), "<u2").reshape(a.shape)
+    if name == "delta-zstd":
+        q = q.cumsum(axis=-1, dtype=np.uint16)
+    y = np.minimum(q.astype(np.uint32) * step, 65535)
+    return len(blob), y.astype(np.float32)
+
+
 def validation(cache):
     """Non-overlapping spatial or time windows from the same public files."""
     windows = (("south_atlantic_47m", 1, 144, 520), ("indian_222m", 3, 220, 980))
@@ -143,7 +194,10 @@ def hpez(x, eb, command, slices):
 
 def measure(x, eb, name, args):
     layout = ""
-    if name.startswith("hpez"):
+    if name in ("jpeg-ls", "quant-zstd", "delta-zstd"):
+        n, y = integer_baseline(x, eb, name)
+        enc = dec = ""
+    elif name.startswith("hpez"):
         n, y = hpez(x, eb, args.qoz, name.endswith("-2d"))
         enc = dec = ""
     else:
@@ -186,7 +240,9 @@ def summarize(path):
         raise ValueError("missing or failed automatic case")
     print("Sample                  Wins    Total saving   Median saving   Layout matches")
     for label, prefix in [("Native GLORYS12", "grand_bank"), ("Regridded GLORYS12", ("atlantic", "pacific", "south_atlantic", "indian")),
-                          ("Turbulent mixing", "well_"), ("Convection", "convection"), ("Combined", "")]:
+                          ("Turbulent mixing", "well_"), ("Convection", "convection"),
+                          ("UNC brain", "unc"), ("Microscopy", "cells3d"),
+                          ("Nickel", "nickel"), ("Combined", "")]:
         group = sizes[sizes.index.get_level_values("sample").str.startswith(prefix)]
         if group.empty:
             continue
@@ -208,11 +264,13 @@ def main():
     p.add_argument("--qoz", type=pathlib.Path, help="optional path to the HPEZ qoz executable")
     p.add_argument("--backend", choices=("rust", "numba"), default="rust")
     sources = dict(ocean=ocean, physics=physics, native=native, convection=convection)
-    p.add_argument("--data", nargs="+", choices=[*sources, "validation"], default=list(sources))
+    p.add_argument("--data", nargs="+", choices=[*sources, "validation", "imaging"], default=list(sources))
     args = p.parse_args()
     if "validation" in args.data and len(args.data) > 1:
         p.error("run validation separately because it reuses field names")
-    sources["validation"] = validation
+    if "imaging" in args.data and len(args.data) > 1:
+        p.error("run imaging separately to include integer controls")
+    sources.update(validation=validation, imaging=imaging)
     args.cache.mkdir(parents=True, exist_ok=True)
     methods = ["hier2-auto", "hier2-stack", "hier2-slices", "sz3", "sz3-xyt",
                "sz3-lr", "sz3-interp", "sz3-2d", "zfp", "sperr"]
@@ -223,6 +281,8 @@ def main():
     for method in methods:
         if not method.startswith("hpez"):
             measure(warm, 0.1, method, args)
+    if "imaging" in args.data:
+        methods += ["jpeg-ls", "quant-zstd", "delta-zstd"]
     with args.output.open("w", newline="") as f:
         writer = None
         for dataset in args.data:

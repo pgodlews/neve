@@ -21,7 +21,9 @@ selecting the smallest valid competitor for each case. A follow-up on
 aggregate reduction. Removing continuity increased
 ocean bytes by 22.7% in that follow-up. Removing local roughness from
 the coding model increased mixing bytes by 18.7% with identical
-reconstructions. All hier2 reconstructions met their bounds. Serial
+reconstructions. On four 16-bit imaging fields, hier2 lost all four
+comparisons at a one-unit error bound and won six of eight at looser
+bounds. All hier2 reconstructions met their bounds. Serial
 decoding was slower than default SZ3. On a 24-field subset, eight
 CPU workers roughly doubled decode throughput with automatic selection
 and increased it 5.3–6.6 times with independent planes.
@@ -206,7 +208,20 @@ at these tolerances, including a 37.5% penalty on the regridded ocean
 fields. The [scaling measurements](../results/grid_speed.md) include
 encoding speeds, the independent-plane SZ3 control and all per-field times.
 
-## 6. Interpretation and limits
+## 6. Transfer to integer imaging data
+
+We tested the unchanged method on a brain volume, two fluorescence
+microscopy channels and a time sequence of nickel alloy radiographs.
+The uint16 intensities were converted exactly to float32. We added
+near-lossless JPEG-LS and two integer quantisation controls with Zstandard
+to the original comparisons. At an absolute tolerance of one intensity
+unit hier2 used 22.1% more bytes than the sum of the four smallest valid
+competing streams. It saved 3.0% at 16 units and 4.1% at 128 units.
+Combined, it used 8.7% more bytes. The [imaging study](../results/imaging.md)
+reports the 12 cases and sources. These results support evaluating
+tolerance and native data type together when choosing a codec.
+
+## 7. Interpretation and limits
 
 On the original samples the automatic layout saved 8.5% against always
 using a stack and 1.7% against always using independent planes. Its worst individual selection
