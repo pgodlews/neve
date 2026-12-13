@@ -73,7 +73,9 @@ have no advance angular guarantee. Of 42 attempts, 23 failed the angular
 check, even though every intensity bound held. The public helper only
 uses the conservative construction. Equal maximum limits can still give
 different average errors. On Pavia the conservative map increased mean
-angle from 0.069° to 0.505°. We have not measured downstream classification.
+angle from 0.069° to 0.505°. A [specialist comparison](ccsds.md)
+found that capped relative coding also worked well on Pavia, while
+uniform CCSDS limits worked better on Salinas A.
 
 ## Reproduction
 

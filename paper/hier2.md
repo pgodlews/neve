@@ -25,7 +25,9 @@ reconstructions. On four 16-bit imaging fields, hier2 lost all four
 comparisons at a one-unit error bound and won six of eight at looser
 bounds. On three imaging spectroscopy scenes it saved 8.5% overall
 against the smallest passing general-purpose controls, with a similar
-dependence on tolerance. All hier2 reconstructions met their bounds. Serial
+dependence on tolerance. A dedicated CCSDS 123 implementation with
+hybrid entropy coding used 13.6% fewer bytes than hier2 on those scenes.
+All hier2 reconstructions met their bounds. Serial
 decoding was slower than default SZ3. On a 24-field subset, eight
 CPU workers roughly doubled decode throughput with automatic selection
 and increased it 5.3–6.6 times with independent planes.
@@ -61,8 +63,8 @@ The algorithm then blends that candidate with two spatial estimates.
 We study how this combination behaves with adaptive residual coding
 and a sampled choice between independent planes and joint prediction.
 The component experiments test contributions within hier2. We make no
-priority claim for cross-plane residual prediction. A direct comparison
-with specialised multispectral codecs remains open.
+priority claim for cross-plane residual prediction. Section 6.4 compares
+against a dedicated multispectral codec.
 
 ## 2. Algorithm
 
@@ -322,8 +324,13 @@ At 128 units the balanced policy chose slices for two of the three scenes.
 The resulting streams were 51.4% and 101.5% larger than their joint
 counterparts. The fast policy therefore remains optional. The largest
 95th percentile spectral angle for auto was 4.90° at this tolerance.
-A comparison with specialised spectral coding and a test of downstream
-classification remain open.
+
+In a [separate comparison](../results/ccsds.md), a fixed CCSDS 123
+configuration with three prediction bands and hybrid entropy coding
+beat auto in all nine cases, using 5,390,865 bytes against 6,240,706.
+Sample-adaptive coding with the same prediction settings used 6,209,449
+bytes. At the tightest bound, the integer reconstructions had higher
+root mean square error than the floating-point output from hier2.
 
 ### 6.5. Local precision for spectral angle
 
@@ -336,7 +343,9 @@ saved 40.3% in aggregate against using the smallest conservative tolerance
 everywhere in each scene. A separate search with seven settings per method
 and explicit verification saved 41.3% on the same scenes. Pavia University
 accounted for most of the reduction and its mean angular error increased.
-These observations concern spectral direction before further processing.
+The smallest verified 16-level maps used 791,991 bytes together.
+Choosing between verified uniform and capped relative settings for
+CCSDS per scene used 724,851 bytes. Hier2 won on Pavia University.
 
 ## 7. Interpretation and limits
 

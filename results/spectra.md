@@ -7,8 +7,9 @@ competitor separately for each case. It lost all three comparisons at a
 one-unit tolerance and won all six at 16 and 128 units.
 
 These are three small scenes with repeated tolerances. The comparison
-covers the tested implementations. A dedicated spectral codec such as
-CCSDS 123 remains an important comparison before making a broader claim.
+above covers the general-purpose and integer controls below. In a
+[separate specialist comparison](ccsds.md), CCSDS 123 with hybrid
+entropy coding beat hier2 on all nine cases.
 
 ## Sizes at equal pointwise bounds
 
