@@ -369,6 +369,30 @@ reused prepared headers and included a serial verification decode.
 The additional write time was recovered after two to three full reads
 in this in-memory experiment.
 
+### 5.5. Reducing the work of enforcing the storage cap
+
+Two [encoder changes](../results/selection.md) addressed the extra
+write cost. First, the range coder can replay the same residual trace
+for a partition whose rANS stream exceeds the byte cap. Across three
+sets of 60 cases this removed 32 prediction passes and reproduced
+all original streams. Verified write time fell by 2.42–3.69% overall
+and by 16.49–18.90% on the 23 cases that needed this fallback.
+
+Second, we estimated the cost of resetting prediction at group
+boundaries from a sample of 4,096 spatial midpoint residuals and their
+changes between planes. Skipping splits estimated to exceed the
+allowance reduced write time by 16.17–18.41% on the development set.
+On a second set the rule skipped four useful splits and reduced
+read throughput by 4.23–5.82%. We therefore required the estimate
+to exceed twice the available extra bytes before skipping a split.
+The final acceptance threshold remained 8%.
+
+On 60 further cases from different fields or windows of the weather,
+seismic and volume datasets, this conservative rule with trace reuse
+reduced verified write time by 10.95–11.43% across the three CPUs.
+All 60 streams were byte-identical to the earlier capped search.
+The heuristic may still reject useful choices on other data.
+
 ## 6. Transfer to integer imaging data
 
 We tested the unchanged method on a brain volume, two fluorescence

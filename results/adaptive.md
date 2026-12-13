@@ -11,6 +11,9 @@ selector sometimes spent far more than 8%.
 These are [research encoders](../rust/neve-decode/src/hier/entropy/write/adaptive.rs)
 for trusted fixtures. The public format, writer, default layout and reader are unchanged.
 
+The [follow-up write study](selection.md) tests how much work can be
+saved by sharing predictions and screening partitions.
+
 ## Results across 60 cases
 
 All size and speed ratios below use the same single-worker range-coded

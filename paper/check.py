@@ -8,6 +8,7 @@ import adaptive_summary as adaptive
 import entropy_scaling
 import entropy_trial as entropy
 import independent_summary as study
+import selection_summary as selection_costs
 
 
 def report(label, value, expected, places=2, unit="%"):
@@ -123,6 +124,24 @@ def adaptive_choices():
         report(f"{chip} break-even reads", cap["payback"], reads, 2, "")
 
 
+def selection_work():
+    results = selection_costs.reports()
+    stats = selection_costs.metrics
+    for chip, reuse, fallback, loss, guarded in (("m5", 3.69, 18.90, -5.82, 11.43),
+                                                 ("i9", 2.42, 16.49, -4.40, 11.38),
+                                                 ("ryzen", 3.65, 17.07, -4.23, 10.95)):
+        rows = [r for hosts in results.values() for r in hosts[chip]]
+        affected = [r for r in rows if r["counts"]["reuse"][1]]
+        if len(affected) != 23 or stats(results["confirm"][chip], "screen")["changed"]:
+            raise ValueError("different fallback or confirmation cases")
+        report(f"{chip} write time saved by reuse", stats(rows, "reuse")["saved"], reuse)
+        report(f"{chip} saving on fallback cases", stats(affected, "reuse")["saved"], fallback)
+        report(f"{chip} transfer read throughput change",
+               stats(results["transfer"][chip], "screen")["read_delta"], loss)
+        report(f"{chip} conservative write time saving",
+               stats(results["confirm"][chip], "screen")["saved"], guarded)
+
+
 def secondary():
     controls = defaultdict(list)
     for r in study.read("nyx_relative"):
@@ -149,4 +168,5 @@ if __name__ == "__main__":
     residual_coding()
     scaling()
     adaptive_choices()
+    selection_work()
     secondary()
