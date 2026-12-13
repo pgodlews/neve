@@ -34,3 +34,6 @@ clap = { version = "4", features = ["derive"], optional = true }
 opt-level = 3
 lto = "fat"
 codegen-units = 1
+
+[dev-dependencies]
+rayon = "1.12.0"

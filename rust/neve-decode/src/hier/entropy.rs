@@ -453,7 +453,7 @@ fn read(data: &[u8]) -> Vec<f32> {
     out
 }
 
-fn append_block(magic: &[u8], b: &[u8], out: &mut Vec<f32>) {
+fn reconstruct(magic: &[u8], b: &[u8]) -> (Vec<f64>, Vec<bool>, [u8; 8]) {
     let (h, s) = blob::parse(b).unwrap();
     let mask = blob::decode_mask(s.mask, h.shape).unwrap();
     let mut x = vec![0.; mask.len()];
@@ -473,13 +473,18 @@ fn append_block(magic: &[u8], b: &[u8], out: &mut Vec<f32>) {
         }
         _ => unreachable!(),
     }
+    (x, mask, h.digest)
+}
+
+fn append_block(magic: &[u8], b: &[u8], out: &mut Vec<f32>) {
+    let (x, mask, digest) = reconstruct(magic, b);
     let at = out.len();
     out.extend(
         x.iter()
             .zip(mask)
             .map(|(&v, m)| if m { f32::NAN } else { v as f32 }),
     );
-    assert_eq!(hash::blake2b8_f32(&out[at..]), h.digest);
+    assert_eq!(hash::blake2b8_f32(&out[at..]), digest);
 }
 
 #[test]

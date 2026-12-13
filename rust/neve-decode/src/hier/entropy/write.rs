@@ -77,27 +77,36 @@ fn encode<E: Events>(prefix: &[u8], frames: &[Frame], mode: Mode) -> (Vec<u8>, u
         blobs.push(b);
     }
     let elements: usize = frames.iter().map(|f| f.values.len()).sum();
-    // Array header and CRC, length table, blob headers and four section lengths.
-    let size = |parts: &[Vec<u8>]| {
-        16 + frames.len() * (4 + 50 + 16) + parts.iter().map(Vec::len).sum::<usize>()
-    };
     let mut ans = false;
     let mut payloads = range;
     if let Mode::PreferRans(cap) = mode {
         payloads = traces.iter().map(rans).collect();
-        ans = size(&payloads) <= cap;
+        ans = envelope_size(&payloads) <= cap;
         if !ans {
             drop(payloads);
             payloads = traces.iter().map(replay).collect();
         }
-    } else if mode == Mode::Rans || (mode == Mode::Limit && 8 * size(&payloads) >= elements) {
+    } else if mode == Mode::Rans
+        || (mode == Mode::Limit && 8 * envelope_size(&payloads) >= elements)
+    {
         let trial: Vec<_> = traces.iter().map(|e| rans(e)).collect();
-        if mode == Mode::Rans || 100 * size(&trial) <= 103 * size(&payloads) {
+        if mode == Mode::Rans || 100 * envelope_size(&trial) <= 103 * envelope_size(&payloads) {
             ans = true;
             payloads = trial;
         }
     }
-    let mut data = Vec::with_capacity(size(&payloads));
+    let bytes = traces.iter().map(Events::bytes).sum();
+    (assemble(prefix, blobs, payloads, ans), bytes)
+}
+
+fn envelope_size(parts: &[Vec<u8>]) -> usize {
+    // Array header and CRC, length table, blob headers and four section lengths.
+    16 + parts.len() * (4 + 50 + 16) + parts.iter().map(Vec::len).sum::<usize>()
+}
+
+fn assemble(prefix: &[u8], blobs: Vec<Vec<u8>>, payloads: Vec<Vec<u8>>, ans: bool) -> Vec<u8> {
+    assert_eq!(blobs.len(), payloads.len());
+    let mut data = Vec::with_capacity(envelope_size(&payloads));
     data.extend_from_slice(prefix);
     if ans {
         data[..4].copy_from_slice(b"NVX1");
@@ -114,7 +123,7 @@ fn encode<E: Events>(prefix: &[u8], frames: &[Frame], mode: Mode) -> (Vec<u8>, u
         data.extend(b);
     }
     data.extend_from_slice(&hash::crc32(&data).to_le_bytes());
-    (data, traces.iter().map(Events::bytes).sum())
+    data
 }
 
 #[test]

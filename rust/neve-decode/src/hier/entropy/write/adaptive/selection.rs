@@ -57,6 +57,19 @@ fn select(
     percent: u8,
     max_workers: usize,
 ) -> (Choice, Vec<u8>, Stats) {
+    select_with(x, layouts, margin, percent, max_workers, |l, mode| {
+        encode::<Compact>(l.prefix, &l.parts, mode).0
+    })
+}
+
+fn select_with(
+    x: &Input,
+    layouts: &[Layout],
+    margin: usize,
+    percent: u8,
+    max_workers: usize,
+    candidate: impl Fn(&Layout, Mode) -> Vec<u8>,
+) -> (Choice, Vec<u8>, Stats) {
     let joint = encode_choice(layouts, STACK);
     let mut stats = Stats {
         passes: 1,
@@ -88,7 +101,7 @@ fn select(
             (true, _) => Mode::PreferRans(cap),
         };
         stats.passes += 1;
-        let data = encode::<Compact>(layout.prefix, &layout.parts, mode).0;
+        let data = candidate(layout, mode);
         let ans = &data[..4] == b"NVX1";
         stats.replays += usize::from(try_ans && !ans);
         if data.len() <= cap {
@@ -289,3 +302,5 @@ fn fallback_at_exact_byte_boundary() {
     assert_eq!(encode_as(Mode::PreferRans(ans.len() - 1)), range);
     assert_eq!(read(&ans), read(&range));
 }
+
+mod workers;
