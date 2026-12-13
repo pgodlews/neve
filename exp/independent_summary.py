@@ -2,7 +2,7 @@
 from collections import Counter, defaultdict
 import csv
 from pathlib import Path
-from statistics import median
+from statistics import mean, median
 
 RESULTS = Path(__file__).resolve().parents[1]/"results"
 
@@ -78,8 +78,44 @@ def transfer_summary():
     print("Nyx relative", compare(relative))
 
 
+def sensitivity(groups):
+    """Descriptive checks using whole families and tolerance strata."""
+    sources = sorted({k[0] for k in groups})
+    equally_weighted = mean(compare({k: v for k, v in groups.items() if k[0] == f})["saved"]
+                            for f in sources)
+    omitted = {f: compare({k: v for k, v in groups.items() if k[0] != f})["saved"]
+               for f in sources}
+    by_limit = {r: compare({k: v for k, v in groups.items() if k[3] == r})["saved"]
+                for r in sorted({k[3] for k in groups})}
+    return equally_weighted, omitted, by_limit
+
+
+def group_comparison():
+    """Four-process grouped read rates and paired sizes at each tolerance."""
+    rows, times = read("group_control"), read("group_times")
+    for fraction in dict.fromkeys(r["fraction"] for r in rows):
+        cases = [r for r in rows if r["fraction"] == fraction]
+        sizes, rates = {}, {}
+        for method in ("hier2", "sz3"):
+            if not all(0 <= float(r[method+"_error"]) <= float(r["bound"]) for r in cases):
+                raise ValueError(f"failed group bound {method} {fraction}")
+            sizes[method] = sum(int(r[method+"_bytes"]) for r in cases)
+            raw = sum(int(r["raw_bytes"]) for r in cases)
+            trials = [t for t in times if t["fraction"] == fraction and t["method"] == method]
+            if not trials or any(int(t["raw_bytes"]) != raw or int(t["stored_bytes"]) != sizes[method]
+                                 or t["workers"] != "4" for t in trials):
+                raise ValueError("timing records differ from grouped streams")
+            rates[method] = raw*1000/median(int(t["decode_ns"]) for t in trials)
+        yield dict(fraction=fraction, sizes=sizes, rates=rates,
+                   wins=sum(int(r["hier2_bytes"]) < int(r["sz3_bytes"]) for r in cases),
+                   saved=100*(1-sizes["hier2"]/sizes["sz3"]))
+
+
 def main():
     groups = collect()
+    print("equal family mean, omit one family, grouped by tolerance", sensitivity(groups))
+    for trial in group_comparison():
+        print("four groups", trial)
     for family in dict.fromkeys(k[0] for k in groups):
         print(family, compare({k: g for k, g in groups.items() if k[0] == family}))
     for policy in ("auto", "balanced", "stack", "slices"):

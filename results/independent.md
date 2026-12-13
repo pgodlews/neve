@@ -38,6 +38,22 @@ and used up to 3.55 times the smaller layout's bytes. Always using slices
 cost 17,733,715. The [older simulation results](layout.md) favoured
 slices on rapidly evolving fields. Keep auto as the default.
 
+## Sensitivity to weighting
+
+In a subsequent analysis, omitting each family in turn gave aggregate
+savings of 8.09% without OI SST, 7.40% without NCEP, 6.47% without WRF
+and 9.81% without Athena. The unweighted mean of the four family
+savings was 9.36%. The registered 7.59% result gives more weight to
+cases with larger competing streams. Savings within the three tolerance
+levels were 10.34%, 6.31% and 7.84% from loosest to tightest.
+These are descriptive recalculations of the same measurements.
+They supply no confidence interval for new simulations.
+
+The [four-group comparison](split.md) subsequently measured throughput
+against one fixed SZ3 control with identical group boundaries.
+It is separate from this frozen evaluation. To reproduce the weighting
+checks from the committed results run `python exp/independent_summary.py`.
+
 ## Passing streams and failed controls
 
 The [672 primary measurements](independent.csv) and [48 CliZ measurements](independent_cliz.csv)

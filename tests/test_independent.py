@@ -149,3 +149,27 @@ def test_nyx_diagnostics():
             for r in g.values():
                 if r["passed"] == "1":
                     assert float(r["max_relative"]) <= tol and int(r["nonpositive"]) == 0
+
+
+def test_group_control_and_sensitivity():
+    groups = summary.collect()
+    average, omitted, limits = summary.sensitivity(groups)
+    assert round(average, 2) == 9.36
+    assert set(omitted) == {"oisst", "ncep", "wrf", "athena"}
+    assert round(min(omitted.values()), 2) == 6.47
+    assert round(max(omitted.values()), 2) == 9.81
+    assert len(limits) == 3 and min(limits.values()) > 6
+    stats = list(summary.group_comparison())
+    assert len(stats) == 3
+    assert all(row["wins"] == 16 for row in stats)
+    rows = summary.read("group_control")
+    assert len(rows) == 48
+    assert len(summary.read("group_times")) == 60
+    frozen = {r["stream_sha256"]: r["decoded_sha256"] for r in summary.read("array_portability")
+              if r["mode"] == "split4"}
+    for r in rows:
+        key = tuple(r[k] for k in ("family", "sample", "field", "fraction"))
+        original = groups[key]["hier2-auto"]
+        assert r["bound"] == original["bound"] and r["shape"] == original["shape"]
+        if float(r["fraction"]) == .001:
+            assert frozen[r["stream_sha256"]] == r["hier2_sha256"]
