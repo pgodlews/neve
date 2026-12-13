@@ -89,9 +89,8 @@ def collect(work, output):
     write(output/"pool_rss.csv", [dict(chip=c, **r) for c in CHIPS for r in peaks[c]])
 
 
-def memory(rows, expected):
-    modes = ("serial", "pool")
-    if len(rows) != 12 or {(r["mode"], int(r["run"])) for r in rows} != {
+def memory(rows, expected, modes=("serial", "pool")):
+    if len(rows) != 6*len(modes) or {(r["mode"], int(r["run"])) for r in rows} != {
             (mode, i) for mode in modes for i in range(1, 7)}:
         raise ValueError("missing memory probes")
     _, ref = expected["dev", "16-tight"]
