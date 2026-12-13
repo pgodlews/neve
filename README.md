@@ -393,9 +393,14 @@ negative value.
   exactly dry and wet cells never decode dry: rain occurrence matches ERA5 exactly.
   Wet cells that still decode as 0 get one per-tile value that gives back the tile's
   missing rain, kept within the bound. The map costs about 0.13 bits per value with the context coder
-  production uses (`ctxmask.py`; 0.25 with packbits and zstd). ERA5
-  stores dry as 0 on some days and as -1.9e-9 m (a packing offset) on others; both
-  count as dry.
+  production uses (`ctxmask.py`; 0.25 with packbits and zstd).
+* **What counts as dry.** ERA5 stores dry as 0 on most days and as a packing offset on
+  others: -1.86e-9 m or +1.86e-9 m, rarely ±0.93e-9 or ±3.73e-9 m. Rain at or below
+  1e-8 m (`build.DRY_BELOW`) is dry, so dry decodes as exactly 0 on every kind of day; the
+  smallest real rain is about 5e-7 m. Before 0.4.0 the threshold was 0, so on days with a
+  positive offset dry points were coded as very light rain. On the 171 rain days of the
+  benchmark sample the published coding now turns no dry point wet and keeps each day's
+  global total within 0.041 % at 0.1 mm (`results/card_tables.md`, `exp/rain_totals.py`).
 
 ## Citing
 

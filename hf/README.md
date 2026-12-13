@@ -21,26 +21,36 @@ compressed with a guaranteed error bound at every point and hour.** 18 surface v
 three precision profiles (compact, standard, fine), from about 0.25 TB to 2.5 TB for the
 whole record instead of tens of terabytes.
 
-> **Status (12 December 2026): version 1, upload in progress.** Published so far: 15 of the
-> 18 variables in the standard and fine profiles, month by month from January 1979 (1979 to
-> 2014 complete and most of 2015 to 2017 at the time of writing; the rest of the record, to August 2026,
-> follows over the next days). Still to come: rain (`tp`), surface pressure (`sp`) and cloud cover (`tcc`),
-> and the compact profile. A month appears only once every one of its files has been built,
-> decoded and checked; published files do not change within version 1 (see "Provenance and
-> versioning").
+> **Status (13 December 2026): version 1 complete.** All 18 variables in all three profiles,
+> every month from January 1979 to August 2026 (final ERA5), 3.8 TB in all. Recent days
+> (ERA5T, September 2026 onwards, about a week behind real time) are published separately
+> under `era5t/` and refreshed hourly. Every file was decoded and checked when it was built.
+>
+> **Rain was re-encoded on 13 December 2026**, before this version was cited anywhere: on
+> some days ERA5 stores "no rain" as a tiny positive number, which the first build coded as
+> drizzle within the bound. It is now exactly dry. Decoded rain changed on 2,847 of 17,410
+> days; see "Rain" below.
 
 A *névé* is snow that has been compressed but has not yet turned to ice: smaller, still
 recognisably snow, not the original. That is what this dataset is: not lossless, but never
 further from ERA5 than it says.
 
-- **Code, decoders and format:** [github.com/pgodlews/neve](https://github.com/pgodlews/neve)
-  (MIT). Install from PyPI: [`neve`](https://pypi.org/project/neve/) (`pip install "neve[fast]"`,
-  which adds the Rust decoder [`neve-rs`](https://pypi.org/project/neve-rs/)). The repository also
-  has a clean-room C decoder and the file format specification.
+- **Code and format:** [github.com/pgodlews/neve](https://github.com/pgodlews/neve) (MIT).
+  Install from PyPI: [`neve`](https://pypi.org/project/neve/) 0.4.0 (`pip install "neve[fast]"`,
+  which adds [`neve-rs`](https://pypi.org/project/neve-rs/), the Rust encoder and
+  multi-threaded decoder). Python, Rust, C and in-browser (WebAssembly) decoders all give
+  bit-identical values; the file format is specified byte by byte.
+- **Ask an AI assistant:** `pip install "neve[mcp]"` adds `neve-mcp`, an MCP server whose
+  tools read this dataset to answer questions such as "how deep was Katrina's pressure?" or
+  "how unusual was August 2003 in Europe?", with charts.
+- **Trained on it:** [neve-global-1deg-poc](https://huggingface.co/pgodlews/neve-global-1deg-poc),
+  a 10.5M-parameter global 1° forecaster trained in about 80 minutes on one Colab A100 from
+  two years of the compact profile; at 72 hours it beats persistence on all 10 of its
+  variables and climatology on 9. Ready-to-run notebooks are listed under "Training".
 - **See it first:** the [map](https://pgodlews.github.io/neve/map/) shows any published day,
   decoded in your browser straight from this repository.
 - **Software DOI:** [10.5281/zenodo.25108407](https://doi.org/10.5281/zenodo.25108407). The
-  dataset gets its own DOI when version 1 is complete.
+  dataset's own DOI will be added here.
 
 ## What is in it
 
@@ -48,7 +58,7 @@ further from ERA5 than it says.
 |---|---|
 | Source | ERA5 hourly single levels (ECMWF / Copernicus Climate Change Service), read from Google's ARCO-ERA5 store |
 | Grid | 0.25° regular latitude-longitude, 721 x 1440, 90° N to 90° S, 0° to 359.75° E |
-| Time | hourly, from 1979-01-01; the record runs to August 2026, later months will be added as ERA5 is released |
+| Time | hourly, from 1979-01-01: final ERA5 to August 2026, extended as ECMWF releases each month; provisional ERA5T after that |
 | Variables | 18 surface variables, listed below |
 | Format | month files (one variable, one precision, one month), read tile by tile; see "Reading" |
 
@@ -84,14 +94,14 @@ tiers yourself (say, temperature from fine and wind from compact).
 | `cape` | convective_available_potential_energy | ±50 J/kg | ±10 J/kg | ±1 J/kg |
 | `swh` | significant_height_of_combined_wind_waves_and_swell | ±0.1 m | ±0.05 m | ±0.01 m |
 
-| Profile | Per year, 15 variables (measured) | Per year, all 18 (estimated) | 1979-2026, all 18 | Good for |
-|---|---|---|---|---|
-| compact | not built yet | about 5 GB | about 0.25 TB | maps, dashboards, small devices, quick-look climatology, ML prototyping |
-| standard | 16.5 GB | about 21 GB | about 1.0 TB | most research and ML training |
-| fine | 44.4 GB | about 54 GB | about 2.5 TB | when you need values close to ERA5 as distributed |
+| Profile | Per year, all 18 variables | January 1979 to August 2026 | Good for |
+|---|---|---|---|
+| compact | 5.0 GB | 0.24 TB | maps, dashboards, small devices, quick-look climatology, ML prototyping |
+| standard | 21.1 GB | 1.01 TB | most research and ML training |
+| fine | 53.9 GB | 2.57 TB | when you need values close to ERA5 as distributed |
 
-Measured sizes are the published files for 1980 and 1990 (they agree within 1 %). Estimates
-for all 18 variables, and for compact, scale up January 2025. For scale,
+Sizes are the published files. Profiles share files where they use the same tier, so the
+whole repository is 3.78 TB rather than the sum. For scale,
 ERA5's own ensemble spread for 2 m temperature is typically about 0.3 K: the standard
 bound (0.1 K) is well inside the uncertainty of ERA5 itself.
 
@@ -107,9 +117,9 @@ bound (0.1 K) is well inside the uncertainty of ERA5 itself.
   exactly 0.
 * **Rain keeps its totals and its wet/dry pattern.** Plain error-bounded coding loses rain:
   drizzle below the bound rounds to 0 and nothing balances it from below (about 6 % of the
-  global total at ±0.1 mm). Névé stores rain with a wet/dry map: dry cells decode exactly
-  dry, wet cells never decode dry, and the global rain total stays within about 0.02 % of
-  ERA5 at ±0.1 mm (four test days, 1980 to 2024).
+  global total at ±0.1 mm). Névé stores rain with a wet/dry map: dry points decode exactly
+  0, and the daily global rain total stays within 0.041 % of ERA5 at ±0.1 mm on every one
+  of 171 sampled days (see "Rain" below).
 * **Same bits everywhere.** Decoding gives bit-identical values on every machine we
   tested (Apple arm64, Intel and AMD x86-64, NVIDIA Jetson arm64), and each tile carries
   a checksum of its decoded values: a mismatch is an error, never silently different data.
@@ -118,27 +128,92 @@ bound (0.1 K) is well inside the uncertainty of ERA5 itself.
   regional reads take a fraction of a second. The Rust decoder (`neve[fast]`) uses every
   core: about 40 whole-globe hours of 15 variables per second on an 18-core Apple M5
   Max (2.6 GB/s of float32), or 700 random 128 x 256 patches. See "Training" below.
+* **Reading over the network.** Reads fetch only the tiles and days you ask for. Measured
+  straight from this repository with `neve` 0.3.2 (median of 3, standard profile):
+
+  | Read | Home, UK, wired, 16 cores | Data centre, 8 cores | Downloaded |
+  |---|---:|---:|---:|
+  | 2 m temperature at one point, 10 years hourly | 29 s | 35 s | 108 MB |
+  | 2 m temperature and rain over Europe, one month | 2.0 s | 2.6 s | 9.2 MB |
+  | 2 m temperature, whole globe, one day | 3.2 s | 5.8 s | 5.4 MB |
+
+  A point series downloads whole tile-months (a tile is 1/256 of the globe), so it pays
+  for space it does not use; for many points or long series, copy the month files once.
 * **Recent days are provisional.** ERA5's first release of recent days (ERA5T) is
-  replaced by final ERA5 about two to three months later; those files will change once.
+  replaced by final ERA5 about two to three months later. Provisional days live apart,
+  under `era5t/`, are flagged in the manifests, and are read only when you ask
+  (`provisional=True`). When final ERA5 for a month appears it goes into the main tree and
+  the provisional copy is dropped, so final files never change. Provisional rain for
+  September to November 2026 was built before the rain fix; final ERA5 replaces it.
 
 ## Compared with other options
 
-One day of 2 m temperature (2024-10-15), bits per value, at the standard bound (±0.1 K)
-unless lossless:
+A 1 % stratified sample of the record: 3,078 variable-days on 2,835 dates from 1979 to 2026,
+all 18 variables, each at three bounds (tiers 0, 2 and 4: the loosest, the middle and the
+finest), so 9,234 cases. Every codec's output was decoded and checked against the bound.
+The full tables and the scripts behind them are in the code repository
+([`results/card_tables.md`](https://github.com/pgodlews/neve/blob/main/results/card_tables.md)).
+
+* **Névé met the bound in all 9,234 cases** and was the smallest codec that did in 87 % of
+  them: 67 % at the loosest bounds, 94 % at the middle ones, 100 % at the finest.
+* **Where it is not the smallest:** mostly at the loosest bounds. At ±1 hPa for sea-level
+  pressure, ±1 m/s for 10 m wind and ±10 W/m² for sunlight, the best other codec is 5 to
+  32 % smaller (median); for rain at ±1 mm, which no profile publishes, about 4 times
+  smaller. For rain at ±0.1 mm the best other codec is about 20 % smaller in most cases,
+  but it misses the global total by 3 to 6 % and turns dry points wet (see "Rain"): Névé
+  spends those bits on a wet/dry map.
+* **Codecs not compared:** a codec is compared on size only where it met the bound. SPERR
+  went over the bound in a third of the cases (by up to 0.1 %), the Open-Meteo format in a
+  third (by up to 5 %) and EBCC in 2 % (by up to 15 times, on snow depth). SZ3, ZFP and
+  SPERR cannot code fields with missing values (sea surface temperature and waves over
+  land), so they were not compared there.
+* **Physical limits:** for variables that cannot be negative (rain, snow, sunlight, CAPE,
+  gusts, water vapour, waves), SZ3 decoded values below 0 in 80 % of its cases within the
+  bound, and cloud cover above 1 in all of them (this also counts ERA5's own tiny
+  negatives, which a codec may keep). Névé and the Open-Meteo format never did.
+
+Median size, bits per value (32 is float32):
 
 | Storage | Bits per value | Keeps a per-point bound |
-|---|---|---|
-| float32 (as in ARCO-ERA5 before compression) | 32 | lossless |
-| Blosc-LZ4 (ARCO-ERA5's codec) | 18.0 | lossless |
-| pcodec | 12.2 | lossless |
-| ZFP, fixed accuracy | 6.4 | yes |
-| Open-Meteo format | 2.4 | yes |
-| SZ3 (best of five settings) | 1.4 | yes, but rain and cloud leave their physical range |
-| **Névé (standard)** | **1.1** | **yes, and physical limits hold** |
+|---|---:|---|
+| Blosc-LZ4 (ARCO-ERA5's codec) | 18.1 | lossless |
+| float32 + zstd | 15.8 | lossless |
+| pcodec | 12.0 | lossless |
+| **Névé, tier 0 (loosest)** | **0.21** | **yes** |
+| **Névé, tier 2** | **1.08** | **yes** |
+| **Névé, tier 4 (finest)** | **2.95** | **yes** |
 
 Neural compression (CRA5, on Hugging Face) is about 0.07 bits per value for 268 channels,
 but has no per-point bound: on four test hours (1980-2024) its 2 m temperature error
 reached 12.6 to 17.0 K, with a root-mean-square error of about 1.1 K.
+
+### Rain
+
+Every rain day of the sample (171 days, 1979 to 2026), whole globe, 24 hours. "Total" is
+the area-weighted global rain of the day against ERA5's. A point-hour counts as dry at or
+below 1e-8 m (see below).
+
+| Bound | Codec | Bits per value | Total off by (median / worst) | Days where some dry point decodes wet | Days with negative rain |
+|---|---|---:|---:|---:|---:|
+| ±0.1 mm | **Névé** | **0.47** | **0.009 % / 0.041 %** | **0 %** | **0 %** |
+| ±0.1 mm | Névé without the wet/dry map | 0.35 | 5.6 % / 6.3 % | 100 % | 0 % |
+| ±0.1 mm | SZ3 | 0.38 | 3.7 % / 5.5 % | 100 % | 100 % |
+| ±0.01 mm | **Névé** | **1.37** | **0.001 % / 0.006 %** | **0 %** | **0 %** |
+| ±0.01 mm | Névé without the wet/dry map | 1.26 | 0.23 % / 0.31 % | 100 % | 0 % |
+| ±0.01 mm | SZ3 | 1.52 | 0.30 % / 0.42 % | 100 % | 100 % |
+
+SZ3 turns about 5 million dry point-hours a day into rain (of about 25 million); Névé turns
+none.
+
+**What was fixed on 13 December 2026.** ERA5 stores "no rain" as exactly 0 on most days,
+but as a tiny packing offset on others: -1.86e-9 m or +1.86e-9 m, rarely ±0.93e-9 or
+±3.73e-9 m. The smallest real rain is about 5e-7 m. The first build treated anything above
+0 as rain, so on days with a positive offset every dry point was coded as very light rain
+and could decode as drizzle up to the bound (0.1 mm in compact and standard, 0.01 mm in
+fine). Bounds and daily totals were kept, but the dry/wet pattern was not. Since `neve`
+0.4.0, rain at or below 1e-8 m is dry and decodes exactly 0 on every kind of day. All rain
+was re-encoded; decoded values changed on 2,847 of 17,410 days (16.4 %, 38 to 80 days a
+year), files grew by about 1 %, and nothing else in the dataset changed.
 
 ### What you download: hourly vs 6-hourly
 
@@ -167,7 +242,7 @@ import neve                     # pip install "neve[fast]"
 
 ds = neve.open_dataset(
     "era5",
-    profile="standard",         # standard | fine (compact: coming)
+    profile="standard",         # compact | standard | fine
     variables=["2m_temperature", "mean_sea_level_pressure"],
     start="2020-01-01",
     end="2020-01-31",           # inclusive; a date means the whole day
@@ -179,11 +254,14 @@ You get an xarray Dataset with ARCO-ERA5's variable names and coordinates (`time
 `latitude` 90 to -90, `longitude` 0 to 359.75), units, and each variable's guarantee in
 `attrs["error_bound"]`. Loading is lazy: only the tiles your computation touches are
 downloaded and decoded, so a 40-year point series or a regional box stays quick.
-Options: `lat=(south, north)`, `lon=(west, east)` (may cross 0), `revision=` to pin a
-version.
+Options: `lat=(south, north)`, `lon=(west, east)` (may cross 0), `tiers={"t2m": 4}` to mix
+precisions, `provisional=True` to include ERA5T days after the last final month,
+`revision=` to pin a version.
 
 Files: `tier{N}/{variable}/{YYYY}/{YYYY-MM}.e5c`, one per variable, precision tier and
-month, plus `manifests/{YYYY}/{YYYY-MM}.json`. Tier numbers are 0 (coarsest) to 4
+month, plus manifests under `manifests/{YYYY}/` (one per build unit of the month: the main
+build and add-on passes such as `{YYYY-MM}.tpdry.json` for the re-encoded rain). Provisional
+days use the same layout under `era5t/`. Tier numbers are 0 (coarsest) to 4
 (finest); the profile table above says which tier each profile uses. The byte layout
 is specified in FORMAT.md in the code repository.
 
@@ -217,8 +295,8 @@ buffer. Every sample appears once per epoch across workers and GPUs.
 
 ### Google Colab training recipes
 
-Ready-to-run notebooks (CPU micro recipes on `compact` + T4 GPU recipes, all with Google
-Drive autosave and automatic runtime shutdown):
+Ready-to-run notebooks, from CPU-only recipes on `compact` to T4, A100 and auto-scaling GPU
+recipes, all with Google Drive autosave and automatic runtime shutdown:
 
 | Recipe | Runtime | Model & task | Open in Colab |
 |---|---|---|---|
@@ -261,7 +339,8 @@ compression error), so take fine instead of standard when:
 Each month's manifest records, for every variable, precision and day: the SHA-256 of the
 source values as read from ARCO-ERA5, of the encoded bytes and of the decoded values; the
 code commit, library versions and machine that built it; and whether the day was ERA5 or
-ERA5T. A share of months is built twice on different machines and must match exactly.
+ERA5T. 119 build units were built twice, on different machines, and every pair matched
+byte for byte; 30 workers took part in the build.
 
 **Versioning promise: within a major version, decoded values never change.** A paper can
 cite "Névé ERA5 v1, standard profile" and anyone can check that their copy decodes to the
@@ -274,6 +353,14 @@ same values using the manifests.
 | Anything that changes decoded values, even within the bound | major (v2), with v1 kept available for a stated period |
 
 Readers keep every past format: an old file always stays readable.
+
+**One correction before release.** Version 1 was still a pre-release when the rain problem
+above was found, so rain was fixed in place instead of starting v2: on 13 December 2026 all
+572 months of rain were re-encoded and replaced. Nothing else changed. The earlier rain and
+its manifests stay readable at revision `aca0e21d675fd3f07fa2c863344b34fe3e518227`, and
+[`results/rain_dry_changes.csv.gz`](https://github.com/pgodlews/neve/blob/main/results/rain_dry_changes.csv.gz)
+lists every rain day and tier with its old and new decoded hash. From here on, the promise
+above holds.
 
 ## Licence and attribution
 
