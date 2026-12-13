@@ -95,6 +95,22 @@ def main(path, rain=None):
     pb = best[[bool(published(a, int(t))) for a, t in zip(best["var"], best.tier)]]
     vc = pb.codec.value_counts()
     p(f"| published bounds only | {len(pb)} | {pct(vc.get('ours', 0), len(pb))} | |\n")
+    nv = v[v.codec != "ours"].groupby(["date", "var", "tier"]).size()
+    alone = len(best) - len(nv)
+    p(f"Cases where no other codec met the bound, so Névé is smallest by default: {alone} of "
+      f"{len(best)}.\n")
+    # sensitivity: overshoots that are float32 rounding (SPERR, Open-Meteo) counted as valid
+    cut = 1.002
+    v2 = lossy[(lossy.status == "valid") | ((lossy.status == "did not meet the bound") & (lossy.max_over_eb <= cut))]
+    best2 = v2.loc[v2.groupby(["date", "var", "tier"]).bytes.idxmin()]
+    changed = (best2.set_index(["date", "var", "tier"]).codec != best.set_index(["date", "var", "tier"]).codec).sum()
+    ov = lossy[lossy.status == "did not meet the bound"].groupby("codec").max_over_eb
+    f = lambda r: f"{100 * (r - 1):.3f} % over" if r < 1.1 else f"{r:.1f}x the bound"
+    det = "; ".join(f"{NAMES[c]} median {f(m)}, worst {f(w)}"
+                    for c, m, w in zip(ov.median().index, ov.median(), ov.max()))
+    p(f"Overshoots ({det}). Counting every case within {cut}x the bound as valid changes the "
+      f"smallest codec in {changed} of {len(best)} cases (Névé smallest: "
+      f"{pct((best2.codec == 'ours').sum(), len(best2))}).\n")
 
     # 3. per variable: Névé size and best valid competitor
     p("## Per variable\n")

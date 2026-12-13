@@ -88,7 +88,7 @@ label, CPU architecture, numpy/numba versions. No hostnames.
   (per variable, tier and day: source, encoded and decoded SHA-256) and the sorted
   (path, SHA-256) of every file must match, otherwise the unit is a conflict. The main
   pass built 39 units twice with 0 conflicts, across Python 3.12 to 3.14, zstd 1.5.7 and
-  1.6.0, AMD and Intel.
+  1.6.0, AMD and Intel; by the end of version 1, 119 units had been built twice, all matching.
 * Uploader: one process next to the staging area commits finished units to Hugging Face
   in batches, after repeating the dispatcher's checks, then deletes staging.
 * Throughput: uploads to Hugging Face were the bottleneck in the main pass; reading ARCO
@@ -223,11 +223,11 @@ attributes say how far each reaches (`valid_time_stop`, `valid_time_stop_era5t`,
 
 * Determinism across CPUs: since measured. Builds and decodes are bit-identical on
   Apple arm64, AMD and Intel x86-64 and NVIDIA Jetson arm64, and the production
-  cross-check matched 39 of 39 twice-built months, file by file (exp/EDGE.md). New numba/LLVM
+  cross-check matched all 119 twice-built units of version 1, file by file (exp/EDGE.md). New numba/LLVM
   versions still need the cross-check before they are used for production.
-* Benchmarks so far cover a few weeks; a 1 % stratified random sample of variable-days
-  across 1979-2026, compared with other error-bounded codecs and common storage formats,
-  is planned before the dataset DOI.
+* Benchmarks: a 1 % stratified random sample of variable-days across 1979-2026, compared
+  with other error-bounded codecs and common storage formats, is in
+  `results/card_tables.md` (`exp/rivals.py`, `exp/card_tables.py`).
 * ERA5 holds tiny negative values from its 16-bit packing; `safe.py` clamps
   excursions smaller than the bound to the physical limit.
 
@@ -248,5 +248,8 @@ SHA-256 of the decoded values per variable, tier and day, so anyone can check a 
 
 Readers keep every past method and format, so old files stay readable. A major version
 means re-encoding and re-uploading, so it needs a real gain (roughly 15-20 % smaller) or a
-fix to a guarantee. That is why version 1 starts with the 15 variables whose coding is
-settled; cloud cover, surface pressure and rain follow after their experiments.
+fix to a guarantee. That is why version 1 started with the 15 variables whose coding was
+settled; cloud cover, surface pressure and rain followed after their experiments, and all
+18 are in version 1. One exception was made before release: rain was re-encoded on
+13 December 2026, while version 1 was still a pre-release, to fix how dry was detected
+(CHANGELOG, neve 0.4.0).

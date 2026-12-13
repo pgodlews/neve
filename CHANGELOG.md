@@ -3,6 +3,20 @@
 Decoded values of published data never change within a major version; see
 [DESIGN.md](DESIGN.md#dataset-versioning-adopted-2026-12-11).
 
+## Unreleased
+
+### Benchmark and documentation (from an external audit)
+- `exp/rivals.py` never gave SZ3, ZFP and SPERR their missing-value mask back (they fill
+  land to code sea surface temperature and waves, and carry the mask in their last blob),
+  so all their sst and swh cases failed the mask check and were reported as not
+  comparable, leaving 421 cases with no valid competitor. Fixed (with a test) and the 342
+  sst/swh variable-days re-run for those codecs: Névé is now the smallest valid codec in
+  85 % of the 9,234 cases (was 87 %), and every case has at least one valid competitor.
+  `card_tables.py` now reports cases won by default and how float32-rounding overshoots
+  (SPERR, Open-Meteo) would change the result (they do not).
+- README: removed the array API section, which describes functions not on `main` yet;
+  refreshed stale counts in README, DESIGN.md and examples/README.md.
+
 ## neve 0.4.0 (2026-12-13)
 
 ### Rain: dry days stored as a small positive value

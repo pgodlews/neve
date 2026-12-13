@@ -176,9 +176,9 @@ reference Decembers. The map shows the warm tongue along the equator, over +5 °
 
 ## Not run yet
 
-As of 12 December 2026, 1979-01 to 2026-08 is published for the standard and fine profiles of
-15 variables; `tp` (rain), `sp` (surface pressure), `tcc` (cloud cover) and the compact
-profile are being built. `list_coverage` always says what is published, and the tools
+As of 13 December 2026, all 18 variables are published in all three profiles from 1979-01
+to 2026-08, with provisional ERA5T days after that. `list_coverage` always says what is
+published, and the tools
 refuse unpublished months before downloading anything.
 
 - Pacific Northwest heat dome, June 2021 (`t2m`), and the Texas freeze, February 2021:

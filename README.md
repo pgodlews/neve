@@ -5,7 +5,6 @@
 Névé is a library for error-bounded compression of scientific grids and a
 dataset of ERA5 weather fields. Its main algorithm, **hier2**, predicts values
 from surrounding points at multiple scales and from changes between planes.
-The [array API](#compressing-scientific-arrays) works on local NumPy data.
 
 For ERA5, choose the largest error you can live with for each variable, or a
 precision that changes with the value, such as 0.1 K near freezing and 1 K
@@ -47,51 +46,12 @@ once); after that they load from cache. With it (`neve-rs`, built from `rust/nev
 
 Encoding: the Python encoder (numba kernels) is the reference and the default where
 numba is installed. `NEVE_ENCODER=rust` (or `neve.backend.set_encoder("rust")`) encodes
-with the Rust encoder in `neve-rs` 0.2 instead; it is the default where numba is missing.
+with the Rust encoder in `neve-rs` 0.3 instead; it is the default where numba is missing.
 Its blobs are byte-identical, so month manifests hash the same. Before using it, neve
 checks that its zstd and Python's produce the same bytes on a fixed set of payloads
 (zstd 1.5.7 and 1.6.0 both pass), so it works on Python 3.11 to 3.14.
 `NEVE_ENCODE_VERIFY=0` skips the full verifying decode but still decodes one tile in 17
 again. Speed and checks are in [`rust/neve-encode`](https://github.com/pgodlews/neve/blob/main/rust/neve-encode/README.md).
-
-## Compressing scientific arrays
-
-The experimental array API is available from this checkout. It accepts a
-floating-point grid shaped `(Y, X)` or `(T, Y, X)`. The first axis of a stack
-can represent time, depth or another ordered dimension. The following example
-runs with the local package and needs no dataset downloads.
-
-```python
-import numpy as np
-import neve
-
-t, y, x = np.ogrid[:12, :128, :256]
-field = (np.sin(x / 30 + t / 50) + np.cos(y / 25)).astype("float32")
-blob = neve.compress_array(field, eb=0.01)
-print(neve.array_info(blob))  # shape, layout, number of blobs
-decoded = neve.decompress_array(blob)
-assert np.max(np.abs(decoded.astype(float) - field)) <= 0.01
-plane = neve.decompress_array(blob, index=3)
-```
-
-- The default `layout="auto"` compares hier2 on a stack with hier2 on separate
-  slices. Above 131,072 values it samples a central block of up to 8 × 96 × 96
-  points. The sample can miss local structure. Use `layout="stack"` to force
-  joint prediction or `layout="slices"` to decode individual planes independently.
-  The checksum still reads the entire buffer. The [cross-domain benchmark](results/grids.md)
-  measures size and speed including selection costs.
-- Input can be float16, float32 or float64. Output is float32. NaNs stay
-  missing. Unachievable tolerances raise an error. To tighten the bound near
-  a threshold, use e.g. `eb=0.1, rules=[(25.9, 26.1, 0.01)]`. A `(Y, X)`
-  `ebmap` can further tighten the bound by location. Both options use the
-  `varbound` extension of hier2. Values may still cross a threshold.
-- The NumPy interface uses the existing encoder and decoder settings. Pass
-  `encoder="rust"` to use the optional Rust encoder for float32 input.
-  Float64 encoding, rules and maps require the numba implementation.
-- Each call stores one array in an experimental [NVA1 envelope](FORMAT.md#17-experimental-array-envelope-nva1).
-  Keep coordinates and units separately. Split large arrays into chunks before
-  calling. The format supports up to 65,535 points per axis and 2²⁸ total values.
-  The underlying predictor assumes periodic columns at width 1440.
 
 ## Reading the data
 
@@ -229,7 +189,7 @@ for epoch in range(10):
   `for x in NeveStream(...).batches(8): ...` (pass `x` to `jax.numpy.asarray`).
 
 Measured speed, in samples per second (`exp/bench_training.py`): Apple M5 Max, 18 cores,
-standard profile, the 15 variables published so far, January-February 1979, files on
+standard profile, 15 variables (measured before all 18 were published), January-February 1979, files on
 local disk and already in memory, shuffling on, while other jobs used 1-3 cores:
 
 | Samples | Rust, 1 process | Rust, 4 workers | numba, 1 process | numba, 4 workers | numba, 16 workers |
@@ -361,7 +321,8 @@ Cross-machine determinism, measured: a full month (January 1979, 18 variables,
 tier 2) built on x86-64 (Python 3.13) and on Apple arm64 (Python 3.14), both numba
 0.68.1, gave byte-identical files; so did January 2025 in the final blob format. Other numba/LLVM versions are untested, so the
 production build pins them and cross-checks 5 % of months on a second machine.
-Sizes so far come from one January week plus two trial months.
+Sizes of the published record are on the dataset card (3.78 TB for the three profiles);
+the 1 % benchmark sample is in `results/card_tables.md`.
 
 ## Rain totals, and the wet/dry option
 
@@ -380,8 +341,11 @@ never decodes negative. Summed over the globe, coarse tiers lose rain:
 | wet/dry, tier 4 | 1.51 | -0.0002 to +0.002 % | 0 |
 
 Measured on 1980-01-15, 2000-04-15, 2015-07-15 and 2024-10-15, whole globe, 24
-hours each, production 16 x 16 tiles (`exp/wetdry_measure.py`). Totals are
-area-weighted. Every row kept its bound at every point, and no row decoded a
+hours each, production 16 x 16 tiles (`exp/wetdry_measure.py`), with the map stored
+with packbits and zstd; the context coder used in production makes it smaller. On the
+171 rain days of the benchmark sample the published coding takes 0.47 bits per value at
+tier 2 and 1.37 at tier 4, and keeps each day's global total within 0.041 % and 0.006 %
+(`results/card_tables.md`). Totals are area-weighted. Every row kept its bound at every point, and no row decoded a
 negative value.
 
 * **Plain coarse tiers** are fine when you do not add rain up: "is it raining hard

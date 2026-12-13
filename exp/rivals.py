@@ -72,8 +72,10 @@ def c_neve_codec(name):
         c.var = var
         blobs = c.encode(x, eb)
         t = time.perf_counter()
-        y = np.asarray(c.decode(blobs, x.shape, eb), np.float32)
-        return sum(map(len, blobs)), y, time.perf_counter() - t
+        y = np.array(c.decode(blobs, x.shape, eb), np.float32)
+        if getattr(c, "mask_last", False):          # these adapters fill missing points to code
+            y[codecs.mask_decode(blobs[-1], x.shape).astype(bool)] = np.nan   # them; the mask
+        return sum(map(len, blobs)), y, time.perf_counter() - t                # travels in blobs[-1]
     return f
 
 
@@ -244,7 +246,9 @@ def main():
         if a.list:
             print(len(pairs), "pairs"); [print(d, v) for d, v in pairs]; return
         sparse = {c: int(n) for c, n in (x.split(":") for x in a.sparse.split(",") if x)}
-        todo = [(n, p) for n, p in enumerate(pairs) if n % k == i and not (out / f"{p[0]}_{p[1]}.csv").exists()]
+        vs = set(a.vars.split(","))                  # --vars narrows the sample (indexes kept)
+        todo = [(n, p) for n, p in enumerate(pairs)
+                if n % k == i and p[1] in vs and not (out / f"{p[0]}_{p[1]}.csv").exists()]
         print(f"{len(pairs)} pairs in the sample, shard {a.shard}: {len(todo)} to do; sparse {sparse or 'none'}", flush=True)
         import multiprocessing as mp
         with ProcessPoolExecutor(a.workers, mp_context=mp.get_context("spawn")) as ex:

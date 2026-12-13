@@ -22,14 +22,14 @@ three precision profiles (compact, standard, fine), from about 0.25 TB to 2.5 TB
 whole record instead of tens of terabytes.
 
 > **Status (13 December 2026): version 1 complete.** All 18 variables in all three profiles,
-> every month from January 1979 to August 2026 (final ERA5), 3.8 TB in all. Recent days
+> every month from January 1979 to August 2026 (final ERA5), 3.78 TB in all. Recent days
 > (ERA5T, September 2026 onwards, about a week behind real time) are published separately
 > under `era5t/` and refreshed hourly. Every file was decoded and checked when it was built.
 >
 > **Rain was re-encoded on 13 December 2026**, before this version was cited anywhere: on
 > some days ERA5 stores "no rain" as a tiny positive number, which the first build coded as
 > drizzle within the bound. It is now exactly dry. Decoded rain changed on 2,847 of 17,410
-> days; see "Rain" below.
+> days; see "Rain" below. Provisional ERA5T rain was rebuilt too; it had never been affected.
 
 A *névé* is snow that has been compressed but has not yet turned to ice: smaller, still
 recognisably snow, not the original. That is what this dataset is: not lossless, but never
@@ -126,7 +126,7 @@ bound (0.1 K) is well inside the uncertainty of ERA5 itself.
 * **Decoding speed.** Files are small because the decoder works hard: a whole-globe day
   of one variable takes about 1 s on one Apple M5 Max core and 4-5 s on a Jetson Orin, while
   regional reads take a fraction of a second. The Rust decoder (`neve[fast]`) uses every
-  core: about 40 whole-globe hours of 15 variables per second on an 18-core Apple M5
+  core: about 40 whole-globe hours of 15 variables (measured before all 18 were published) per second on an 18-core Apple M5
   Max (2.6 GB/s of float32), or 700 random 128 x 256 patches. See "Training" below.
 * **Reading over the network.** Reads fetch only the tiles and days you ask for. Measured
   straight from this repository with `neve` 0.3.2 (median of 3, standard profile):
@@ -143,8 +143,7 @@ bound (0.1 K) is well inside the uncertainty of ERA5 itself.
   replaced by final ERA5 about two to three months later. Provisional days live apart,
   under `era5t/`, are flagged in the manifests, and are read only when you ask
   (`provisional=True`). When final ERA5 for a month appears it goes into the main tree and
-  the provisional copy is dropped, so final files never change. Provisional rain for
-  September to November 2026 was built before the rain fix; final ERA5 replaces it.
+  the provisional copy is dropped, so final files never change.
 
 ## Compared with other options
 
@@ -154,21 +153,26 @@ finest), so 9,234 cases. Every codec's output was decoded and checked against th
 The full tables and the scripts behind them are in the code repository
 ([`results/card_tables.md`](https://github.com/pgodlews/neve/blob/main/results/card_tables.md)).
 
-* **Névé met the bound in all 9,234 cases** and was the smallest codec that did in 87 % of
-  them: 67 % at the loosest bounds, 94 % at the middle ones, 100 % at the finest.
+* **Névé met the bound in all 9,234 cases** and was the smallest codec that did in 85 % of
+  them: 61 % at the loosest bounds, 94 % at the middle ones, 100 % at the finest. In every
+  case at least one other codec also met the bound, so none of these are wins by default.
 * **Where it is not the smallest:** mostly at the loosest bounds. At ±1 hPa for sea-level
   pressure, ±1 m/s for 10 m wind and ±10 W/m² for sunlight, the best other codec is 5 to
-  32 % smaller (median); for rain at ±1 mm, which no profile publishes, about 4 times
-  smaller. For rain at ±0.1 mm the best other codec is about 20 % smaller in most cases,
+  32 % smaller (median). Among bounds no profile publishes: waves at ±0.5 m (17 %
+  smaller), sea surface temperature at ±1 K (about even) and rain at ±1 mm (about 4 times
+  smaller). For rain at ±0.1 mm the best other codec is about 20 % smaller in most cases,
   but it misses the global total by 3 to 6 % and turns dry points wet (see "Rain"): Névé
   spends those bits on a wet/dry map.
 * **Codecs not compared:** a codec is compared on size only where it met the bound. SPERR
-  went over the bound in a third of the cases (by up to 0.1 %), the Open-Meteo format in a
-  third (by up to 5 %) and EBCC in 2 % (by up to 15 times, on snow depth). SZ3, ZFP and
-  SPERR cannot code fields with missing values (sea surface temperature and waves over
-  land), so they were not compared there.
+  went over the bound in 38 % of the cases and the Open-Meteo format in a third, both by
+  float32 rounding (median 0.006 %, at most 0.14 % and 4.9 %); counting everything within
+  1.002 times the bound as valid changes the smallest codec in none of the 9,234 cases.
+  EBCC went over in 2 % (by up to 15 times, on snow depth) and cannot take missing values,
+  so it was not compared on sea surface temperature and waves. SZ3, ZFP and SPERR code
+  those fields with land filled in smoothly and the land mask stored, counted in their
+  size.
 * **Physical limits:** for variables that cannot be negative (rain, snow, sunlight, CAPE,
-  gusts, water vapour, waves), SZ3 decoded values below 0 in 80 % of its cases within the
+  gusts, water vapour, waves), SZ3 decoded values below 0 in 78 % of its cases within the
   bound, and cloud cover above 1 in all of them (this also counts ERA5's own tiny
   negatives, which a codec may keep). Névé and the Open-Meteo format never did.
 

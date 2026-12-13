@@ -17,13 +17,13 @@
 | Codec | Cases | Valid | Did not meet the bound | Worst error / bound | Not comparable |
 |---|---:|---:|---:|---:|---:|
 | Névé | 9234 | 100 % | 0 | - | 0 |
-| SZ3 | 9234 | 89 % | 0 | - | 1026 |
-| SZ3 2-D | 9234 | 89 % | 0 | - | 1026 |
-| SZ3 Lorenzo/regression | 9234 | 89 % | 0 | - | 1026 |
-| SZ3 interpolation | 9234 | 89 % | 0 | - | 1026 |
-| SZ3 x-y-t order | 9234 | 89 % | 0 | - | 1026 |
-| ZFP | 9234 | 89 % | 0 | - | 1026 |
-| SPERR | 9234 | 55 % | 3122 | 1.001x | 1026 |
+| SZ3 | 9234 | 100 % | 0 | - | 0 |
+| SZ3 2-D | 9234 | 100 % | 0 | - | 0 |
+| SZ3 Lorenzo/regression | 9234 | 100 % | 0 | - | 0 |
+| SZ3 interpolation | 9234 | 100 % | 0 | - | 0 |
+| SZ3 x-y-t order | 9234 | 100 % | 0 | - | 0 |
+| ZFP | 9234 | 100 % | 0 | - | 0 |
+| SPERR | 9234 | 62 % | 3475 | 1.001x | 0 |
 | EBCC | 1848 | 88 % | 30 | 15.26x | 192 |
 | Open-Meteo | 9234 | 66 % | 3144 | 1.049x | 0 |
 
@@ -31,11 +31,15 @@
 
 | Bound | Cases | Névé smallest | Next most often smallest |
 |---|---:|---:|---|
-| tier 0 | 3078 | 67 % | SZ3 x-y-t order (15 %) |
+| tier 0 | 3078 | 61 % | SZ3 x-y-t order (19 %) |
 | tier 2 | 3078 | 94 % | SZ3 (5 %) |
 | tier 4 | 3078 | 100 % | SZ3 Lorenzo/regression (0 %) |
-| all | 9234 | 87 % | |
+| all | 9234 | 85 % | |
 | published bounds only | 8208 | 88 % | |
+
+Cases where no other codec met the bound, so Névé is smallest by default: 0 of 9234.
+
+Overshoots (EBCC median 15.3x the bound, worst 15.3x the bound; Open-Meteo median 0.006 % over, worst 4.904 % over; SPERR median 0.006 % over, worst 0.136 % over). Counting every case within 1.002x the bound as valid changes the smallest codec in 0 of 9234 cases (Névé smallest: 85 %).
 
 ## Per variable
 
@@ -53,8 +57,8 @@ Each bound is followed by the profiles that publish it (C compact, S standard, F
 | skt | 1 K (C) | 0.20 | 1.19 (100 %) | 0.1 K (S) | 0.88 | 1.46 (100 %) | 0.01 K (F) | 2.51 | 1.28 (100 %) |
 | sp | 100 Pa (C) | 0.34 | 1.28 (100 %) | 10 Pa | 1.07 | 1.63 (100 %) | 1 Pa (F) | 2.51 | 1.06 (100 %) |
 | ssrd | 36000 J/m2 per hour (C) | 0.45 | 0.93 (0 %) | 3600 J/m2 per hour (S) | 1.40 | 1.05 (100 %) | 360 J/m2 per hour (F) | 2.87 | 1.13 (100 %) |
-| sst | 1 K | 0.03 | 6.00 (100 %) | 0.1 K (C) | 0.08 | 5.14 (100 %) | 0.01 K (SF) | 0.20 | 2.74 (100 %) |
-| swh | 0.5 m | 0.04 | 9.47 (100 %) | 0.1 m (C) | 0.08 | 9.64 (100 %) | 0.01 m (F) | 0.37 | 3.75 (100 %) |
+| sst | 1 K | 0.03 | 1.08 (63 %) | 0.1 K (C) | 0.08 | 3.15 (100 %) | 0.01 K (SF) | 0.20 | 4.13 (100 %) |
+| swh | 0.5 m | 0.04 | 0.83 (19 %) | 0.1 m (C) | 0.08 | 1.98 (100 %) | 0.01 m (F) | 0.37 | 2.05 (100 %) |
 | t2m | 1 K (C) | 0.20 | 1.03 (100 %) | 0.1 K (S) | 1.07 | 1.34 (100 %) | 0.01 K (F) | 3.22 | 1.15 (100 %) |
 | tcc | 0.1 (fraction) (C) | 0.55 | 1.05 (100 %) | 0.01 (fraction) (S) | 2.10 | 1.16 (100 %) | 0.001 (fraction) (F) | 4.42 | 1.15 (100 %) |
 | tcwv | 1 kg/m2 (C) | 0.21 | 1.00 (42 %) | 0.1 kg/m2 (S) | 1.10 | 1.24 (100 %) | 0.01 kg/m2 (F) | 3.15 | 1.18 (100 %) |
@@ -78,8 +82,8 @@ Counts of cases per variable (all bounds) that a codec could not be compared on.
 | skt | 0 / 0 | 0 / 0 | 342 / 0 | 0 / 0 | 338 / 0 |
 | sp | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
 | ssrd | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 185 / 0 |
-| sst | 0 / 2565 | 0 / 513 | 0 / 513 | 0 / 108 | 331 / 0 |
-| swh | 0 / 2565 | 0 / 513 | 0 / 513 | 0 / 84 | 90 / 0 |
+| sst | 0 / 0 | 0 / 0 | 342 / 0 | 0 / 108 | 331 / 0 |
+| swh | 0 / 0 | 0 / 0 | 11 / 0 | 0 / 84 | 90 / 0 |
 | t2m | 0 / 0 | 0 / 0 | 342 / 0 | 0 / 0 | 338 / 0 |
 | tcc | 0 / 0 | 0 / 0 | 171 / 0 | 0 / 0 | 0 / 0 |
 | tcwv | 0 / 0 | 0 / 0 | 334 / 0 | 0 / 0 | 248 / 0 |
@@ -96,13 +100,13 @@ Share of valid cases with any value below 0 for a variable that cannot be negati
 | Codec | below 0 (cape, sd, ssrd, tp, tcwv, swh, i10fg) | tcc above 1 |
 |---|---:|---:|
 | Névé | 0 % | 0 % |
-| SZ3 | 80 % | 100 % |
-| SZ3 2-D | 80 % | 100 % |
-| SZ3 Lorenzo/regression | 80 % | 100 % |
-| SZ3 interpolation | 80 % | 100 % |
-| SZ3 x-y-t order | 80 % | 100 % |
-| ZFP | 67 % | 100 % |
-| SPERR | 97 % | 100 % |
+| SZ3 | 78 % | 100 % |
+| SZ3 2-D | 78 % | 100 % |
+| SZ3 Lorenzo/regression | 78 % | 100 % |
+| SZ3 interpolation | 78 % | 100 % |
+| SZ3 x-y-t order | 78 % | 100 % |
+| ZFP | 61 % | 100 % |
+| SPERR | 91 % | 100 % |
 | EBCC | 62 % | 100 % |
 | Open-Meteo | 0 % | 0 % |
 
