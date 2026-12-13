@@ -1,7 +1,7 @@
 """neve-mcp: an MCP server (stdio) that answers questions about ERA5 weather from the
 Névé dataset on Hugging Face (pgodlews/neve-era5), and says what each answer cost.
 
-    pip install "neve[mcp]"      # or: uvx --from "neve[mcp]" neve-mcp
+    uvx neve-mcp                 # or: pip install neve-mcp (or "neve[mcp]")
     neve-mcp                     # speaks MCP on stdin/stdout
 
 Environment: NEVE_MCP_OUT (pictures, animations, CSV; default ~/.cache/neve-mcp/out),
@@ -21,11 +21,42 @@ import json
 import os
 import threading
 import time
+from typing import Annotated, Literal
 import warnings
 
 import numpy as np
 
 from . import data, meter, render
+
+try:
+    from pydantic import Field as _Field
+except ImportError:  # pragma: no cover - optional when imported without the [mcp] extra
+    def _Field(*_args, **_kwargs):  # type: ignore[misc]
+        return None
+
+
+_Var = Annotated[str, _Field(description="ERA5 variable short name (e.g. t2m, d2m, skt, sst, u10, v10, u100, v100, ws10, ws100, i10fg, msl, sp, tcc, tp, tcwv, ssrd, cape, sd, swh) or ARCO-ERA5 long name.")]
+_Profile = Annotated[Literal["standard", "fine", "compact"], _Field(description="Error-bound profile: standard (default), fine (finer bounds, 2-3x bytes), or compact (coarser, smallest).")]
+_Bbox = Annotated[list[float], _Field(min_length=4, max_length=4, description="Bounding box [west, south, east, north] in degrees (lon -180..180; west > east crosses the dateline; [-180, s, 180, n] is the whole circle; at least 0.5° each way).")]
+_OptBbox = Annotated[list[float] | None, _Field(min_length=4, max_length=4, description="Optional bounding box [west, south, east, north] in degrees. Provide either bbox or lat+lon.")]
+_Lat = Annotated[float, _Field(ge=-90.0, le=90.0, description="Latitude in degrees north (-90..90).")]
+_Lon = Annotated[float, _Field(ge=-360.0, le=360.0, description="Longitude in degrees east (-180..180 or 0..360).")]
+_OptLat = Annotated[float | None, _Field(ge=-90.0, le=90.0, description="Latitude in degrees north (-90..90). Provide either lat+lon or bbox.")]
+_OptLon = Annotated[float | None, _Field(ge=-360.0, le=360.0, description="Longitude in degrees east (-180..180 or 0..360). Provide either lat+lon or bbox.")]
+_Step = Annotated[str, _Field(description="Time step: hourly, 3h, 6h (or <N>h), daily (one hour a day at `hour` UTC), daily_mean, or monthly.")]
+_Hour = Annotated[int, _Field(ge=0, le=23, description="UTC hour of day (0..23), used when step='daily'.")]
+_DayStride = Annotated[int, _Field(ge=1, description="Read every Nth day (>=1) to save bytes; applies to monthly, climatology, and anomaly.")]
+_Provisional = Annotated[bool, _Field(description="If true, also read recent months available only as provisional ERA5T (labelled in the result).")]
+_Start = Annotated[str, _Field(description="Start time in UTC ('YYYY-MM-DD' or 'YYYY-MM-DDTHH'; offsets are converted to UTC).")]
+_End = Annotated[str, _Field(description="Inclusive end time in UTC ('YYYY-MM-DD' includes the whole day, or 'YYYY-MM-DDTHH').")]
+
+SERVER_TITLE = "Névé ERA5"
+SERVER_DESCRIPTION = (
+    "Query, map, animate, and analyse hourly 0.25° global ERA5 weather and climate "
+    "reanalysis (1979 onward) from the Névé dataset on Hugging Face, with guaranteed "
+    "error bounds and measured download cost."
+)
+WEBSITE_URL = "https://github.com/pgodlews/neve"
 
 INSTRUCTIONS = f"""Névé ERA5: hourly ERA5 reanalysis, 0.25° global grid, 1979 onward, 18 surface
 variables, compressed with a guaranteed error bound per value, read straight from Hugging Face
@@ -60,7 +91,7 @@ class _call:
     def __enter__(self):
         self.ev = _CANCEL.get() or threading.Event()
         if not _lock.acquire(timeout=LOCK_WAIT_S):
-            raise RuntimeError(f"another call has been running for over {LOCK_WAIT_S:.0f} s; try again later")
+            raise TimeoutError(f"another call has been running for over {LOCK_WAIT_S:.0f} s; try again later")
         try:
             if self.ev.is_set():
                 raise data.Cancelled("the call was cancelled before it started")
@@ -202,8 +233,9 @@ def list_coverage() -> list:
     }, m)
 
 
-def timeseries(var: str, lat: float, lon: float, start: str, end: str, profile: str = "standard",
-               step: str = "hourly", hour: int = 12, day_stride: int = 1, provisional: bool = False) -> list:
+def timeseries(var: _Var, lat: _Lat, lon: _Lon, start: _Start, end: _End,
+               profile: _Profile = "standard", step: _Step = "hourly", hour: _Hour = 12,
+               day_stride: _DayStride = 1, provisional: _Provisional = False) -> list:
     """Values of one variable at the grid point nearest to (lat, lon), with units and the
     ±error bound, plus a chart. var: short name (t2m, msl, i10fg, sst, ws100, ...).
     start/end: dates or 'YYYY-MM-DDTHH' (UTC, inclusive; a date-only end includes the day).
@@ -234,10 +266,12 @@ def timeseries(var: str, lat: float, lon: float, start: str, end: str, profile: 
              "display": None if not np.isfinite(x) else round(float(conv(x)), 3)} for t, x in zip(labels, vals)]
     stem = _stem("timeseries", v, glat, glon, str(s), str(e), profile, step, hour, day_stride)
     csv = stem.with_suffix(".csv")
-    with open(csv, "w") as f:
+    with open(csv, "w", encoding="utf-8", newline="") as f:
         f.write(f"time_utc,{v}_{data.units(v).replace(' ', '_')},{v}_{lab}\n")
         for r in rows:
-            f.write(f"{r['time']},{r['value']},{r['display']}\n")
+            val = "" if r["value"] is None else r["value"]
+            disp = "" if r["display"] is None else r["display"]
+            f.write(f"{r['time']},{val},{disp}\n")
     ok = np.isfinite(vals)
     stats = {}
     if ok.any():
@@ -254,17 +288,18 @@ def timeseries(var: str, lat: float, lon: float, start: str, end: str, profile: 
                + (f": min {stats['min']} ({stats['min_time']}), max {stats['max']} ({stats['max_time']}), "
                   f"mean {stats['mean']}" if stats else ": no data (land/sea mask?)")
                + f". Each value within ±{eb * sc:g} {lab} of ERA5.")
-    shown = rows if len(rows) <= 400 else rows[:: int(np.ceil(len(rows) / 400))]
+    stride = 1 if len(rows) <= 400 else int(np.ceil(len(rows) / 400))
+    shown = rows if stride == 1 else rows[::stride]
     return _result(summary, {
         "var": v, "units": data.units(v), "display_units": lab, "error_bound": eb,
         "grid_point": {"lat": glat, "lon": data.lon180(glon)}, "step": step, "stats": stats, "estimate": est,
-        "values": shown, "values_note": None if shown is rows else f"every {len(rows) // len(shown)}th value shown; all in the CSV",
+        "values": shown, "values_note": None if stride == 1 else f"every {stride}th value shown; all in the CSV",
     }, m, [img], [csv, png], prov=seen)
 
 
-def region_series(var: str, bbox: list[float], start: str, end: str, profile: str = "standard",
-                  step: str = "hourly", hour: int = 12, day_stride: int = 1,
-                  provisional: bool = False) -> list:
+def region_series(var: _Var, bbox: _Bbox, start: _Start, end: _End, profile: _Profile = "standard",
+                  step: _Step = "hourly", hour: _Hour = 12, day_stride: _DayStride = 1,
+                  provisional: _Provisional = False) -> list:
     """Area-weighted mean of one variable over a box, and the minimum and maximum grid
     point, at each step: a chart and a CSV, no animation. Use this for a region ("how
     warm was France that week"). timeseries is one grid point; field_map is one map.
@@ -307,12 +342,13 @@ def region_series(var: str, bbox: list[float], start: str, end: str, profile: st
     stem = _stem("region", v, bbox, str(s), str(e), profile, step, hour, day_stride)
     csv = stem.with_suffix(".csv")
     native = data.units(v).replace(" ", "_")
-    with open(csv, "w") as f:
+    with open(csv, "w", encoding="utf-8", newline="") as f:
         f.write(f"time_utc,mean_{native},min_{native},max_{native},"
                 f"mean_{lab},min_{lab},max_{lab}\n")
         for r in rows:
-            f.write(f"{r['time']},{r['mean']},{r['min']},{r['max']},"
-                    f"{r['mean_display']},{r['min_display']},{r['max_display']}\n")
+            vals_csv = ["" if r[k] is None else r[k] for k in
+                        ("mean", "min", "max", "mean_display", "min_display", "max_display")]
+            f.write(f"{r['time']},{','.join(str(x) for x in vals_csv)}\n")
     ok = np.isfinite(means)
     stats = {}
     if ok.any():
@@ -338,20 +374,28 @@ def region_series(var: str, bbox: list[float], start: str, end: str, profile: st
                   f"highest mean {stats['max_mean']} at {stats['max_mean_time']})" if stats
                   else ": no data (land/sea mask?)")
                + f". Each value within ±{data.bound(v, profile) * sc:g} {lab} of ERA5.")
-    shown = rows if len(rows) <= 400 else rows[:: int(np.ceil(len(rows) / 400))]
+    stride = 1 if len(rows) <= 400 else int(np.ceil(len(rows) / 400))
+    shown = rows if stride == 1 else rows[::stride]
     return _result(summary, {
         "var": v, "units": data.units(v), "display_units": lab, "error_bound": data.bound(v, profile),
         "bbox": bbox, "step": step, "stats": stats, "estimate": est,
         "min": _where(v, stack, labels, lats, _lons, "min"),
         "max": _where(v, stack, labels, lats, _lons, "max"),
         "values": shown,
-        "values_note": None if shown is rows else f"every {len(rows) // len(shown)}th value shown; all in the CSV",
+        "values_note": None if stride == 1 else f"every {stride}th value shown; all in the CSV",
         "mean_note": "area-weighted (cos latitude). min and max are the extreme grid points of that step's field",
     }, m, [img], [csv, png], prov=seen)
 
 
-def field_map(var: str, time: str, bbox: list[float], profile: str = "standard",
-              provisional: bool = False, end: str | None = None, reduce: str = "mean") -> list:
+def field_map(
+    var: _Var,
+    time: Annotated[str, _Field(description="Hour in UTC ('YYYY-MM-DDTHH' or 'YYYY-MM-DD'), or period start when `end` is given.")],
+    bbox: _Bbox,
+    profile: _Profile = "standard",
+    provisional: _Provisional = False,
+    end: Annotated[str | None, _Field(description="Optional inclusive period end in UTC ('YYYY-MM-DD' includes that day). When given, reduces every hour from `time` through `end`.")] = None,
+    reduce: Annotated[Literal["mean", "min", "max"], _Field(description="Reduction over the period (only valid with `end`): mean (default), min, or max.")] = "mean",
+) -> list:
     """Map of one variable over a box, with legend, units and the ±bound. One hour, or
     with `end` every hour from `time` through `end` reduced to one field. reduce: mean
     (default) | min | max, and only with `end`. max is the highest value at each grid
@@ -419,9 +463,20 @@ def field_map(var: str, time: str, bbox: list[float], profile: str = "standard",
     return _result(summary, body, m, [img], [png], prov=seen)
 
 
-def animate(var: str, start: str, end: str, bbox: list[float], profile: str = "standard",
-            step: str = "hourly", hour: int = 12, day_stride: int = 1, fps: int = 6,
-            format: str = "gif", max_frames: int = 240, provisional: bool = False) -> list:
+def animate(
+    var: _Var,
+    start: _Start,
+    end: _End,
+    bbox: _Bbox,
+    profile: _Profile = "standard",
+    step: _Step = "hourly",
+    hour: _Hour = 12,
+    day_stride: _DayStride = 1,
+    fps: Annotated[int, _Field(ge=1, le=30, description="Frames per second (1..30).")] = 6,
+    format: Annotated[Literal["gif", "mp4"], _Field(description="Output animation format: gif (default) or mp4 (uses ffmpeg if installed, else falls back to gif).")] = "gif",
+    max_frames: Annotated[int, _Field(ge=1, description="Maximum number of frames to render (also capped by server NEVE_MCP_MAX_FRAMES).")] = 240,
+    provisional: _Provisional = False,
+) -> list:
     """Animation (GIF, or MP4 if ffmpeg is installed) of one variable over a box, saved to
     a file; the reply shows a 6-frame film strip. step: hourly | 3h | 6h | daily (one hour a
     day, `hour` UTC) | daily_mean | monthly (monthly mean; every `day_stride`th day).
@@ -477,8 +532,15 @@ def animate(var: str, start: str, end: str, bbox: list[float], profile: str = "s
                    m, [strip], [path, sp], prov=seen)
 
 
-def storm_track(start: str, end: str, bbox: list[float], profile: str = "standard",
-                search_km: float = 400.0, gust_km: float = 300.0, provisional: bool = False) -> list:
+def storm_track(
+    start: _Start,
+    end: _End,
+    bbox: _Bbox,
+    profile: _Profile = "standard",
+    search_km: Annotated[float, _Field(gt=0.0, le=3000.0, description="Radius in km around the previous hour's centre to search for the next pressure minimum (0..3000).")] = 400.0,
+    gust_km: Annotated[float, _Field(gt=0.0, le=3000.0, description="Radius in km around the centre to report max 10 m gust i10fg (0..3000).")] = 300.0,
+    provisional: _Provisional = False,
+) -> list:
     """Track a cyclone: hourly minimum mean-sea-level pressure (msl) inside the box, followed
     from hour to hour (each hour searches within `search_km` of the last position), with the
     maximum 10 m gust (i10fg) within `gust_km` of the centre. Returns the table, a pressure
@@ -529,10 +591,11 @@ def storm_track(start: str, end: str, bbox: list[float], profile: str = "standar
     (c1 := stem.with_name(stem.name + "-pressure.png")).write_bytes(curve)
     (c2 := stem.with_name(stem.name + "-track.png")).write_bytes(mp)
     csv = stem.with_suffix(".csv")
-    with open(csv, "w") as f:
+    with open(csv, "w", encoding="utf-8", newline="") as f:
         f.write("time_utc,lat,lon,msl_hpa,max_gust_ms,step_km\n")
         for r in rows:
-            f.write(f"{r['time']},{r['lat']},{r['lon']},{r['msl_hpa']},{r.get('max_gust_ms')},{r.get('step_km', '')}\n")
+            g = "" if r.get("max_gust_ms") is None else r["max_gust_ms"]
+            f.write(f"{r['time']},{r['lat']},{r['lon']},{r['msl_hpa']},{g},{r.get('step_km', '')}\n")
     jumps = [r for r in rows if r.get("step_km", 0) > 150]
     summary = (f"Deepest ERA5 minimum {deep['msl_hpa']} hPa at {deep['time']} ({deep['lat']}, {deep['lon']}); "
                f"strongest nearby gust {gmax and gmax['max_gust_ms']} m/s at {gmax and gmax['time']}. "
@@ -573,9 +636,17 @@ def _clim_common(var, period_start, period_end, reference_years, bbox, lat, lon,
     return v, s, e, years, la, lo, west, point, est, months
 
 
-def climatology(var: str, period_start: str, period_end: str, reference_years: str = "1981-2010",
-                bbox: list[float] | None = None, lat: float | None = None, lon: float | None = None,
-                profile: str = "standard", day_stride: int = 1) -> list:
+def climatology(
+    var: _Var,
+    period_start: _Start,
+    period_end: _End,
+    reference_years: Annotated[str, _Field(description="Reference years as an inclusive range ('1981-2010') or comma-separated list ('1990,1995,2001').")] = "1981-2010",
+    bbox: _OptBbox = None,
+    lat: _OptLat = None,
+    lon: _OptLon = None,
+    profile: _Profile = "standard",
+    day_stride: _DayStride = 1,
+) -> list:
     """Mean of a variable over the same calendar window (e.g. 1-31 Aug) in each reference year
     (default 1981-2010; any published years, e.g. '1979-2002'), for a box or a point. Costs
     one window of data per reference year: many more bytes than one period (see the
@@ -604,9 +675,18 @@ def climatology(var: str, period_start: str, period_end: str, reference_years: s
                    m, imgs, files, cache_hit=bool(cached))
 
 
-def anomaly(var: str, period_start: str, period_end: str, reference_years: str = "1981-2010",
-            bbox: list[float] | None = None, lat: float | None = None, lon: float | None = None,
-            profile: str = "standard", day_stride: int = 1, provisional: bool = False) -> list:
+def anomaly(
+    var: _Var,
+    period_start: _Start,
+    period_end: _End,
+    reference_years: Annotated[str, _Field(description="Reference years as an inclusive range ('1981-2010') or comma-separated list ('1990,1995,2001').")] = "1981-2010",
+    bbox: _OptBbox = None,
+    lat: _OptLat = None,
+    lon: _OptLon = None,
+    profile: _Profile = "standard",
+    day_stride: _DayStride = 1,
+    provisional: _Provisional = False,
+) -> list:
     """How unusual was a period? Mean of the period minus the mean of the same calendar window
     over the reference years (default 1981-2010; state the years you chose), for a box (map
     of the anomaly + box mean) or a point (each reference year's value and the period's rank).
@@ -713,7 +793,7 @@ def cancellable(fn):
             _CANCEL.set(ev)
             try:
                 return fn(**kw)
-            except (ValueError, data.Cancelled) as exc:
+            except (ValueError, TimeoutError, data.Cancelled) as exc:
                 # The model has to read this (what is not published, how to narrow a
                 # request). Any other exception stays a crash: its text is not sent on.
                 raise ToolError(str(exc)) from exc
@@ -728,15 +808,39 @@ def cancellable(fn):
 def build():
     from mcp.server.mcpserver import MCPServer
     from mcp_types import ToolAnnotations
-    srv = MCPServer("neve-era5", instructions=INSTRUCTIONS)
+    srv = MCPServer(
+        "neve-mcp",
+        title=SERVER_TITLE,
+        version=data._neve_version(),
+        description=SERVER_DESCRIPTION,
+        instructions=INSTRUCTIONS,
+        website_url=WEBSITE_URL,
+    )
+    annotations = ToolAnnotations(
+        readOnlyHint=True,
+        destructiveHint=False,
+        idempotentHint=True,
+        openWorldHint=True,
+    )
     for fn in TOOLS:
-        srv.add_tool(cancellable(fn), structured_output=False,
-                     annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True))
+        srv.add_tool(cancellable(fn), structured_output=False, annotations=annotations)
     return srv
 
 
-def main():
+def main(argv=None):
+    import argparse
     import logging
+    import sys
+
+    args = sys.argv[1:] if argv is None else argv
+    if args:
+        parser = argparse.ArgumentParser(
+            prog="neve-mcp",
+            description=SERVER_DESCRIPTION,
+        )
+        parser.add_argument("-V", "--version", action="version", version=f"neve-mcp {data._neve_version()}")
+        parser.parse_args(args)
+        return
     warnings.filterwarnings("ignore", message="Mean of empty slice")       # land in SST, etc.
     warnings.filterwarnings("ignore", message="All-NaN slice")
     logging.basicConfig(level=logging.WARNING)

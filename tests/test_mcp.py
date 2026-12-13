@@ -357,13 +357,25 @@ def test_mcp_stdio_roundtrip(neve_root, tmp_path):
                                                    "start": "2020-01-30", "end": "2020-01-31", "step": "12h"})
             bad = await c.call_tool("timeseries", {"var": "rain", "lat": 51.5, "lon": -0.1,
                                                    "start": "2020-01-30", "end": "2020-01-30"})
-            return tools, res, bad
+            return c.server_info, tools, res, bad
 
-    tools, res, bad = asyncio.run(go())
+    info, tools, res, bad = asyncio.run(go())
+    assert info.name == "neve-mcp" and info.title == "Névé ERA5" and info.version and info.website_url
     assert set(tools) == {"list_coverage", "timeseries", "region_series", "field_map", "animate",
                           "storm_track", "climatology", "anomaly"}
     assert "under-resolves" in tools["storm_track"].description
     assert "box" in tools["region_series"].description.lower()
+    for t in tools.values():
+        ann = t.annotations
+        assert ann is not None
+        assert ann.read_only_hint is True and ann.destructive_hint is False
+        assert ann.idempotent_hint is True and ann.open_world_hint is True
+        for prop in t.input_schema.get("properties", {}).values():
+            assert prop.get("description"), (t.name, prop)
+    assert tools["field_map"].input_schema["properties"]["reduce"]["enum"] == ["mean", "min", "max"]
+    assert tools["field_map"].input_schema["properties"]["profile"]["enum"] == ["standard", "fine", "compact"]
+    assert tools["field_map"].input_schema["properties"]["bbox"]["minItems"] == 4
+    assert tools["animate"].input_schema["properties"]["format"]["enum"] == ["gif", "mp4"]
     assert not res.is_error, res
     kinds = [c.type for c in res.content]
     assert kinds == ["text", "image"]
@@ -372,6 +384,16 @@ def test_mcp_stdio_roundtrip(neve_root, tmp_path):
     assert bad.is_error
     err = bad.content[0].text
     assert "unknown variable" in err and "t2m" in err and "Traceback" not in err
+
+
+def test_mcp_cli_version():
+    import subprocess
+    out = subprocess.run(
+        [sys.executable, "-m", "neve.mcp.server", "--version"],
+        capture_output=True, text=True, check=True,
+        env=dict(os.environ, PYTHONPATH=str(pathlib.Path(__file__).parents[1] / "src")),
+    )
+    assert out.stdout.strip().startswith("neve-mcp ")
 
 
 # ---------------------------------------------------------------- meter

@@ -13,20 +13,15 @@ surface variables of it from 1979 with a guaranteed error bound on every value, 
 
 ## Before answering
 
-1. Call `list_coverage` once. It reads what is published from the dataset itself (months,
-   and per profile the variables published, missing and still uploading). The upload is
-   still in progress, so trust this call over the snapshot below: a request for a month
-   or variable that is not there yet fails before downloading anything, and the message
-   says what is missing. As of 12 December 2026 the final months run 1979-01 to 2026-08.
-   Standard and fine list all 18 variables; `sp` year-folders run 1979-1992, `tcc` and
-   `tp` 1979-1993, and the other variables of those profiles cover the full month range.
-   Compact lists all 18 variables and so far only 1979-1992 (`tp` through 1993). No
-   provisional ERA5T range was published at that check (`provisional` was null). Months
-   after final ERA5 (about 2-3 months behind real time, to about 5 days ago) exist only
-   as provisional ERA5T once they are uploaded: `list_coverage` gives that range under
-   `provisional`. Pass `provisional=true` to timeseries, region_series, field_map,
-   animate, storm_track or anomaly to read them, and tell the user that values marked
-   `provisional` in the result are preliminary.
+1. Call `list_coverage` once. It reads what is published directly from the dataset
+   (months, and per profile the variables published, missing and still uploading, plus any
+   provisional ERA5T range under `provisional`). Always trust `list_coverage` over any
+   prior assumptions: a request for a month or variable that is not published yet fails
+   before downloading anything, and the message says what is missing. Months after final
+   ERA5 (about 2-3 months behind real time, to about 5 days ago) exist only as provisional
+   ERA5T once uploaded. Pass `provisional=true` to `timeseries`, `region_series`,
+   `field_map`, `animate`, `storm_track` or `anomaly` to read them, and tell the user that
+   values marked `provisional` in the result are preliminary.
 2. Pick the variable, a box or point, a period and a step (below).
 3. Report the answer with its units and error bound, the limits that apply, and the cost
    line (`cost_text`: MB from Hugging Face, requests, wall time, decode time).
