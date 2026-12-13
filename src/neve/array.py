@@ -17,10 +17,14 @@ _HEADER = struct.Struct("<4sBB3H")  # magic, rank, layout, T, Y, X
 _U32 = struct.Struct("<I")
 _MAX_VALUES = 1 << 28  # same limit as the Rust blob decoder
 _GROUPS = {"group2": 2, "group4": 4, "group8": 8}
-_LAYOUTS = ("stack", "slices", *_GROUPS)  # on-disk codes, append only
+_SPLITS = {"split2": 2, "split4": 4, "split8": 8}
+_LAYOUTS = ("stack", "slices", *_GROUPS, *_SPLITS)  # on-disk codes, append only
 
 
 def _depth(layout, t):
+    if layout in _SPLITS:
+        n = _SPLITS[layout]
+        return (t + n - 1) // n
     return t if layout == "stack" else (1 if layout == "slices" else _GROUPS[layout])
 
 
@@ -48,7 +52,7 @@ def _parse(data):
     if zlib.crc32(memoryview(data)[:-4]) != _U32.unpack_from(data, len(data) - 4)[0]:
         raise ValueError("array checksum mismatch")
     layout = _LAYOUTS[code]
-    if rank == 2 and layout in _GROUPS:
+    if rank == 2 and (layout in _GROUPS or layout in _SPLITS):
         raise ValueError("grouped planes require a 3-D grid")
     depth = _depth(layout, t)
     count = (t + depth - 1) // depth
@@ -180,6 +184,8 @@ def compress_array(x, eb, *, layout="auto", rules=(), ebmap=None, lo=-np.inf, hi
     compare trial sizes. 'balanced' prefers slices within 1% of the stack
     on a wider two-plane sample. The full size can differ. For 3-D inputs,
     'group2', 'group4' and 'group8' code independent stacks of that depth.
+    'split2', 'split4' and 'split8' instead target up to that many
+    groups by using depth ceil(T / requested groups).
     'smallest' compares complete stack and slice streams, including
     stricter shared and uniform bounds for maps, at extra encoding cost.
     The experimental NVA1 envelope stores hier2 blobs
@@ -201,7 +207,7 @@ def compress_array(x, eb, *, layout="auto", rules=(), ebmap=None, lo=-np.inf, hi
     choices = ("auto", "balanced", "smallest", *_LAYOUTS)
     if layout not in choices:
         raise ValueError(f"layout must be one of {choices}")
-    if rank == 2 and layout in _GROUPS:
+    if rank == 2 and (layout in _GROUPS or layout in _SPLITS):
         raise ValueError("grouped planes require a 3-D grid")
     if not float(lo) < float(hi):
         raise ValueError("lo must be less than hi")

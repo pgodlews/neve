@@ -90,7 +90,11 @@ plane = neve.decompress_array(blob, index=3)
 - For 3-D data, `layout="group2"`, `"group4"` and `"group8"` split the
   first axis into independent stacks of that many planes. An indexed read
   decodes one group. These optional formats require an updated array reader.
-  See [layout results](results/layout.md) for size and read costs.
+  To choose the number of groups, use `layout="split2"`, `"split4"` or
+  `"split8"`. For example, `"split4"` uses up to four groups of depth
+  `ceil(T/4)`. Try it with four Rust workers when you read large volumes
+  in full. See [group sizes](results/layout.md) and [group counts](results/split.md)
+  for size and read costs.
 - Input can be float16, float32 or float64. Output is float32. NaNs stay
   missing. Unachievable tolerances raise an error. To tighten the bound near
   a threshold, use e.g. `eb=0.1, rules=[(25.9, 26.1, 0.01)]`. A `(Y, X)`

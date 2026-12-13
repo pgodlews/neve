@@ -795,7 +795,7 @@ ERA5 month packs. All integers use little-endian byte order.
 |---|---|---|
 | 0 | 4 bytes | ASCII `NVA1` |
 | 4 | u8 | Original rank, 2 or 3 |
-| 5 | u8 | 0 for a stack, 1 for slices, 2/3/4 for groups of 2/4/8 planes |
+| 5 | u8 | 0 for a stack, 1 for slices, 2/3/4 for groups of 2/4/8 planes, 5/6/7 for up to 2/4/8 groups |
 | 6 | 3 × u16 | T, Y, X. T is 1 for rank 2 |
 | 12 | N × u32 | Byte length of each inner blob |
 | 12 + 4N | bytes | N consecutive E5C1 blobs |
@@ -804,7 +804,8 @@ ERA5 month packs. All integers use little-endian byte order.
 A stack has N = 1 with shape (T, Y, X). A sliced grid has N = T with shape
 (1, Y, X) in each blob, ordered along the first axis. For rank 3, codes
 2 through 4 store independent groups of G = 2, 4 or 8 consecutive planes
-respectively. N = ceil(T/G). Blob i (zero-based) starts at plane iG and
+respectively. Codes 5 through 7 set G = ceil(T/K) with K = 2, 4 or 8.
+In both cases N = ceil(T/G). Blob i (zero-based) starts at plane iG and
 has shape (min(G, T − iG), Y, X), with no padding in the last group.
 Earlier readers reject these optional layout codes. The default encoder
 continues to use only codes 0 and 1. Reject unknown codes, grouped rank 2,

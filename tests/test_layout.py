@@ -9,17 +9,18 @@ import neve
 from neve import array, backend, safe
 
 
-@pytest.mark.parametrize("depth", [2, 4, 8])
+@pytest.mark.parametrize("mode", ["group2", "group4", "group8", "split2", "split4", "split8"])
 @pytest.mark.parametrize("planes", [1, 8, 11])
 @pytest.mark.parametrize("mapped", [False, True])
-def test_group_roundtrip(depth, planes, mapped):
+def test_group_roundtrip(mode, planes, mapped):
     x = np.random.default_rng(239).normal(size=(planes, 11, 23)).astype("f")[:, ::-1]
     x[0, 0, :3] = np.nan, -np.inf, np.inf
     limits = np.full(x.shape, .1)
     if mapped:
         limits[::2, 4:7] = .01
         limits[-1, -1] = .005
-    mode = f"group{depth}"
+    n = int(mode[-1])
+    depth = n if mode.startswith("group") else (planes+n-1)//n
     opts = dict(eb=.1, layout=mode, ebmap=limits if mapped else None)
     blob = neve.compress_array(x, encoder="numba", **opts)
     info = neve.array_info(blob)
@@ -57,6 +58,19 @@ def test_group_reads_one_blob(monkeypatch):
         neve.decompress_array(b, index=-10)
 
 
+@pytest.mark.parametrize("mode,code", [("split2", 5), ("split4", 6), ("split8", 7)])
+def test_split_layout_codes(mode, code):
+    x = np.ones((11, 3, 7), dtype="f")
+    blob = neve.compress_array(x, .1, layout=mode)
+    assert blob[5] == code
+    with pytest.raises(ValueError, match="3-D"):
+        neve.compress_array(x[0], .1, layout=mode)
+    with pytest.raises(ValueError, match="3-D"):
+        neve.array_info(array._pack(2, (1, 3, 7), mode, [safe.compress(x[:1], .1)]))
+    with pytest.raises(ValueError):
+        neve.array_info(array._pack(3, x.shape, mode, [safe.compress(x, .1)]))
+
+
 def test_invalid_group_shape_and_index():
     x = np.ones((9, 3, 7), dtype="f")
     with pytest.raises(ValueError):
@@ -68,7 +82,7 @@ def test_invalid_group_shape_and_index():
     with pytest.raises(ValueError):
         neve.array_info(array._pack(2, (1, 3, 7), "group4", frames[-1:]))
     blob = bytearray(array._pack(3, x.shape, "group4", frames))
-    blob[5] = 5
+    blob[5] = 8
     struct.pack_into("<I", blob, len(blob)-4, zlib.crc32(blob[:-4]))
     with pytest.raises(ValueError):
         neve.array_info(blob)
