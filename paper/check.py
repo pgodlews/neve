@@ -8,6 +8,7 @@ import adaptive_summary as adaptive
 import entropy_scaling
 import entropy_trial as entropy
 import independent_summary as study
+import pool_trial
 import selection_summary as selection_costs
 
 
@@ -142,6 +143,25 @@ def selection_work():
                stats(results["confirm"][chip], "screen")["saved"], guarded)
 
 
+def pooled_io():
+    peaks = pool_trial.peaks()
+    results = pool_trial.reports()
+    for chip, enc, full, joined, direct, serial_mem, pool_mem in (
+            ("m5", 1.73, 1.92, -.12, .95, 65.67, 78.03),
+            ("i9", 1.58, 1.76, 8.16, 9.00, 43.71, 62.11),
+            ("ryzen", 1.61, 1.78, .97, 2.15, 43.90, 62.48)):
+        rows = results[chip]
+        report(f"{chip} parallel encode speedup",
+               pool_trial.speed(rows, "serial_encode", "pool_encode"), enc, 2, "x")
+        report(f"{chip} verified write speedup",
+               pool_trial.speed(rows, "serial_verified", "pool_verified"), full, 2, "x")
+        for mode, expected in (("joined", joined), ("direct", direct)):
+            gain = 100*(pool_trial.speed(rows, "scoped", mode)-1)
+            report(f"{chip} pooled read gain ({mode})", gain, expected)
+        for mode, expected in (("serial", serial_mem), ("pool", pool_mem)):
+            report(f"{chip} peak memory ({mode})", peaks[chip][mode], expected, 2, " MiB")
+
+
 def secondary():
     controls = defaultdict(list)
     for r in study.read("nyx_relative"):
@@ -169,4 +189,5 @@ if __name__ == "__main__":
     scaling()
     adaptive_choices()
     selection_work()
+    pooled_io()
     secondary()

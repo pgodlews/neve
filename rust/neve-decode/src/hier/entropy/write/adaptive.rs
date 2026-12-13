@@ -305,7 +305,11 @@ fn adaptive_writes() {
     for_inputs(&root, |key, x| bench(&root, key, x, &mut out, &mut writes));
 }
 
-fn for_inputs(root: &Path, mut visit: impl FnMut(&str, &Input)) {
+fn for_inputs(root: &Path, visit: impl FnMut(&str, &Input)) {
+    visit_inputs(root, |_| true, visit);
+}
+
+fn visit_inputs(root: &Path, include: impl Fn(&str) -> bool, mut visit: impl FnMut(&str, &Input)) {
     for line in fs::read_to_string(root.join("cases.csv"))
         .unwrap()
         .lines()
@@ -313,12 +317,16 @@ fn for_inputs(root: &Path, mut visit: impl FnMut(&str, &Input)) {
     {
         let row: Vec<_> = line.split(',').collect();
         let key = format!("{}-{}", row[0], row[3]);
+        if !include(&key) {
+            continue;
+        }
         let raw = fs::read(root.join(format!("{}.f32", row[0]))).unwrap();
         assert_eq!(hash::hex(&hash::sha256(&raw)), row[6]);
         let values: Vec<_> = raw
             .chunks_exact(4)
             .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
             .collect();
+        drop(raw);
         let dims: Vec<usize> = row[5].split('x').map(|n| n.parse().unwrap()).collect();
         let shape = (dims[0], dims[1], dims[2]);
         assert_eq!(blob::n_values(shape).unwrap(), values.len());

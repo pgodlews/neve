@@ -55,6 +55,9 @@ conservative version reached 42.00, 30.31 and 33.82 MB/s. It still
 requires the joint reference encoding. Its speedup is relative to
 the previous capped writer, which already pays for that reference.
 
+A [parallel follow-up](pool.md) uses the conservative screen on all
+three sets and measures verified writes, reads and peak memory.
+
 ## Which work disappears?
 
 Count one prediction pass for traversing all the values of an array

@@ -310,3 +310,46 @@ fn uneven_groups_share_workers_and_replay_in_order() {
         assert_eq!(pooled_read(&threads, &ans, true), reference);
     }
 }
+
+#[test]
+#[ignore = "one verified 128-cube write in a fresh process"]
+fn peak_write() {
+    let root = PathBuf::from(env::var("NEVE_ENTROPY_ROOT").unwrap());
+    let mut count = 0;
+    visit_inputs(
+        &root,
+        |key| key == "16-tight",
+        |key, x| {
+            assert_eq!(x.shape, (128, 128, 128));
+            let arrays =
+                [1, 2, 4, 8].map(|k| fs::read(root.join(format!("{key}-{k}.nva"))).unwrap());
+            let layouts = load_layouts(&arrays, x);
+            let (choice, data, y) = match env::var("NEVE_BUFFER").unwrap().as_str() {
+                "serial" => {
+                    let (c, b, _) = select(x, &layouts, 2, 8, LIMIT);
+                    let y = read(&b);
+                    (c, b, y)
+                }
+                "pool" => {
+                    let pool = pool(LIMIT);
+                    let (c, b, _) =
+                        select_with(x, &layouts, 2, 8, LIMIT, |l, m| pooled_encode(&pool, l, m));
+                    let y = pooled_read(&pool, &b, true);
+                    (c, b, y)
+                }
+                _ => panic!("expected serial or pool"),
+            };
+            check(&y, x);
+            assert_eq!(
+                choice,
+                Choice {
+                    target: 8,
+                    ans: true
+                }
+            );
+            println!("probe {} {}", data.len(), hash::hex(&hash::sha256(&data)));
+            count += 1;
+        },
+    );
+    assert_eq!(count, 1);
+}

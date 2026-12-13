@@ -393,6 +393,31 @@ reduced verified write time by 10.95–11.43% across the three CPUs.
 All 60 streams were byte-identical to the earlier capped search.
 The heuristic may still reject useful choices on other data.
 
+### 5.6. Persistent workers and parallel encoding
+
+Using the conservative screen for all 180 cases, we [compared](../results/pool.md)
+a serial writer with an eight-worker pool. The joint reference remained
+serial. Each subsequent split distributed prediction, residual coding
+and digest generation across its groups. The writer checked the total
+array size before deciding whether to replay the traces through the
+range coder. All parallel streams matched the serial and earlier
+unscreened streams byte for byte.
+
+| CPU | Encode speedup | Verified write speedup | Read gain with pool and direct placement |
+|---|---:|---:|---:|
+| Apple M5 Max | 1.73× | 1.92× | 0.95% |
+| Intel Core i9-11900K | 1.58× | 1.76× | 9.00% |
+| AMD Ryzen 7 H 255 | 1.61× | 1.78× | 2.15% |
+
+The verified ratio includes parallelising the verification decode.
+The read comparison starts from an already parallel reader that
+creates threads per call. Reusing workers with the original buffer
+assembly changed read throughput by −0.12%, 8.16% and 0.97%
+respectively. Direct placement wrote each decoded group into its
+final slice. Timings exclude pool startup. On one 128³ CT crop the
+median process peak for a verified write increased by 12–19 MiB
+across hosts, including pool startup.
+
 ## 6. Transfer to integer imaging data
 
 We tested the unchanged method on a brain volume, two fluorescence
