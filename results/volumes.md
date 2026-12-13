@@ -1,0 +1,88 @@
+# Adaptive precision in three spatial dimensions
+
+On the three spatial imaging fields, protecting steep changes used
+**36.4% fewer bytes than enforcing the fine bound everywhere**. This trades
+accuracy in flatter regions for space. The adaptive streams used 24.1%
+more bytes than coarse precision everywhere. Coarse precision alone missed
+the desired edge tolerance at 734,212 voxels.
+
+| Spatial field | Fine voxels | Uniform fine bytes | Voxel map, joint bytes | Voxel map, slices bytes | Saved vs uniform fine |
+|---|---:|---:|---:|---:|---:|
+| UNC brain | 7.7% | 207,552 | 124,367 | 143,180 | 40.1% |
+| Cell membranes | 10.0% | 2,362,968 | 1,287,307 | 1,369,612 | 45.5% |
+| Cell nuclei | 10.1% | 3,630,763 | 2,534,610 | 2,578,496 | 30.2% |
+| Combined | | 6,201,283 | 3,946,284 | 4,091,288 | 36.4% |
+
+The fine limit was 16 intensity units and the coarse limit 128. On the
+protected voxels the root mean square error ranged from 9.23 to 9.26
+with joint adaptive coding, compared with 73.72 to 73.93 at uniform
+coarse precision. Every adaptive run met its local bounds. These tests
+measure intensity error. They give no guarantee about segmentation,
+surface position, topology or clinical suitability.
+
+## What helped
+
+- Joint coding saved 3.5% over independently coding the same mapped
+  planes. Each spatial pass uses reconstructed neighbours on one axis
+  at offsets of one and three strides on each side where available.
+  A continuity estimate can also use the preceding plane at that stride.
+- A shared two-dimensional map must take the smallest tolerance along
+  depth at each position to protect the same voxels. This overprotects
+  entire columns. The full voxel maps saved 30.7% against that alternative,
+  including 289,803 bytes for the maps themselves.
+- We measured all six axis orders for joint voxel coding, transposing
+  the map with the field. The supplied order was best for both microscopy
+  channels. An alternative order saved 1.1% on the brain. The API leaves
+  axis order to the caller.
+- The smooth synthetic sphere illustrates map overhead. The voxel stream
+  used 23,726 bytes against 23,367 for uniform fine precision. With
+  `layout="smallest"` the encoder selected a conservative shared map
+  at 23,316 bytes. The nickel time sequence also favoured a shared map
+  by 338 bytes. Both controls are excluded from the spatial imaging totals.
+
+## Decoding the three spatial fields
+
+| Precision | Joint, 1 worker | Slices, 1 worker | Slices, 8 workers |
+|---|---:|---:|---:|
+| Uniform fine | 101.3 | 101.9 | 691.0 |
+| Adaptive | 119.1 | 126.4 | 848.2 |
+
+The [timings](volume_speed.csv) are decimal MB/s on Apple M5 Max. With
+one worker the adaptive joint decode took 6.2% longer than slices, and
+the uniform joint decode took 0.6% longer. The larger cost of joint coding
+here is the inability to decode planes concurrently. Eight workers on
+independent adaptive slices delivered 7.1 times the joint throughput at
+3.7% more bytes. The adaptive streams have fewer bits to decode, which
+can offset the cost of reading the map.
+
+Each configuration used one warm-up and 12 timed repetitions in rotating
+order. Rates divide total float32 output bytes by the sum of per-field
+median times. The Rust array call includes verification and worker setup.
+Additional checks against the source are outside the timer. These are
+in-memory CPU measurements with uncontrolled system load.
+
+## Reproduction
+
+Use the [imaging data and attributions](imaging.md#data-and-reproduction),
+the Python dependencies from that experiment and this branch's Rust
+extension. Run the [benchmark](../exp/volume_bench.py) from the checkout.
+
+```sh
+python exp/volume_bench.py "$HOME/.cache/neve/grids" volumes.csv
+python exp/volume_bench.py "$HOME/.cache/neve/grids" volume_speed.csv --speed
+```
+
+The [size and accuracy measurements](volumes.csv) include all 55 cases.
+Each score is the largest absolute difference to a face neighbour divided
+by the corresponding spacing. Microscopy spacing in micrometres is
+(0.29, 0.26, 0.26) in Z, Y, X order. The other fields use unit spacing.
+The fine threshold is the 90th percentile of positive scores rounded up to
+an observed score, including ties. The sphere uses absolute limits 0.005
+and 0.04. All other inputs use 16 and 128. The mixed time and space axes
+of the nickel sequence use index distances only.
+
+The reported worst ratio uses the bound supplied to each encoding.
+The target miss count always uses the original adaptive map, including
+for the coarse baseline. All stream sizes include headers, checksums,
+map payloads and plane lengths. The two microscopy channels come from
+one acquisition, limiting conclusions about transfer to other volumes.

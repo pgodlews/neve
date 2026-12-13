@@ -195,7 +195,7 @@ def _run(x, mask, enc, buf, eb, lo, hi, per, S, rlo, rhi, reb, cnt, ebmap):
                     pr = x[t - S, y, xx]
                 else:
                     pr = lo if lo > -1e300 else 0.0
-                _code_point(x, mask, enc, st, buf, pf, ps, t, y, xx, pr, anc, ebmap[y, xx], lo, hi, rlo, rhi, reb, cnt)
+                _code_point(x, mask, enc, st, buf, pf, ps, t, y, xx, pr, anc, ebmap[t, y, xx], lo, hi, rlo, rhi, reb, cnt)
     s = S
     lvl = 0
     while s >= 2:
@@ -281,7 +281,7 @@ def _run(x, mask, enc, buf, eb, lo, hi, per, S, rlo, rhi, reb, cnt, ebmap):
                         if ntc == 3:
                             g = 0.5 * g + abs(tc - cub) / step
                         cc = li * NG + _gb(g)
-                        v = _code_point(x, mask, enc, st, buf, pf, ps, t, y, xx, pred, cc, ebmap[y, xx], lo, hi, rlo, rhi, reb, cnt)
+                        v = _code_point(x, mask, enc, st, buf, pf, ps, t, y, xx, pred, cc, ebmap[t, y, xx], lo, hi, rlo, rhi, reb, cnt)
                         if not mask[t, y, xx]:
                             E[li, 0] = 0.98 * E[li, 0] + 0.02 * abs(v - cub) + 1e-12
                             E[li, 1] = 0.98 * E[li, 1] + 0.02 * abs(v - lin) + 1e-12
@@ -312,14 +312,13 @@ def _rules(rules):
 
 
 def _ebmap(shape, eb, ebmap):
-    if ebmap is None:
-        return np.full(shape[1:], float(eb))
-    return np.ascontiguousarray(np.broadcast_to(np.minimum(ebmap, eb), shape[1:]), np.float64)
+    bounds = float(eb) if ebmap is None else np.minimum(np.asarray(ebmap, np.float64), eb)
+    return np.broadcast_to(bounds, shape)
 
 
 def encode(x, eb, lo=-np.inf, hi=np.inf, rules=(), ebmap=None):
     """Returns (bytes, reconstruction, number of refined points).
-    ebmap: optional (Y, X) bound per grid point (e.g. fine inside a region);
+    ebmap: optional (Y, X) or (T, Y, X) bound map (e.g. fine inside a region);
     the decoder must be given the same map (rebuild it from the region)."""
     m = np.isnan(x).astype(np.uint8)
     w = np.where(m, 0.0, x).astype(np.float64)

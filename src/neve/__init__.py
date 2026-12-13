@@ -1,6 +1,7 @@
 """Névé compresses scientific grids and provides access to the Névé ERA5 dataset."""
 from .backend import get_backend, set_backend  # noqa: F401  (decoder: "rust" or "numba")
 from .array import array_info, compress_array, decompress_array  # noqa: F401
+from .precision import surface_bounds, surface_change  # noqa: F401
 
 
 def open_dataset(*args, **kwargs):

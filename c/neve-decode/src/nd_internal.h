@@ -156,7 +156,8 @@ typedef struct {
     /* varbound only */
     unsigned n_rules;
     const double *rules;          /* n_rules x 3 */
-    const double *ebmap;          /* Y*X bounds (already min-ed with eb) or NULL */
+    const double *ebmap;          /* Y*X or T*Y*X bounds (already min-ed with eb) or NULL */
+    int voxel_map;
 } nd_payload_in;
 
 int nd_decode_hier(const nd_payload_in *in, int method, double *x, nd_error *err);

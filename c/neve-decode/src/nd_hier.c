@@ -19,6 +19,7 @@ typedef struct {
     unsigned n_rules;
     const double *rules;
     const double *ebmap;
+    int voxel_map;
     nd_rc rc;
     nd_models m;
     double errc[NLI], errl[NLI];
@@ -70,7 +71,7 @@ static double code_point(H *h, size_t i, double pred, int c, int *masked)
         h->x[i] = v;
         return v;
     } else {
-        double ebp = h->ebmap ? h->ebmap[i % h->YX] : h->eb;
+        double ebp = h->ebmap ? h->ebmap[h->voxel_map ? i : i % h->YX] : h->eb;
         double E = minbound(h, ebp, pred - 2.0 * ebp, pred + 2.0 * ebp);
         double pad, need;
         if (c < 210 && E < ebp) c += 210;
@@ -223,6 +224,7 @@ int nd_decode_hier(const nd_payload_in *in, int method, double *x, nd_error *err
     h.per = (h.X == 1440);
     h.n_rules = method == ND_METHOD_VARBOUND ? in->n_rules : 0;
     h.rules = in->rules;
+    h.voxel_map = in->voxel_map;
     h.ebmap = method == ND_METHOD_VARBOUND ? in->ebmap : NULL;
     for (k = 0; k < NLI; k++) {
         h.errc[k] = h.errl[k] = 0.0;

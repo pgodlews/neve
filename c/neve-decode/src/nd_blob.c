@@ -145,7 +145,7 @@ static int parse_e5c1(const uint8_t *b, size_t n, nd_blob_header *h, nd_error *e
 
     if (n < 10 || memcmp(b, "E5C1", 4) != 0) return nd_fail(err, ND_ERR_FORMAT, "not an E5C1 blob");
     ver = nd_le16(b + 4);
-    if (ver != 3) return nd_fail(err, ND_ERR_UNSUPPORTED, "E5C1 version %u (only 3 is supported)", ver);
+    if (ver != 3 && ver != 4) return nd_fail(err, ND_ERR_UNSUPPORTED, "E5C1 version %u", ver);
     body = b + 10;
     blen = n - 10;
     crc = nd_crc32(0, body, blen);
@@ -188,6 +188,9 @@ static int parse_e5c1(const uint8_t *b, size_t n, nd_blob_header *h, nd_error *e
     if (p != end)
         return nd_fail(err, ND_ERR_FORMAT, "E5C1 body has %lu bytes after the fourth section",
                        (unsigned long)(end - p));
+    if ((ver == 4) != (h->ebmap_len >= 2 && nd_le16(h->ebmap) == 0)
+        || (ver == 4 && h->method != ND_METHOD_VARBOUND))
+        return nd_fail(err, ND_ERR_FORMAT, "inconsistent voxel map and blob version");
     if (h->T == 0 || h->Y == 0 || h->X == 0)
         return nd_fail(err, ND_ERR_FORMAT, "E5C1 shape (%u, %u, %u) is empty", h->T, h->Y, h->X);
     if (h->mask_len == 0) h->mask_kind = ND_MASK_NONE;
@@ -358,35 +361,47 @@ int nd_blob_count_outliers(const nd_blob_header *h, size_t *count, nd_error *err
 
 /* ------------------------------------------------------------------ bound map */
 
-static int read_ebmap(const nd_blob_header *h, double *map, nd_error *err)
+static int read_ebmap(const nd_blob_header *h, double *map, size_t count, nd_error *err)
 {
     const uint8_t *p = h->ebmap;
-    size_t n = h->ebmap_len, YX = (size_t)h->Y * h->X, got, k;
+    size_t n = h->ebmap_len, got, k;
     unsigned nb;
     double bounds[255];
     uint8_t *idx;
     int rc;
+    int volume = n >= 2 && nd_le16(p) == 0;
+    if (volume) {
+        if (n < 9 || nd_le16(p + 2) != h->T)
+            return nd_fail(err, ND_ERR_FORMAT, "bound map: invalid depth");
+        p += 4;
+        n -= 4;
+    }
     if (n < 5) return nd_fail(err, ND_ERR_FORMAT, "bound map: too short");
     if (nd_le16(p) != h->Y || nd_le16(p + 2) != h->X)
         return nd_fail(err, ND_ERR_FORMAT, "bound map: shape (%u, %u) differs from the blob's (%u, %u)",
                        nd_le16(p), nd_le16(p + 2), h->Y, h->X);
     nb = p[4];
     if (n < 5 + 8 * (size_t)nb) return nd_fail(err, ND_ERR_FORMAT, "bound map: bounds truncated");
-    for (k = 0; k < nb; k++) bounds[k] = nd_lef64(p + 5 + 8 * k);
-    idx = (uint8_t *)malloc(YX);
+    for (k = 0; k < nb; k++) {
+        bounds[k] = nd_lef64(p + 5 + 8 * k);
+        if (volume && (!isfinite(bounds[k]) || bounds[k] <= 0))
+            return nd_fail(err, ND_ERR_FORMAT, "invalid voxel bound");
+    }
+    idx = (uint8_t *)malloc(count);
     if (!idx) return nd_fail(err, ND_ERR_NOMEM, "out of memory (bound map)");
-    rc = nd_zstd_frame(p + 5 + 8 * nb, n - 5 - 8 * nb, idx, YX, &got, err, "bound map");
+    rc = nd_zstd_frame(p + 5 + 8 * nb, n - 5 - 8 * nb, idx, count, &got, err, "bound map");
     if (rc) { free(idx); return rc; }
-    if (got != YX) {
+    if (got != count) {
         free(idx);
         return nd_fail(err, ND_ERR_FORMAT, "bound map: %lu indexes, expected %lu", (unsigned long)got,
-                       (unsigned long)YX);
+                       (unsigned long)count);
     }
-    for (k = 0; k < YX; k++) {
+    for (k = 0; k < count; k++) {
         double v;
         if (idx[k] >= nb) {
+            unsigned bad = idx[k];
             free(idx);
-            return nd_fail(err, ND_ERR_FORMAT, "bound map: index %u out of range (%u bounds)", idx[k], nb);
+            return nd_fail(err, ND_ERR_FORMAT, "bound map: index %u out of range (%u bounds)", bad, nb);
         }
         v = bounds[idx[k]];
         map[k] = isnan(v) ? v : (v < h->eb ? v : h->eb); /* numpy.minimum(map, eb) */
@@ -441,9 +456,11 @@ static int decode_e5c1(const nd_blob_header *h, const nd_options *opt, float *ou
             in.n_rules = h->n_rules;
             in.rules = rules;
             if (h->ebmap_len) {
-                ebmap = (double *)malloc((size_t)h->Y * h->X * sizeof *ebmap);
+                in.voxel_map = h->ebmap_len >= 2 && nd_le16(h->ebmap) == 0;
+                size_t count = in.voxel_map ? N : (size_t)h->Y * h->X;
+                ebmap = (double *)malloc(count * sizeof *ebmap);
                 if (!ebmap) { rc = nd_fail(err, ND_ERR_NOMEM, "out of memory"); goto done; }
-                if ((rc = read_ebmap(h, ebmap, err))) goto done;
+                if ((rc = read_ebmap(h, ebmap, count, err))) goto done;
                 in.ebmap = ebmap;
             }
         }

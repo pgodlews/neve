@@ -6,6 +6,7 @@ An independent decoder for the Névé compressed ERA5 format, in Rust: month pac
 context-coded masks. Written from [`FORMAT.md`](../../FORMAT.md) and the
 Python reference (`src/neve`); its float32 output is bit-identical to the Python
 decoder's, and every blob's decoded-value digest is checked by default.
+The decoder also supports experimental E5C1 version 4 voxel maps (FORMAT.md, section 7).
 
 The range coder (`rc.rs`) and the hierarchical traversal (`hier.rs`) are generic over
 the coding direction (`rc::Coder`): `hier::decode` runs the traversal with the decoder,

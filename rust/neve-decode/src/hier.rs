@@ -217,7 +217,7 @@ impl<'a, C: Coder> Ctx<'a, C> {
 /// Decode a hier / hier2 / varbound payload into `x` (len T*Y*X, row-major
 /// (hour, lat, lon)). `lo`/`hi` are the stored limits (may be infinite); `mask` true =
 /// missing (filled with the prediction, as the Python decoder does). `ebmap` (varbound
-/// only): bound per (y, x), already min()-ed with eb. Returns bytes consumed.
+/// only): Y*X or T*Y*X values, already min()-ed with eb. Returns bytes consumed.
 #[allow(clippy::too_many_arguments)]
 pub fn decode<const MODE: u8>(
     payload: &[u8],
@@ -245,7 +245,7 @@ pub fn decode<const MODE: u8>(
     .position())
 }
 
-/// `x` and `mask` hold T*Y*X values, `ebmap` (if any) Y*X.
+/// `x` and `mask` hold T*Y*X values, `ebmap` (if any) Y*X or T*Y*X.
 fn check_lengths(
     shape: (usize, usize, usize),
     mask: &[bool],
@@ -258,7 +258,7 @@ fn check_lengths(
     if n.is_none()
         || n != Some(x.len())
         || mask.len() != x.len()
-        || ebmap.is_some_and(|m| Some(m.len()) != yx)
+        || ebmap.is_some_and(|m| Some(m.len()) != yx && Some(m.len()) != n)
     {
         return Err(crate::Error::Format(format!(
             "shape {shape:?} does not match the buffers ({} values, {} mask, {:?} bounds)",
@@ -342,12 +342,6 @@ fn run<const MODE: u8, C: Coder>(
         rules,
     };
     let step = 2.0 * eb;
-    let ebpt = |y: usize, xx: usize| -> f64 {
-        match ebmap {
-            Some(m) => m[y * xn + xx],
-            None => eb,
-        }
-    };
     let idx = |t: usize, y: usize, xx: usize| -> usize { t * yx + y * xn + xx };
 
     // anchors: raster order on the coarse grid, previous anchor as prediction
@@ -372,7 +366,7 @@ fn run<const MODE: u8, C: Coder>(
                 };
                 let i = idx(t, y, xx);
                 if MODE == VARBOUND {
-                    cx.point_vb(x, i, pr, anc, ebpt(y, xx));
+                    cx.point_vb(x, i, pr, anc, ebmap.map_or(eb, |m| m[i % m.len()]));
                 } else {
                     cx.point(x, i, pr, anc, eb, step);
                 }
@@ -543,7 +537,7 @@ fn level_pass<const MODE: u8, const PASS: usize, C: Coder>(
                     let cc = li * NG + gb(gg);
                     let v = if MODE == VARBOUND {
                         let ebp = match ebmap {
-                            Some(m) => m[y * xn + xx],
+                            Some(m) => m[i % m.len()],
                             None => eb,
                         };
                         cx.point_vb(x, i, pred, cc, ebp)

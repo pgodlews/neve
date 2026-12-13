@@ -17,7 +17,7 @@ import json
 
 import numpy as np
 
-from ._neve_rs import (NX, NY, IntegrityError, Pack as _Pack, __version__, decode_blobs,
+from ._neve_rs import (HAS_VOXEL_BOUNDS, NX, NY, IntegrityError, Pack as _Pack, __version__, decode_blobs,
                        decode_into, default_threads, tiles)
 
 try:                                    # the encoder (neve-encode), in builds that have it

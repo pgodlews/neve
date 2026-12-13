@@ -346,6 +346,31 @@ only by `varbound` (other methods ignore the section), which uses
 `min(map, eb)` elementwise (NaN would propagate; the encoder refuses non-finite maps).
 Stored values already include the float32 margin.
 
+### Experimental voxel maps (E5C1 version 4)
+
+A joint volume with bounds that vary along all three axes uses version 4.
+All fields and section lengths follow section 3 except for the version
+number and the following replacement for the bound map.
+
+```
+u16 0, u16 T, u16 Y, u16 X
+u8  n                       1 to 255
+f64[n]                      positive finite bounds, with the rounding margin removed
+zstd frame                  u8[T*Y*X] indices in C order
+```
+
+The leading zero distinguishes this section from the positive row count
+of a shared map. Require version 4, method 6 (`varbound`), the leading zero
+and dimensions equal to the payload shape. Reject an index outside the
+palette and require exactly T × Y × X bytes after decompression. The bound
+at each anchor or refinement point is the smaller of the header bound and
+the mapped value at that voxel, before applying the usual value rules.
+The decoder never estimates a gradient from reconstructed values.
+
+Version 3 writers and all published ERA5 packs keep their existing format.
+Older readers reject version 4. Independent plane encodings can represent
+the same requested precision using a version 3 map in each plane.
+
 ## 8. Payload: the shared binary range decoder
 
 `ctx`, `ctx3`, `hier`, `hier2` and `varbound` share one adaptive binary range decoder
@@ -435,9 +460,10 @@ if v > hi: v = hi
 x[t,y,x] = v; return v
 ```
 
-`varbound`, where `eb` is the bound at this grid point, `ebp = ebmap'[y, x]` (the bound
-map min-ed with the header `eb`, or the header `eb` everywhere when there is no map),
-and `minbound(a, b) = min(ebp, min of rule_eb over rules with rule_lo <= b and
+`varbound`, where `eb` is the bound at this grid point, `ebp = ebmap'[y, x]`
+(or `ebmap'[t, y, x]` in version 4). This is the bound
+map min-ed with the header `eb`, or the header `eb` everywhere when there is no map.
+Define `minbound(a, b) = min(ebp, min of rule_eb over rules with rule_lo <= b and
 rule_hi >= a)`:
 
 ```
@@ -717,8 +743,9 @@ The header's `format` string and the binary versions moved together:
 Within e5cm-4 the optional header key `products` (section 2) marks ERA5T days in
 provisional packs. It changes nothing for packs without it, so it is not a new format.
 
-The current Python reader (and this specification) handles pack version 2 with blob
-version 3 only; it refuses older versions. Whether any e5cm-1/2 files were published is
+ERA5 uses pack version 2 with blob version 3. The current reader also
+supports the experimental version 4 voxel map in section 7. It refuses
+older versions. Whether any e5cm-1/2 files were published is
 not recorded in the code **(inferred: no; the public dataset's files I checked are
 e5cm-4)**.
 
@@ -781,3 +808,4 @@ truncation and trailing data. The encoder writes the selected layout, so
 the decoder never needs to repeat a trial or know the selection heuristic.
 The wrapper preserves rank and shape. It has no coordinate, unit or date metadata.
 The existing per-blob limits, margins, digest and missing-value semantics apply.
+The inner blobs use version 3 or the experimental version 4 from section 7.

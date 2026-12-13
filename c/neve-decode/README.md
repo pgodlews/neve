@@ -1,10 +1,9 @@
 # neve-decode-c
 
-A clean-room decoder for the Névé compressed ERA5 format in portable C99, written from
-[`FORMAT.md`](../../FORMAT.md) alone. It is the independent test of that
-specification: the Python reference (`src/neve`) and the Rust decoder
-(`rust/neve-decode`, written while looking at the Python) were used only as black
-boxes, to produce reference outputs. No source file of either was read.
+The original ERA5 decoder was written in portable C99 from
+[`FORMAT.md`](../../FORMAT.md) alone. The later experimental E5C1 version 4
+voxel map extension was developed alongside the Python and Rust implementations.
+The CLI decodes the inner blob directly. Use the Python array API for NVA1.
 
 It decodes month packs (`E5CM` v2: whole globe, a range of days or hours, or a single
 tile), single tile blobs (`E5C1` v3) and rain blobs (`EWD1`): every payload method
@@ -90,7 +89,7 @@ Source layout: `src/neve_decode.h` (public API), `nd_pack.c` (E5CM, threads),
 
 **Safety.** Every length, offset, section and index is bounds-checked; zstd output is
 capped (masks at 8x their exact size, exceptions at 12 bytes per value, the bound map at
-`Y*X`); standalone blobs above 2^28 values are refused (`nd_options.max_values`); pack
+`Y*X` or `T*Y*X` for voxel maps). Standalone blobs above 2^28 values are refused (`nd_options.max_values`); pack
 blobs must have the tile's shape, checked before decoding. Integer arithmetic that
 corrupt streams could overflow wraps explicitly, and float-to-integer conversions are
 range-checked. Corrupt input gives an error code and message, never a crash (see

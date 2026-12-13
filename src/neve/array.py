@@ -1,6 +1,6 @@
 """Névé array interface to hier2 for 2-D and 3-D scientific grids.
 
-NVA1 is a small envelope around unmodified E5C1 blobs. See FORMAT.md.
+NVA1 is a small envelope around E5C1 blobs. See FORMAT.md.
 """
 import math
 import operator
@@ -83,6 +83,10 @@ def _encode(x, layout, encode, options, threads=1):
     if layout == "stack":
         return [encode(x, **options)]
 
+    limits = options["ebmap"]
+    if limits is not None and limits.ndim == 3:
+        return [encode(frame[None], **dict(options, ebmap=limit)) for frame, limit in zip(x, limits)]
+
     def plane(frame):
         return encode(frame[None], **options)
 
@@ -91,6 +95,29 @@ def _encode(x, layout, encode, options, threads=1):
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(max_workers=min(threads, len(x))) as pool:
         return list(pool.map(plane, x))
+
+
+def _smallest(x, encode, options, threads):
+    """Compare complete outputs. Every alternative can only tighten the map."""
+    def candidates():
+        yield "stack", options
+        if len(x) > 1:
+            yield "slices", options
+        limits = options["ebmap"]
+        if limits is not None:
+            if limits.ndim == 3:
+                yield "stack", dict(options, ebmap=limits.min(axis=0))
+            tight = min(options["eb"], float(limits.min()))
+            yield "stack", dict(options, eb=tight, ebmap=None)
+
+    # Header and checksum have fixed size. Include the per-blob index.
+    best_size = math.inf
+    for layout, settings in candidates():
+        blobs = _encode(x, layout, encode, settings, threads)
+        size = sum(4 + len(blob) for blob in blobs)
+        if size < best_size:
+            best_layout, best_blobs, best_size = layout, blobs, size
+    return best_layout, best_blobs
 
 
 def _choose(x, encode, options):
@@ -107,11 +134,14 @@ def _choose(x, encode, options):
             return slice(start, start + size)
 
         rows, cols = middle(y, 96), middle(w, 96)
-        sample = x[middle(t, 8), rows, cols]
+        planes = middle(t, 8)
+        sample = x[planes, rows, cols]
         if not np.isfinite(sample).any():
             return "stack", None
         if options["ebmap"] is not None:
-            options = dict(options, ebmap=options["ebmap"][rows, cols])
+            limits = options["ebmap"]
+            index = (planes, rows, cols) if limits.ndim == 3 else (rows, cols)
+            options = dict(options, ebmap=limits[index])
     trials = {layout: _encode(sample, layout, encode, options) for layout in _LAYOUTS}
     layout = min(trials, key=lambda k: sum(4 + len(b) for b in trials[k]))
     return layout, trials[layout] if sample is x else None
@@ -123,10 +153,13 @@ def compress_array(x, eb, *, layout="auto", rules=(), ebmap=None, lo=-np.inf, hi
 
     eb is the maximum absolute error for each finite input value. Rules are
     (lower, upper, tighter_bound) intervals on original values. ebmap is a
-    (Y, X) array of local tolerances. NaNs mark missing values. The first axis
-    can be time, depth or another ordered dimension. Use layout='stack' to
+    shared (Y, X) map or a full (T, Y, X) array of local tolerances. The
+    tightest applicable bound wins. NaNs mark missing values. The first
+    axis can be time, depth or another ordered dimension. Use layout='stack' to
     predict across it, 'slices' to code planes independently, or 'auto' to
-    compare trial sizes. The experimental NVA1 envelope stores hier2 blobs
+    compare trial sizes. 'smallest' compares complete streams, including
+    stricter shared and uniform bounds for maps, at extra encoding cost.
+    The experimental NVA1 envelope stores hier2 blobs
     or its varbound extension for rules and per-cell bounds.
 
     threads limits CPU workers for independent Rust slices. Layout trials,
@@ -142,11 +175,16 @@ def compress_array(x, eb, *, layout="auto", rules=(), ebmap=None, lo=-np.inf, hi
     if rank == 2:
         x = x[None]
     _check_shape(x.shape)
-    if layout not in ("auto", *_LAYOUTS):
-        raise ValueError("layout must be 'auto', 'stack' or 'slices'")
+    if layout not in ("auto", "smallest", *_LAYOUTS):
+        raise ValueError("layout must be 'auto', 'smallest', 'stack' or 'slices'")
     if not float(lo) < float(hi):
         raise ValueError("lo must be less than hi")
     eb, rules, ebmap = safe._validate(x, eb, rules, ebmap)
+    if ebmap is not None and ebmap.ndim == 3:
+        if rank != 3:
+            raise ValueError("a 3-D bound map requires a 3-D input")
+        if np.all(ebmap == ebmap[0]):
+            ebmap = ebmap[0]
     if len(rules) > 255:
         raise ValueError("at most 255 precision rules are supported")
     if x.dtype.itemsize <= 4:
@@ -163,6 +201,8 @@ def compress_array(x, eb, *, layout="auto", rules=(), ebmap=None, lo=-np.inf, hi
     blobs = None
     if layout == "auto":
         layout, blobs = _choose(x, encode, options)
+    elif layout == "smallest":
+        layout, blobs = _smallest(x, encode, options, threads)
     if blobs is None:
         blobs = _encode(x, layout, encode, options, threads)
     return _pack(rank, x.shape, layout, blobs)
@@ -185,7 +225,13 @@ def decompress_array(data, *, index=None, backend=None, threads=1):
             raise IndexError(f"no plane {index} for array of shape {shape}")
         if layout == "slices":
             spans = [spans[index]]
-    if engines.resolve(backend) == "rust":
+    rust = engines.resolve(backend) == "rust"
+    if rust and layout == "stack" and data[spans[0][0] + 4] == safe.VOXEL_VERSION:
+        if not getattr(engines.neve_rs(), "HAS_VOXEL_BOUNDS", False):
+            if backend == "rust":
+                raise ImportError("rebuild neve-rs for voxel bounds or use backend='numba'")
+            rust = False
+    if rust:
         blocks = engines.neve_rs().decode_blobs(data, spans, threads=min(threads, len(spans)))
     else:
         blocks = [safe.decompress(data[start:start+n]) for start, n in spans]

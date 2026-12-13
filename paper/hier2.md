@@ -249,6 +249,17 @@ Combined, it used 8.7% more bytes. The [imaging study](../results/imaging.md)
 reports the 12 cases and sources. These results support evaluating
 tolerance and native data type together when choosing a codec.
 
+### 6.1. Voxel-dependent bounds
+
+A separate [volume experiment](../results/volumes.md) tested local
+precision on the three spatial imaging fields. We tightened the bound
+from 128 to 16 at strong local changes. The maximum absolute slope to
+a face neighbour determined the protected voxels. Relative to a uniform
+bound of 16, this choice saved 36.4% across the three fields, including
+the cost of the maps. It permits greater error elsewhere. At identical
+local bounds joint prediction saved 3.5% against independent slices.
+The latter support parallel reads and are preferable for some workloads.
+
 ## 7. Interpretation and limits
 
 On the original samples the automatic layout saved 8.5% against always

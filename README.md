@@ -84,7 +84,8 @@ plane = neve.decompress_array(blob, index=3)
 - Input can be float16, float32 or float64. Output is float32. NaNs stay
   missing. Unachievable tolerances raise an error. To tighten the bound near
   a threshold, use e.g. `eb=0.1, rules=[(25.9, 26.1, 0.01)]`. A `(Y, X)`
-  `ebmap` can further tighten the bound by location. Both options use the
+  `ebmap` can further tighten the bound by location. A full volume map
+  can vary by depth as well. Both options use the
   `varbound` extension of hier2. Values may still cross a threshold.
 - The NumPy interface uses the existing encoder and decoder settings. Pass
   `encoder="rust"` to use the optional Rust encoder for float32 input.
@@ -106,6 +107,50 @@ plane = neve.decompress_array(blob, index=3)
   Keep coordinates and units separately. Split large arrays into chunks before
   calling. The format supports up to 65,535 points per axis and 2²⁸ total values.
   The underlying predictor assumes periodic columns at width 1440.
+
+### Adaptive precision for volumes
+
+For a scalar volume shaped `(Z, Y, X)`, use `layout="stack"` to predict
+jointly across all three axes. Set `eb` to the largest permitted absolute
+error anywhere. A map can tighten that limit at any voxel. The smallest
+applicable bound wins where the global limit, map and value rules overlap.
+
+```python
+import numpy as np
+import neve
+
+z, y, x = np.ogrid[:32, :64, :64]
+volume = np.tanh((np.sqrt((z-16)**2 + (y-32)**2 + (x-32)**2) - 12) / 2)
+bounds = neve.surface_bounds(volume, coarse=0.04, fine=0.005, spacing=(1, 1, 1))
+bounds[12:20, 26:38, 26:38] = 0.001  # user-defined region
+blob = neve.compress_array(volume, eb=0.04, ebmap=bounds, layout="stack")
+restored = neve.decompress_array(blob)
+assert np.all(np.abs(restored.astype(float) - volume) <= bounds)
+```
+
+`surface_change` scores each voxel by the largest absolute difference to
+a face neighbour divided by axis spacing. It ignores pairs with missing
+or infinite values. `surface_bounds` applies the fine limit to both sides
+of strong changes. Its default threshold is the 90th percentile of positive
+scores, rounded up to an observed score, including ties. Set `threshold=`
+explicitly for a fixed physical cutoff. For more levels, pass your own
+map, for example `np.select([score > 1, score > 0.2], [0.001, 0.005], 0.04)`
+with `score = neve.surface_change(volume)`. Each blob supports up to 255
+distinct map bounds. Use the full field or include neighbour cells when
+scoring chunk boundaries. Noise can also produce large differences.
+
+`layout="smallest"` tries full stack and slice encodings. For mapped data it
+also tries a stack with the tightest limit in each column and a stack with
+the tightest map limit everywhere. It keeps the shortest complete stream,
+at the cost of extra encoding work. The map you supplied may therefore
+be replaced by stricter bounds. Keep a separate copy for auditing.
+
+Map encoding needs Numba. Joint voxel maps use experimental E5C1 version 4
+inside NVA1. Use this checkout's Python decoder or rebuild the native decoder.
+The default Python API falls back to Numba with older Rust wheels.
+`layout="slices"` writes version 3 plane blobs. The stored choices suffice
+for decompression. They guarantee pointwise error only. See the
+[volume experiment](results/volumes.md) for the measured trade-offs.
 
 ## Reading the data
 

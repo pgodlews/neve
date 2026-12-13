@@ -1,4 +1,4 @@
-//! Tile blobs: the `E5C1` v3 container (neve/safe.py) and the `EWD1` rain wrapper
+//! Tile blobs: the `E5C1` v3 and experimental v4 container (neve/safe.py) and the `EWD1` rain wrapper
 //! (neve/wetdry.py).
 
 use crate::hash::{blake2b8_f32, crc32};
@@ -7,6 +7,7 @@ use crate::{ctx, ctxmask, Error, Result};
 
 pub const MAGIC: &[u8; 4] = b"E5C1";
 pub const VERSION: u16 = 3;
+const VOXEL_VERSION: u16 = 4;
 pub const WETDRY_MAGIC: &[u8; 4] = b"EWD1";
 
 /// Payload methods, indexed by the header's method byte.
@@ -96,7 +97,7 @@ pub fn parse(blob: &[u8]) -> Result<(Header, Sections<'_>)> {
         return Err(Error::Format("not a neve blob (magic E5C1)".into()));
     }
     let ver = rd_u16(blob, 4);
-    if ver != VERSION {
+    if ver != VERSION && ver != VOXEL_VERSION {
         return Err(Error::Format(format!("unsupported blob version {ver}")));
     }
     let crc = rd_u32(blob, 6);
@@ -160,6 +161,13 @@ pub fn parse(blob: &[u8]) -> Result<(Header, Sections<'_>)> {
     }
     if shape.0 == 0 || shape.1 == 0 || shape.2 == 0 {
         return Err(Error::Format(format!("blob shape {shape:?} is empty")));
+    }
+    if (ver == VOXEL_VERSION) != secs[3].starts_with(&[0, 0])
+        || (ver == VOXEL_VERSION && METHODS[method as usize] != "varbound")
+    {
+        return Err(Error::Format(
+            "inconsistent voxel map and blob version".into(),
+        ));
     }
     let h = Header {
         method,
@@ -308,7 +316,7 @@ pub fn decode_mask(b: &[u8], shape: (usize, usize, usize)) -> Result<Vec<bool>> 
     Ok(m)
 }
 
-/// Per-grid-point bound map: <u16 Y, u16 X, u8 n, n x f64 values, zstd(u8 indexes)>.
+/// Return (Y, X, bounds). Version 4 adds a (0, T) prefix and T planes of bounds.
 pub fn decode_ebmap(b: &[u8]) -> Result<Option<(usize, usize, Vec<f64>)>> {
     decode_ebmap_for(b, None)
 }
@@ -316,34 +324,44 @@ pub fn decode_ebmap(b: &[u8]) -> Result<Option<(usize, usize, Vec<f64>)>> {
 /// [`decode_ebmap`], refusing a map whose shape is not `grid` before decompressing it.
 fn decode_ebmap_for(
     b: &[u8],
-    grid: Option<(usize, usize)>,
+    grid: Option<(usize, usize, usize)>,
 ) -> Result<Option<(usize, usize, Vec<f64>)>> {
     if b.is_empty() {
         return Ok(None);
     }
-    if b.len() < 5 {
+    let volume = b.starts_with(&[0, 0]);
+    let header = if volume { 9 } else { 5 };
+    if b.len() < header {
         return Err(Error::Format("ebmap truncated".into()));
     }
+    let (t, b) = if volume {
+        (rd_u16(b, 2) as usize, &b[4..])
+    } else {
+        (1, b)
+    };
     let y = rd_u16(b, 0) as usize;
     let x = rd_u16(b, 2) as usize;
-    if grid.is_some_and(|g| g != (y, x)) {
+    if grid.is_some_and(|g| (g.1, g.2) != (y, x) || (volume && g.0 != t)) {
         return Err(Error::Format("ebmap shape does not match the grid".into()));
     }
     let n = b[4] as usize;
     if b.len() < 5 + 8 * n {
         return Err(Error::Format("ebmap values truncated".into()));
     }
-    let yx = n_values((1, y, x))?;
+    let count = n_values((t, y, x))?;
     let vals: Vec<f64> = (0..n).map(|k| rd_f64(b, 5 + 8 * k)).collect();
-    let idx = zstd_dec(&b[5 + 8 * n..], yx)?;
-    if idx.len() != yx {
+    if volume && vals.iter().any(|v| !v.is_finite() || *v <= 0.0) {
+        return Err(Error::Format("invalid voxel bounds".into()));
+    }
+    let idx = zstd_dec(&b[5 + 8 * n..], count)?;
+    if idx.len() != count {
         return Err(Error::Format(
             "ebmap index length does not match its shape".into(),
         ));
     }
     let mut out: Vec<f64> = Vec::new();
-    out.try_reserve_exact(yx)
-        .map_err(|_| Error::Format(format!("cannot allocate {yx} values")))?;
+    out.try_reserve_exact(count)
+        .map_err(|_| Error::Format(format!("cannot allocate {count} values")))?;
     for &k in &idx {
         out.push(
             *vals
@@ -492,8 +510,8 @@ pub fn decode_shaped(
                         hi: h.rules.iter().map(|r| r[1]).collect(),
                         eb: h.rules.iter().map(|r| r[2]).collect(),
                     };
-                    // varbound._ebmap: min(map, eb) per (y, x), or eb everywhere
-                    let em: Vec<f64> = match decode_ebmap_for(s.ebmap, Some((yn, xn)))? {
+                    // varbound._ebmap: min(map, eb) per cell or voxel, or eb everywhere
+                    let em: Vec<f64> = match decode_ebmap_for(s.ebmap, Some(shape))? {
                         None => alloc(yn * xn, h.eb)?,
                         // np.minimum: NaN propagates
                         Some((_, _, v)) => v

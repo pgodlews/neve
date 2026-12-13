@@ -707,5 +707,6 @@ fn _neve_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("NY", NY)?;
     m.add("NX", NX)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
+    m.add("HAS_VOXEL_BOUNDS", true)?;
     Ok(())
 }
