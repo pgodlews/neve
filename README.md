@@ -118,6 +118,28 @@ plane = neve.decompress_array(blob, index=3)
   calling. The format supports up to 65,535 points per axis and 2²⁸ total values.
   The underlying predictor assumes periodic columns at width 1440.
 
+### Spectral angle limits
+
+For a finite cube shaped `(bands, rows, columns)` with a nonzero spectrum
+at each pixel, choose a tolerance in degrees and an absolute cap in band
+units. This example uses one 2-D precision map for all bands.
+
+```python
+import numpy as np
+import neve
+
+cube = np.random.default_rng(0).uniform(10, 1000, (20, 32, 32)).astype("f")
+limits = neve.spectral_bounds(cube, degrees=1, cap=128, levels=16)
+blob = neve.compress_array(cube, eb=float(limits.max()), ebmap=limits, layout="stack")
+restored = neve.decompress_array(blob)
+assert np.all(np.abs(restored.astype(float) - cube) <= limits)
+```
+
+The tolerance scales with each spectrum's root mean square and is rounded
+down to one of 2–255 levels. Apply any calibration before computing the
+map and compressing. See the [derivation and three-scene test](results/spectral_angles.md)
+for angular and average errors, map sizes and limitations.
+
 ### Adaptive precision for volumes
 
 For a scalar volume shaped `(Z, Y, X)`, use `layout="stack"` to predict

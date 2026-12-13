@@ -134,7 +134,7 @@ The [format specification](../FORMAT.md) records the boundary formulas
 and bitstream. The separate varbound extension supports local and
 value-dependent tolerances. [Multi-range constraints](https://doi.org/10.1109/TPDS.2022.3194695)
 and [reconstruction safeguards](https://gmd.copernicus.org/articles/19/11265/2026/)
-have prior literature. The experiments below use uniform absolute bounds.
+have prior literature. The main grid comparisons use uniform absolute bounds.
 
 ### 2.3. Selecting a layout
 
@@ -324,6 +324,19 @@ counterparts. The fast policy therefore remains optional. The largest
 95th percentile spectral angle for auto was 4.90° at this tolerance.
 A comparison with specialised spectral coding and a test of downstream
 classification remain open.
+
+### 6.5. Local precision for spectral angle
+
+On the same three scenes, we [tested a shared map](../results/spectral_angles.md)
+for a maximum spectral angle of 1° and a per-band absolute limit of 128
+units. Each pixel received at most the RMS of its spectrum times the sine
+of the angle, capped at 128. This bounds the Euclidean perturbation by the
+spectral norm times the same sine. Rounding down to 16 logarithmic levels
+saved 40.3% in aggregate against using the smallest conservative tolerance
+everywhere in each scene. A separate search with seven settings per method
+and explicit verification saved 41.3% on the same scenes. Pavia University
+accounted for most of the reduction and its mean angular error increased.
+These observations concern spectral direction before further processing.
 
 ## 7. Interpretation and limits
 

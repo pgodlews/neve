@@ -72,6 +72,9 @@ sample counts and 95th percentiles. At bound 128 the 95th percentile
 reached 4.90° on Pavia University. A pointwise tolerance alone does
 not prescribe an angular tolerance or downstream classification accuracy.
 
+A [follow-up experiment](spectral_angles.md) derives a shared per-pixel
+map from an explicit maximum angle and tests it on the same three cubes.
+
 ## Where the faster selector failed
 
 The [balanced selector](layout.md) samples two adjacent central planes

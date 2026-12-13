@@ -1,6 +1,7 @@
 """Local precision choices for 2-D scalar fields and 3-D volumes."""
 import itertools
 import math
+import operator
 
 import numpy as np
 
@@ -83,3 +84,59 @@ def surface_bounds(x, *, coarse, fine, threshold=None, spacing=None, neighbours=
         if not 0 <= threshold < np.inf:
             raise ValueError("threshold must be finite and nonnegative")
     return np.where((score > 0) & (score >= threshold), fine, coarse)
+
+
+def _spectral_limits(x, degrees, cap):
+    """Conservative per-band tolerance for every finite, nonzero spectrum."""
+    degrees, cap = float(degrees), float(cap)
+    if not (0 < degrees < 90 and 0 < cap < np.inf):
+        raise ValueError("require an acute angle and positive finite absolute limit")
+    if np.ma.isMaskedArray(x):
+        raise TypeError("missing spectra are unsupported")
+    x = np.asarray(x)
+    if (x.ndim != 3 or not x.size or x.dtype.kind not in "iuf" or x.dtype.itemsize > 8
+            or not np.isfinite(x).all()):
+        raise ValueError("expected a finite (bands, rows, columns) cube")
+    # Scaling by the largest component avoids squaring extreme values.
+    a = x.astype(float, copy=True)
+    np.abs(a, out=a)
+    scale = np.max(a, axis=0)
+    if not (np.isfinite(scale) & (scale > 0)).all():
+        raise ValueError("each spectrum must be finite and nonzero")
+    a /= scale
+    np.square(a, out=a)
+    rms = scale*np.sqrt(np.mean(a, axis=0))
+    limit = np.minimum(cap, rms * (np.sin(np.deg2rad(degrees))*(1.0 - 1e-12)))
+    if not (limit > 0).all():
+        raise ValueError("tolerance underflow")
+    return limit
+
+
+def _palette(limits, levels):
+    """Round down to logarithmically spaced bounds so no limit is relaxed."""
+    levels = operator.index(levels)
+    if not 2 <= levels <= 255:
+        raise ValueError("expected between 2 and 255 levels")
+    low, high = limits.min(), limits.max()
+    if low == high:
+        return limits.copy()
+    table = np.geomspace(low, high, levels)
+    table.sort()
+    return table[np.searchsorted(table, limits, side="right")-1]
+
+
+def spectral_bounds(x, *, degrees, cap, levels=16):
+    """Return a (Y, X) absolute bound map for a (bands, Y, X) cube.
+
+    For each pixel, limit every band to the smaller of cap and the root
+    mean square of its spectrum times sin(degrees). Round down to at most
+    levels distinct values (2 through 255). A nonzero source vector then
+    has spectral angle at most the requested acute angle in exact arithmetic.
+    All spectra must be finite and nonzero. This bound concerns the supplied
+    numeric units, before any subsequent scaling or calibration.
+
+    Pass floating-point x to compress_array with eb=cap and ebmap set
+    to the returned map. Compression can refuse a tolerance that cannot
+    be met with float32 output.
+    """
+    return _palette(_spectral_limits(x, degrees, cap), levels)
