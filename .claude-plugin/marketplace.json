@@ -1,0 +1,20 @@
+{
+  "name": "neve",
+  "owner": {
+    "name": "Piotr Godlewski",
+    "url": "https://github.com/pgodlews"
+  },
+  "metadata": {
+    "description": "Claude plugins for Névé ERA5: past weather and climate since 1979 from Hugging Face."
+  },
+  "plugins": [
+    {
+      "name": "neve-era5",
+      "source": "./plugins/neve-era5",
+      "description": "Hourly 0.25° ERA5 weather and climate since 1979: series, maps, animations, storm tracks and anomalies, with the measured cost of every answer.",
+      "version": "0.5.0",
+      "category": "data",
+      "keywords": ["ERA5", "weather", "climate"]
+    }
+  ]
+}

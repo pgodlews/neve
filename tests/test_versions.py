@@ -49,6 +49,25 @@ def test_neve_mcp_versions_and_manifests_agree():
     assert "pgodlews" in glama["maintainers"]
 
 
+def test_claude_plugin_agrees_with_release():
+    """The Claude plugin pins the released neve, its lock holds that version, and its copy of
+    the skill is the repo's skill (the plugin folder must be self-contained)."""
+    import json
+    neve_v = toml("pyproject.toml")["project"]["version"]
+    plug = ROOT / "plugins/neve-era5"
+    meta = json.loads((plug / ".claude-plugin/plugin.json").read_text())
+    assert meta["version"] == neve_v
+    market = json.loads((ROOT / ".claude-plugin/marketplace.json").read_text())
+    (entry,) = market["plugins"]
+    assert entry["name"] == meta["name"] and entry["version"] == neve_v
+    assert entry["source"] == "./plugins/neve-era5"
+    proj = toml("plugins/neve-era5/pyproject.toml")["project"]
+    assert proj["dependencies"] == [f"neve[mcp]=={neve_v}"]
+    locked = {p["name"]: p["version"] for p in toml("plugins/neve-era5/uv.lock")["package"]}
+    assert locked["neve"] == neve_v
+    assert (plug / "skills/neve-era5/SKILL.md").read_bytes() == (ROOT / "skills/neve-era5/SKILL.md").read_bytes()
+
+
 def test_neve_rs_versions_agree():
     py = toml("rust/neve-py/pyproject.toml")["project"]["version"]
     crates = {c: toml(f"rust/{c}/Cargo.toml")["package"]["version"]
