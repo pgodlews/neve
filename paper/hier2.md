@@ -18,7 +18,9 @@ chose the smaller layout in 63 cases and used 0.46% more bytes in aggregate
 than an exhaustive choice. It used 6.9% fewer bytes in aggregate than
 selecting the smallest valid competitor for each case. A follow-up on
 60 cases from separate windows of the ocean and mixing data found a 14.5%
-aggregate reduction. Removing continuity increased
+aggregate reduction. On four new source families, a frozen evaluation
+including MGARD-X and CliZ v2 found 7.59% savings across 48 cases.
+A fixed joint layout was slightly smaller on that set. Removing continuity increased
 ocean bytes by 22.7% in that follow-up. Removing local roughness from
 the coding model increased mixing bytes by 18.7% with identical
 reconstructions. On four 16-bit imaging fields, hier2 lost all four
@@ -374,7 +376,36 @@ and unlabelled pixels. All angular and absolute limits held. The same
 approach worked with CCSDS streams. The encoder needs the fixed models,
 and the result makes no prediction about agreement for other models.
 
-## 7. Interpretation and limits
+## 7. Independent evaluation under a frozen protocol
+
+We fixed the algorithm, source windows and metrics [before running the
+study](../results/independent_protocol.md). The four new sources were
+NOAA OI surface temperature, NCEP daily air temperature, two WRF examples
+and two 128³ outputs from a driven 3D turbulence simulation. We tested
+absolute limits of 1%, 0.1% and 0.01% of each field's range. The
+[comparison](../results/independent.md) added MGARD-X and CliZ v2.
+Auto won 36 of 48 cases, saving 7.59% in total. On the 20 cases where
+all primary methods passed, it won 14 and saved 8.02%. Additional
+controls reserving a float32 rounding margin for CliZ and SPERR and
+changing the lossless stage in MGARD-X left every minimum unchanged.
+
+The joint layout was smaller in all 48 cases. Auto selected it 47 times,
+using 0.05% more bytes than a fixed stack in total. Balanced selected it
+only 11 times. On a separate spacing experiment with eight atmospheric
+planes, joint coding narrowly won at one-day spacing and lost at every
+larger tested spacing in both windows. At two days the adjacent-plane
+correlations still exceeded 0.96. Raw correlation alone is an unreliable
+guide to the value of joint coding.
+
+At the middle tolerance, auto used 17.1% fewer bytes than default SZ3
+and decoded at 196 versus 1,084 MB/s with a single worker on the M5.
+With four processes decoding separate fields, throughput was 577 versus
+3,006 MB/s. Across the two turbulence snapshots the RMSE of derived
+speed magnitude was higher for auto than for default SZ3 and 3D HPEZ.
+The same maximum component error can lead to different errors in derived
+quantities.
+
+## 8. Interpretation and limits
 
 On the original samples the automatic layout saved 8.5% against always
 using a stack and 1.7% against always using independent planes. Its worst individual selection
@@ -389,7 +420,9 @@ seasons and simulation families, measure variability by independent
 trajectory, and compare with domain-specific compressors on identical
 chunks. The component experiments test which choices help within
 hier2. Testing the same coding model with unrelated predictors would
-clarify whether these benefits transfer. Matched CPU budgets, measurements
-of peak memory and partial reads, and tests of derived quantities such
-as gradients, kinetic energy and
-threshold exceedances, would establish the practical trade-offs.
+clarify whether these benefits transfer. The independent evaluation matched CPU budgets for in-memory
+calls and measured peak process memory, plane reads and speed magnitude
+error. Cold range reads, kinetic energy budgets and threshold exceedances
+remain open. The new families use few windows per source and share
+tolerances on the same values. The 3D turbulence samples are from one
+trajectory.

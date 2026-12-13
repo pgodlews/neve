@@ -13,6 +13,10 @@ The [working paper](../paper/hier2.md) describes the algorithm and research ques
 The [component experiments](hier2_ablation.md) test which parts of hier2
 account for these results and report 60 additional cases.
 
+A [frozen follow-up on four new source families](independent.md)
+adds CliZ and MGARD-X, a plane-spacing experiment, matched CPU budgets,
+memory measurements and derived speed errors.
+
 ## Size and accuracy
 
 | Sample | Smaller than best valid competitor | Total bytes saved | Median saving per case | Smaller layout chosen |
