@@ -18,11 +18,14 @@ class Src:
     date) pairs whose final ERA5 differs from their ERA5T (read as final once
     final_until reaches them). const: one value per day (fast to encode)."""
 
-    def __init__(self, final_until="2100-01-01", era5t_until=None, revised=(), const=False):
+    def __init__(self, final_until="2100-01-01", era5t_until=None, revised=(), const=False, empty=()):
         self.final_until = np.datetime64(final_until)
         self.t5_until = np.datetime64(era5t_until or final_until)
-        self.revised, self.const = set(revised), const
+        self.revised, self.const, self.empty = set(revised), const, set(empty)
         self.calls = 0
+
+    def has_day(self, date):
+        return date not in self.empty
 
     def day(self, var, date, out=None):
         self.calls += 1
@@ -326,7 +329,8 @@ WANT = [("t2m", 0), ("msl", 0)]
 class Run:
     """A refresh setup: published tree, work folder, upstream that the test moves."""
 
-    def __init__(self, tmp_path, revised=()):
+    def __init__(self, tmp_path, revised=(), empty=()):
+        self.empty = set(empty)
         self.pub = refresh.DirPublisher(tmp_path / "hf")
         self.work = tmp_path / "work"
         self.up = era5t.Upstream("2001-01-31", "2001-02-03", "t0")
@@ -339,7 +343,7 @@ class Run:
         return build.build_month(unit, *a, **k)
 
     def refresher(self):
-        src = lambda: Src(self.up.final_until, self.up.era5t_until, self.revised, const=True)
+        src = lambda: Src(self.up.final_until, self.up.era5t_until, self.revised, const=True, empty=self.empty)
         return refresh.Refresher(dict(products=WANT, workers=1, strategy="normal"), self.pub, lambda: self.up,
                                  src, self.work, self.logs.append, self.builder)
 
@@ -471,3 +475,28 @@ def test_refresh_main_lock_dry_run_and_token(tmp_path, monkeypatch):
     (tmp_path / "tok").write_text("hf_secret_value\n")
     assert refresh.read_token(str(tmp_path / "tok")) == "hf_secret_value"
     assert not any("hf_secret_value" in x for x in logs)
+
+
+def test_complete_until_stops_before_an_empty_day():
+    up = era5t.Upstream("2001-01-31", "2001-02-07")
+    assert era5t.complete_until(up, Src(empty={"2001-02-06"}), "2001-02-01") == (up._replace(era5t_until="2001-02-05"), "2001-02-06")
+    assert era5t.complete_until(up, Src(), "2001-02-01") == (up, None)
+    assert era5t.complete_until(up, Src(empty={"2001-02-01"}), "2001-02-01")[0].era5t_until == "2001-01-31"
+    assert era5t.complete_until(up, object(), "2001-02-01") == (up, None)         # no has_day: trusted
+
+
+def test_refresh_publishes_to_the_day_before_an_upstream_hole(tmp_path):
+    r = Run(tmp_path, empty={"2001-02-03"})              # upstream lists 02-03 but it holds nothing
+    code, st = r.run(None)
+    assert code == 0 and not st["ok"] and st["held_back"] == "2001-02-03"
+    assert st["upstream"]["era5t_until"] == "2001-02-03"   # what upstream said, so the next run re-checks
+    assert pack.Pack(str(r.pub.root / "era5t/tier0/t2m/2001/2001-02.e5c")).dates[-1] == "2001-02-02"
+    assert any("holds no values yet" in x for x in r.logs)
+    # same hole next hour: re-checked, nothing rebuilt or committed
+    code, st2 = r.run(st)
+    assert code == 0 and r.builds == ["2001-02.era5t"] and len(r.pub.commits) == 1 and not st2["ok"]
+    # upstream fills the day: the month is rebuilt to 02-03 and the state is ok again
+    r.empty.clear()
+    code, st3 = r.run(st2)
+    assert code == 0 and st3["ok"] and r.builds == ["2001-02.era5t"] * 2
+    assert pack.Pack(str(r.pub.root / "era5t/tier0/t2m/2001/2001-02.e5c")).dates[-1] == "2001-02-03"

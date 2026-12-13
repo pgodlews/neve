@@ -292,3 +292,29 @@ def test_lon_labels_increase_across_greenwich():
         assert np.all(np.diff(v) == 0.25), box
         assert np.array_equal(v % 360, pack.LON[pack.lon_index(box)]), box
     assert np.array_equal(pack.lon_labels(pack.lon_index((0, 360))), pack.LON)
+
+
+def test_lazy_day_reads_only_that_day(root):
+    """A lazy read of one day fetches that day's tile-days, as an eager read does, not the
+    whole month's (chunks are tile x the days holding a requested hour)."""
+    r, _ = root
+    got = []
+    obs = lambda kind, **i: got.append(i["bytes"]) if kind == "read" else None
+    def read_bytes(**kw):
+        got.clear()
+        from neve import dataset as D
+        with D._cache_lock:
+            D._pack_cache.clear()                    # each read opens its month file itself
+        pack.add_observer(obs)
+        try:
+            ds = neve.open_dataset(variables="t2m", root=r, **kw).load()
+        finally:
+            pack.remove_observer(obs)
+        return sum(got), ds
+    day_lazy, a = read_bytes(start="2020-01-02", end="2020-01-02", lazy=True)
+    day_eager, b = read_bytes(start="2020-01-02", end="2020-01-02", lazy=False)
+    month_lazy, c = read_bytes(start="2020-01-01", end="2020-01-31", lazy=True)
+    assert np.array_equal(a["2m_temperature"].values, b["2m_temperature"].values, equal_nan=True)
+    assert np.array_equal(a.time.values, b.time.values)
+    assert np.array_equal(c["2m_temperature"].sel(time=a.time).values, a["2m_temperature"].values, equal_nan=True)
+    assert day_lazy == day_eager < month_lazy

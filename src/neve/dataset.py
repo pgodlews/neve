@@ -27,6 +27,7 @@ is read from the final copy). The `product` coordinate says, per hour, "era5" or
 "era5t"; attrs "era5_time_range" and "era5t_time_range" give the span of each.
 """
 import datetime as dt
+import hashlib
 import os
 import threading
 import time
@@ -243,11 +244,12 @@ class _Source:
                 self._packs[key] = open_pack(self.path(var, tier, month, provisional))
             return self._packs[key]
 
-    def tile_block(self, var, tier, month, t, provisional=False):
-        """Decode tile t for every day of the month: (hours, ty, tx) float32."""
+    def tile_block(self, var, tier, month, t, provisional=False, days=None):
+        """Decode tile t for the given days of the month (indexes; None: every day):
+        (hours, ty, tx) float32. Only those tile-days are fetched."""
         P = self.open(var, tier, month, provisional)  # thread-safe; the Rust backend decodes in parallel
         (y0, y1), (x0, x1) = pack.TILES[t]
-        return P.read_index(None, np.arange(y0, y1), np.arange(x0, x1))
+        return P.read_index(None if days is None else np.asarray(days), np.arange(y0, y1), np.arange(x0, x1))
 
 
 def _months(s, e):
@@ -258,31 +260,42 @@ def _months(s, e):
     return out
 
 
-def _var_array(src, var, tier, months, lazy, prov=None):
-    """(time, 721, 1440) array for one variable over whole months, its time axis and
-    each hour's product ("era5" / "era5t"). prov: {month: True} for months read from the
-    provisional copy."""
+def _var_array(src, var, tier, months, lazy, prov=None, keep=None):
+    """(time, 721, 1440) array for one variable over the months, its time axis and each
+    hour's product ("era5" / "era5t"). prov: {month: True} for months read from the
+    provisional copy. keep: a function of an array of hours -> bool mask; when lazy, only
+    the days holding a kept hour are on the axis and in the chunks (tile x those days), so
+    one day of a month fetches that day's bytes, not the month's. Eager reads (lazy False)
+    return the whole months' axis and read exactly what is selected later (_eager)."""
     prov = prov or {}
     times, blocks, prods = [], [], []
     for month in months:
         pv = bool(prov.get(month))
         P = src.open(var, tier, month, pv)
         H = P.H
-        for d, pr in zip(P.dates, P.products):
-            day = np.datetime64(d, "h")
-            times.extend(day + np.arange(H) * np.timedelta64(24 // H if H else 1, "h"))
-            prods.extend([pr] * H)
-        n = len(P.dates) * H
+        step = np.timedelta64(24 // H if H else 1, "h")
+        days = list(range(len(P.dates)))
+        if lazy and keep is not None:
+            days = [d for d in days if keep(np.datetime64(P.dates[d], "h") + np.arange(H) * step).any()]
+            if not days:
+                continue
+        for d in days:
+            times.extend(np.datetime64(P.dates[d], "h") + np.arange(H) * step)
+            prods.extend([P.products[d]] * H)
+        n = len(days) * H
         if lazy:
             import dask
             import dask.array as da
+            sub = None if len(days) == len(P.dates) else tuple(days)
+            tag = "" if sub is None else "-d" + hashlib.blake2b(repr(sub).encode(), digest_size=6).hexdigest()
             rows = []
             for yi, (y0, y1) in enumerate(pack.YT):
                 row = []
                 for xi, (x0, x1) in enumerate(pack.XT):
                     t = yi * len(pack.XT) + xi
                     d = dask.delayed(src.tile_block, pure=True)(
-                        var, tier, month, t, pv, dask_key_name=f"neve-{var}-{tier}-{month}{'-era5t' if pv else ''}-{t}")
+                        var, tier, month, t, pv, sub,
+                        dask_key_name=f"neve-{var}-{tier}-{month}{'-era5t' if pv else ''}-{t}{tag}")
                     row.append(da.from_delayed(d, (n, y1 - y0, x1 - x0), np.float32))
                 rows.append(row)
             blocks.append(da.block(rows))
@@ -292,7 +305,7 @@ def _var_array(src, var, tier, months, lazy, prov=None):
     prods = np.array(prods, dtype=object)
     if lazy:
         import dask.array as da
-        return da.concatenate(blocks, axis=0), times, prods
+        return (da.concatenate(blocks, axis=0) if blocks else None), times, prods
     return None, times, prods
 
 
@@ -417,11 +430,16 @@ def open_dataset(source="era5", profile="standard", variables=None, start=None, 
     if len(yi) == 0 or len(xi) == 0:
         raise ValueError(f"the box lat={lat} lon={lon} contains no grid points")
 
+    def hour_kept(h):
+        h = np.asarray(h, dtype="datetime64[ns]")
+        k = (h >= np.datetime64(s)) & (h <= np.datetime64(e))
+        return k & np.isin(h, want) if want is not None else k
+
     data_vars, time, product = {}, None, None
     for n in names:
         v = _short(n)
         tier = PROFILES[profile][v]
-        arr, times, prods = _var_array(src, v, tier, months, lazy, prov.get(v))
+        arr, times, prods = _var_array(src, v, tier, months, lazy, prov.get(v), keep=hour_kept)
         keep = (times >= np.datetime64(s)) & (times <= np.datetime64(e))
         if want is not None:
             keep &= np.isin(times, want)

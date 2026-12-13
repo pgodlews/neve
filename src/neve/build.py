@@ -271,6 +271,16 @@ class Source:
         self.final_until = np.datetime64(self.ds.attrs.get("valid_time_stop", "1900-01-01"))
         self.t5_until = np.datetime64(self.ds.attrs.get("valid_time_stop_era5t", "1900-01-01"))
 
+    def has_day(self, date, var="t2m", hours=(0, 12, 23)):
+        """Do these hours of `var` on `date` hold values? ARCO-ERA5 has listed days that
+        were still all missing (see era5t.complete_until). Reads len(hours) chunks."""
+        t = [np.datetime64(f"{date}T{h:02d}") for h in hours]
+        try:
+            a = self.ds[ARCO[var]].sel(time=t).values
+        except KeyError:
+            return False
+        return bool(np.isfinite(a).any(axis=(1, 2)).all())
+
     def day(self, var, date, out=None):
         """One variable-day as (24, 721, 1440) float32. out: an array to fill hour by
         hour instead (e.g. a .npy memmap), so at most one hour is held in RAM."""

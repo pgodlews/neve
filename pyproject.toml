@@ -1,6 +1,6 @@
 [project]
 name = "neve"
-version = "0.3.1"
+version = "0.3.2"
 description = "Névé: error-bounded, pick-and-mix compression of ERA5 weather grids"
 requires-python = ">=3.11"
 readme = "README.md"

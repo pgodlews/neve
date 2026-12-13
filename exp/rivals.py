@@ -78,6 +78,8 @@ def c_neve_codec(name):
 
 
 def c_ebcc(x, eb, var):
+    if not np.isfinite(x).all():                # EBCC aborts the whole process (C exit) on NaN
+        raise ValueError("EBCC does not accept missing values (NaN): not comparable on this field")
     import h5py
     from ebcc.filter_wrapper import EBCC_Filter
     flt = EBCC_Filter(base_cr=100, height=x.shape[1], width=x.shape[2],
@@ -132,17 +134,26 @@ CODECS = dict(ours=c_ours, ebcc=c_ebcc, om=c_om, **{"blosc-lz4": c_blosc, "pcode
 
 
 def metrics(x, y, eb, var):
+    """Errors over the points ERA5 has values for (sea-only fields: sea points). A codec
+    that changes which points are missing fails the case (ValueError): it is reported as
+    not comparable, not scored."""
     xd, yd = x.astype(np.float64), y.astype(np.float64)
-    e = yd - xd
+    m = np.isfinite(xd)
+    if not np.array_equal(m, np.isfinite(yd)):
+        raise ValueError(f"missing-value mask not preserved ({int((m != np.isfinite(yd)).sum())} points differ)")
+    e = (yd - xd)[m]
     a = np.abs(e)
-    gx = np.roll(xd, -1, 2) - xd
-    gy = np.roll(yd, -1, 2) - yd
+    g = m & np.roll(m, -1, 2)                       # east-west pairs with both points present
+    gx = (np.roll(xd, -1, 2) - xd)[g]
+    gy = (np.roll(yd, -1, 2) - yd)[g]
     ge = np.abs(gy - gx)
+    xm, ym = xd[m], yd[m]
     r = dict(max_over_eb=float(a.max() / eb) if eb else float(a.max()), rmse=float(np.sqrt((e ** 2).mean())),
-             bias=float(e.mean()), grad_rmse=float(np.sqrt((ge ** 2).mean())), grad_max=float(ge.max()),
-             neg_share=float((yd < 0).mean()) if var in NONNEG else 0.0,
-             over1_share=float((yd > 1).mean()) if var in UNIT_INTERVAL else 0.0,
-             dry_wet_share=float((yd[xd <= 0] > 0).mean()) if var in NONNEG and (xd <= 0).any() else 0.0)
+             bias=float(e.mean()), grad_rmse=float(np.sqrt((ge ** 2).mean())) if ge.size else 0.0,
+             grad_max=float(ge.max()) if ge.size else 0.0,
+             neg_share=float((ym < 0).mean()) if var in NONNEG else 0.0,
+             over1_share=float((ym > 1).mean()) if var in UNIT_INTERVAL else 0.0,
+             dry_wet_share=float((ym[xm <= 0] > 0).mean()) if var in NONNEG and (xm <= 0).any() else 0.0)
     return r
 
 
@@ -167,14 +178,85 @@ def job(date, var, codecs_):
     return rows
 
 
+SEASONS = ((12, 1, 2), (3, 4, 5), (6, 7, 8), (9, 10, 11))
+ERAS = ((1979, 1989), (1990, 1999), (2000, 2009), (2010, 2019), (2020, 2026))
+
+
+def stratified_sample(share=0.01, seed=2026, last="2026-08-31"):
+    """A fixed random sample of variable-days for the dataset card: every variable x era
+    (ERAS) x season (DJF, MAM, JJA, SON) gets round(share x its days) days, at least one,
+    drawn without replacement with numpy's PCG64(seed). Final ERA5 only (to `last`).
+    Returns [(date, var)] sorted by date, then variable."""
+    import datetime as dt
+    rng = np.random.Generator(np.random.PCG64(seed))
+    days = np.arange(np.datetime64("1979-01-01"), np.datetime64(last) + np.timedelta64(1, "D"))
+    yr = days.astype("datetime64[Y]").astype(int) + 1970
+    mo = days.astype("datetime64[M]").astype(int) % 12 + 1
+    out = []
+    for v in sorted(TIERS):
+        for y0, y1 in ERAS:
+            for s in SEASONS:
+                pool = days[(yr >= y0) & (yr <= y1) & np.isin(mo, s)]
+                k = max(1, round(share * len(pool)))
+                out += [(str(d), v) for d in rng.choice(pool, k, replace=False)]
+    return sorted(out)
+
+
+_WARM = False
+
+
+def pair_job(date, var, codecs_, out):
+    """One variable-day of the sample: fetch, run, write out/<date>_<var>.csv, then drop
+    the raw day (a variable-day is 100 MB; the sample is ~3,100 of them). The first job
+    in a process runs Névé once untimed, so its decode time excludes numba compilation."""
+    global _WARM
+    try:
+        if not _WARM and "ours" in codecs_:
+            c_ours(load(date, var), TIERS[var][0], var)
+            _WARM = True
+        rows = job(date, var, codecs_)
+        f = out / f"{date}_{var}.csv"
+        with open(f.with_suffix(".tmp"), "w", newline="") as fh:
+            w = csv.DictWriter(fh, FIELDS); w.writeheader(); w.writerows(rows)
+        os.replace(f.with_suffix(".tmp"), f)
+        return sum(1 for r in rows if r["error"])
+    finally:
+        (data_dir() / date / f"{var}.npy").unlink(missing_ok=True)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("out"); ap.add_argument("--workers", type=int, default=6)
     ap.add_argument("--codecs", default=",".join(LOSSY + LOSSLESS))
     ap.add_argument("--vars", default=",".join(VARS)); ap.add_argument("--dates", default=",".join(DATES))
+    ap.add_argument("--sample", type=float, help="run the card's stratified sample instead "
+                    "(share of variable-days, e.g. 0.01); resumes, skipping finished CSVs")
+    ap.add_argument("--shard", default="0/1", help="i/k: this machine runs every k-th pair from i")
+    ap.add_argument("--list", action="store_true", help="with --sample: print the pairs and stop")
+    ap.add_argument("--sparse", default="", help="with --sample: CODEC:N,... runs CODEC only on every N-th "
+                    "pair of the whole sample (index %% N == 0), e.g. ebcc:5 (EBCC takes ~80%% of the time)")
     a = ap.parse_args()
     out = pathlib.Path(a.out); out.mkdir(parents=True, exist_ok=True)
     cs = a.codecs.split(",")
+    if a.sample:
+        pairs = stratified_sample(a.sample)
+        i, k = map(int, a.shard.split("/"))
+        if a.list:
+            print(len(pairs), "pairs"); [print(d, v) for d, v in pairs]; return
+        sparse = {c: int(n) for c, n in (x.split(":") for x in a.sparse.split(",") if x)}
+        todo = [(n, p) for n, p in enumerate(pairs) if n % k == i and not (out / f"{p[0]}_{p[1]}.csv").exists()]
+        print(f"{len(pairs)} pairs in the sample, shard {a.shard}: {len(todo)} to do; sparse {sparse or 'none'}", flush=True)
+        import multiprocessing as mp
+        with ProcessPoolExecutor(a.workers, mp_context=mp.get_context("spawn")) as ex:
+            futs = {ex.submit(pair_job, d, v, [c for c in cs if n % sparse.get(c, 1) == 0], out): (d, v)
+                    for n, (d, v) in todo}
+            for f in as_completed(futs):
+                d, v = futs[f]
+                try:
+                    print(d, v, "done", f.result(), "errors", flush=True)
+                except Exception as e:
+                    print(d, v, "FAILED", type(e).__name__, str(e)[:200], flush=True)
+        return
     for d in a.dates.split(","):                        # fetch first, serially (network)
         for v in a.vars.split(","):
             load(d, v)

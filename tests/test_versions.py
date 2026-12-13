@@ -17,7 +17,7 @@ def toml(p):
 
 def test_neve_version():
     v = toml("pyproject.toml")["project"]["version"]
-    assert v == "0.3.1"
+    assert v == "0.3.2"
     try:
         assert md.version("neve") == v
     except md.PackageNotFoundError:

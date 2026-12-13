@@ -3,6 +3,21 @@
 Decoded values of published data never change within a major version; see
 [DESIGN.md](DESIGN.md#dataset-versioning-adopted-2026-12-11).
 
+## neve 0.3.2 (2026-12-13)
+
+### Reading
+- A lazy read (the default with dask) of part of a month fetches only the days that hold a
+  requested hour. Chunks were one tile x the whole month, so one whole-globe day of 2 m
+  temperature downloaded the month's 105.5 MB file instead of 3.4 MB; it now downloads
+  about 5 MB from Hugging Face and is faster (5.6 s to 4.1 s from the UK). Reads with
+  `lazy=False` were already exact.
+
+### Refresh job
+- `neve.refresh` publishes ERA5T only up to the day before the first upstream day that
+  holds no values. ARCO-ERA5 listed ERA5T to 2026-12-07 while 2026-12-06 was still empty
+  in every variable; the job had tried to build it and failed. It now logs a warning,
+  publishes the complete days, and checks again on the next run.
+
 ## neve 0.3.1 (2026-12-13)
 
 Published data are unchanged; this is a reader fix.

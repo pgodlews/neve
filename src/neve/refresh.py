@@ -432,6 +432,19 @@ class Refresher:
                 self.log(f"upstream moved while opening the store ({src_up}): planning again")
                 up = src_up._replace(last_updated=up.last_updated)
                 plan = make_plan(up, want, pubt5)
+        seen, held_back = up, None
+        if plan["promote"] or plan["rebuild"]:
+            done = [((v or {}).get("manifest") or {}).get("provisional", {}).get("last_date") for v in pubt5.values()]
+            done = [d for d in done if d]
+            start = (dt.date.fromisoformat(max(done)) + dt.timedelta(days=1)).isoformat() if done else "1900-01-01"
+            up2, held_back = era5t.complete_until(up, self.source(), start)
+            if held_back:
+                self.log(f"WARNING upstream lists ERA5T to {up.era5t_until} but {held_back} holds no values yet: "
+                         f"publishing to {up2.era5t_until}; checked again next run")
+                up = up2
+                plan = make_plan(up, want, pubt5)
+                for m, n, why in plan["rebuild"]:
+                    self.log(f"{m}: rebuilding provisional days 1-{n} ({why})")
         self._load_status()
         failed = []
         for m in plan["promote"]:
@@ -446,8 +459,8 @@ class Refresher:
                 failed.append(m); self.log(f"ERROR {m}: rebuild failed: {type(e).__name__}: {e}")
         if failed:
             self.log(f"{len(failed)} month(s) failed ({', '.join(failed)}): the next run retries them")
-        new = dict(upstream=up._asdict(), ok=not failed, checked_utc=now(), changed_utc=now(),
-                   failed=failed)
+        new = dict(upstream=seen._asdict(), ok=not failed and not held_back, checked_utc=now(),
+                   changed_utc=now(), failed=failed, held_back=held_back)
         return (1 if failed else 0), new
 
     def _estimate(self, plan, want):

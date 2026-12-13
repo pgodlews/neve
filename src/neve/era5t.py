@@ -55,6 +55,26 @@ def from_source(src):
     return Upstream(_day(str(src.final_until)), _day(str(src.t5_until)), "")
 
 
+def complete_until(up, src, start, log=print):
+    """Upstream with era5t_until moved back to the end of the unbroken run of days that
+    hold values. ARCO-ERA5 has listed ERA5T days that were still empty (2026-12-06, all
+    variables NaN, while valid_time_stop_era5t said 2026-12-07), so every day from `start`
+    ("YYYY-MM-DD", normally the day after the last one published) to era5t_until is
+    probed with src.has_day (a few hours of one variable). A source without has_day is
+    trusted as is. Returns (upstream, first empty day or None)."""
+    has_day = getattr(src, "has_day", None)
+    if has_day is None:
+        return up, None
+    d = dt.date.fromisoformat(max(start, (dt.date.fromisoformat(up.final_until) + dt.timedelta(days=1)).isoformat()))
+    end = dt.date.fromisoformat(up.era5t_until)
+    while d <= end:
+        if not has_day(d.isoformat()):
+            last = (d - dt.timedelta(days=1)).isoformat()
+            return up._replace(era5t_until=max(last, up.final_until)), d.isoformat()
+        d += dt.timedelta(days=1)
+    return up, None
+
+
 def month_end(month):
     y, m = map(int, month[:7].split("-"))
     return f"{month[:7]}-{calendar.monthrange(y, m)[1]:02d}"
