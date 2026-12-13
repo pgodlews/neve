@@ -85,6 +85,8 @@ plane = neve.decompress_array(blob, index=3)
   pair of planes and favours slices within 1% of the sampled stack size.
   The final size can differ by more. The output uses the existing stack
   or slices layout. Both selectors use full trials up to 131,072 values.
+  For [spectral cubes](results/spectra.md) start with the default. Two
+  adjacent bands can underestimate the value of coding the full stack.
 - For 3-D data, `layout="group2"`, `"group4"` and `"group8"` split the
   first axis into independent stacks of that many planes. An indexed read
   decodes one group. These optional formats require an updated array reader.

@@ -32,6 +32,9 @@ RAYLEIGH = ("https://huggingface.co/datasets/polymathic-ai/rayleigh_benard/"
             "data/test/rayleigh_benard_Rayleigh_1e10_Prandtl_1.hdf5")
 IMAGING = "https://gitlab.com/scikit-image/data/-/raw/2cdc5ce89b334d28f06a58c9f0ca21aa6992a5ba/"
 HASHES = {
+    "Indian_pines_corrected.mat": "ec2f8808710919d566f70f0d4aa885aae1ddfd42b734aba71c5e12ca65450939",
+    "SalinasA_corrected.mat": "d75684ed3ab71a1024cee0f9db9061f50a3523a92ff5edfbbb1eed976b9f1721",
+    "PaviaU.mat": "28447fa87f7a5797845e9a189c0da85e23b1d06a4ba7361e5ff44efbf834d2fb",
     "engine.raw.gz": "a9dfb368594d7923eb64692f122c1292cb7d480ab57cc82f077ce2886ad8bab1",
     "bonsai.raw.gz": "a5acf9afbf4a601819078a021c0b6db74754357a798fec1135863eb0b433a441",
     "fuel.raw.gz": "2bba84f5d50300714015e2f58c0e400047ba9a152d87e1909e7974edba073edc",
@@ -196,7 +199,7 @@ def hpez(x, eb, command, slices):
     return total, y
 
 
-def measure(x, eb, name, args):
+def roundtrip(x, eb, name, args):
     layout = ""
     if name in ("jpeg-ls", "quant-zstd", "delta-zstd"):
         n, y = integer_baseline(x, eb, name)
@@ -222,6 +225,11 @@ def measure(x, eb, name, args):
             t2 = time.perf_counter()
             n = sum(map(len, blobs))
         enc, dec = round(t1-t, 7), round(t2-t1, 7)
+    return n, y, layout, enc, dec
+
+
+def measure(x, eb, name, args):
+    n, y, layout, enc, dec = roundtrip(x, eb, name, args)
     if (y.shape != x.shape or not np.array_equal(np.isnan(x), np.isnan(y))
             or not np.array_equal(np.isfinite(x), np.isfinite(y))):
         raise ValueError(f"{name} failed to restore the field")

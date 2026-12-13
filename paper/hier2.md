@@ -1,6 +1,6 @@
 # hier2 for error-bounded compression of scientific grids
 
-*Working draft · 12 December 2026*
+*Working draft · 13 December 2026*
 
 ## Abstract
 
@@ -23,7 +23,9 @@ ocean bytes by 22.7% in that follow-up. Removing local roughness from
 the coding model increased mixing bytes by 18.7% with identical
 reconstructions. On four 16-bit imaging fields, hier2 lost all four
 comparisons at a one-unit error bound and won six of eight at looser
-bounds. All hier2 reconstructions met their bounds. Serial
+bounds. On three imaging spectroscopy scenes it saved 8.5% overall
+against the smallest passing general-purpose controls, with a similar
+dependence on tolerance. All hier2 reconstructions met their bounds. Serial
 decoding was slower than default SZ3. On a 24-field subset, eight
 CPU workers roughly doubled decode throughput with automatic selection
 and increased it 5.3–6.6 times with independent planes.
@@ -303,6 +305,25 @@ in aggregate. An eight-unit network updating once per eight points from
 recent errors was within 1% of stock throughput. These tests changed the
 encoding and decoding rules together. We found no compelling speed benefit
 from either network.
+
+### 6.4. Transfer across spectral bands
+
+A [spectral comparison](../results/spectra.md) kept every supplied band
+of three spatial subsets and applied the imaging tolerances unchanged.
+Auto selected joint coding in all nine cases. Removing continuity from
+both prediction and coding increased bytes by 25.9% overall. Hier2 saved
+28.5% at 16 intensity units and 24.6% at 128 against the smallest passing
+competitor per case. At one unit, lossless JPEG-LS on differences between
+quantised bands beat hier2 on all three scenes. We added this control after
+the first comparison. The aggregate penalty at one unit was 3.6%.
+Plane-wise HPEZ failed at this tolerance on each scene.
+
+At 128 units the balanced policy chose slices for two of the three scenes.
+The resulting streams were 51.4% and 101.5% larger than their joint
+counterparts. The fast policy therefore remains optional. The largest
+95th percentile spectral angle for auto was 4.90° at this tolerance.
+A comparison with specialised spectral coding and a test of downstream
+classification remain open.
 
 ## 7. Interpretation and limits
 

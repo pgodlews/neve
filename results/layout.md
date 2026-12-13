@@ -72,6 +72,10 @@ distinguish the policy from a simple rule based on source. No intermediate
 group beat both extremes on those 192 cases. Each of the 204 cases passed
 its error and missing-value checks under all seven policies.
 
+A subsequent [spectral test](spectra.md) found larger misses on two
+long band sequences. The two-plane preference should be evaluated on
+representative inputs before enabling it for other data families.
+
 ## Reproduction
 
 Use the [timing environment](grid_speed.md#measurement-and-reproduction)
