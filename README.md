@@ -81,6 +81,14 @@ plane = neve.decompress_array(blob, index=3)
   The checksum still reads the entire buffer. The [cross-domain benchmark](results/grids.md)
   measures size and speed including selection costs. On [16-bit imaging
   data](results/imaging.md) integer codecs can be smaller at tight bounds.
+- For parallel reading, try `layout="balanced"`. This compares a wider
+  pair of planes and favours slices within 1% of the sampled stack size.
+  The final size can differ by more. The output uses the existing stack
+  or slices layout. Both selectors use full trials up to 131,072 values.
+- For 3-D data, `layout="group2"`, `"group4"` and `"group8"` split the
+  first axis into independent stacks of that many planes. An indexed read
+  decodes one group. These optional formats require an updated array reader.
+  See [layout results](results/layout.md) for size and read costs.
 - Input can be float16, float32 or float64. Output is float32. NaNs stay
   missing. Unachievable tolerances raise an error. To tighten the bound near
   a threshold, use e.g. `eb=0.1, rules=[(25.9, 26.1, 0.01)]`. A `(Y, X)`
@@ -90,9 +98,9 @@ plane = neve.decompress_array(blob, index=3)
 - The NumPy interface uses the existing encoder and decoder settings. Pass
   `encoder="rust"` to use the optional Rust encoder for float32 input.
   Float64 encoding, rules and maps require the numba implementation.
-- For parallel reads and writes, use `layout="slices"` with the Rust backend.
+- For parallel reads and writes, use slices or groups with the Rust backend.
   Both calls accept a positive integer `threads` (default 1), capped by the
-  CPU count and number of planes. Automatic layout can also use these workers
+  CPU count and number of blobs. Automatic layout can also use these workers
   when it chooses independent planes. Layout trials, stacks, single-plane
   reads and numba calls stay serial. On small grids the extra workers can
   cost more than they save. See the [CPU benchmarks](results/grid_speed.md)
@@ -150,7 +158,7 @@ C-contiguous float32 volumes automatically use a [faster scan](results/volumes.m
 Other arrays and installations without the extension use NumPy.
 The scan runs only when choosing precision.
 
-`layout="smallest"` tries full stack and slice encodings. For mapped data it
+`layout="smallest"` compares full stacks and slices, excluding groups. For mapped data it
 also tries a stack with the tightest limit in each column and a stack with
 the tightest map limit everywhere. It keeps the shortest complete stream,
 at the cost of extra encoding work. The map you supplied may therefore

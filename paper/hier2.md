@@ -236,6 +236,25 @@ and 1.4% on the i9. On 20 separate ocean and mixing windows the M5 gained
 3.0% and the i9 was effectively unchanged. This modest implementation
 gain leaves a substantial serial throughput gap to SZ3.
 
+### 5.1. A layout policy for parallel reads
+
+A [paired study](../results/layout.md) tested a wider sample with the
+same maximum number of values. The optional balanced policy uses two
+adjacent planes up to 192 × 192 and selects slices when their trial size
+is at most 101% of the joint trial. On the original 24 middle-tolerance
+fields it changed three choices and raised eight-worker decode throughput
+from 380 to 900 MB/s on the M5 and from 230 to 502 MB/s on the i9. The
+aggregate size fell by 0.37%. We selected the sample shape after inspecting
+these fields. On 20 further windows the corresponding rates rose from
+476 to 895 and 306 to 519 MB/s, with 3.45% fewer bytes.
+
+The balanced policy put every ocean field in a stack and every simulation
+in slices on these samples. A rule using the data source alone would
+therefore replicate those decisions. This limits the evidence for
+generalisation. A separate test of independent groups of four planes
+on the original regridded ocean fields nearly halved the cost of a
+single-plane read at 6.4% additional storage.
+
 ## 6. Transfer to integer imaging data
 
 We tested the unchanged method on a brain volume, two fluorescence
