@@ -2,7 +2,7 @@
 use super::*;
 use std::{env, fs, io::Write, path::PathBuf, thread};
 
-fn decode(data: &[u8], parallel: bool) -> Vec<f32> {
+pub(super) fn decode(data: &[u8], parallel: bool) -> Vec<f32> {
     if !parallel {
         return read(data);
     }

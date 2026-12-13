@@ -198,7 +198,8 @@ def run(directory, output, writes):
     target = "hier::entropy" if writes else "hier::entropy::benchmark"
     subprocess.run(["cargo", "test", "--manifest-path", str(ROOT/"rust/neve-decode/Cargo.toml"),
                     "--locked", "--release", "--lib", target, "--", "--include-ignored",
-                    "--skip", "hier::entropy::parallel", "--skip", "memory_probe", "--test-threads=1"], check=True, env=env)
+                    "--skip", "hier::entropy::parallel", "--skip", "memory_probe",
+                    "--skip", "write::adaptive", "--test-threads=1"], check=True, env=env)
     merge(results, output)
     if writes:
         measured = results/"writes.csv"

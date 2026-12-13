@@ -233,3 +233,5 @@ fn memory_probe() {
     assert_eq!(y.len(), source.len());
     println!("probe {} {}", bytes, hash::hex(&hash::sha256(&data)));
 }
+
+mod adaptive;

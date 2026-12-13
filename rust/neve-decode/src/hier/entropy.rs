@@ -369,9 +369,9 @@ fn blocks(data: &[u8]) -> impl Iterator<Item = &[u8]> {
     let n = match data[5] {
         0 => 1,
         1 => u16::from_le_bytes([data[6], data[7]]) as usize,
-        code @ (6 | 7) => {
+        code @ (5..=7) => {
             let planes = u16::from_le_bytes([data[6], data[7]]) as usize;
-            let depth = planes.div_ceil(if code == 6 { 4 } else { 8 });
+            let depth = planes.div_ceil(1 << (code - 4));
             planes.div_ceil(depth)
         }
         _ => panic!("unsupported benchmark layout"),
