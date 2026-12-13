@@ -61,6 +61,9 @@ derives the limit from each original spectrum. Across both sample-adaptive
 and hybrid trials, 36 of 84 attempts met the angle target. Every intensity
 limit held.
 
+The [classification test](spectral_labels.md) compares these streams
+with the original spectra using two fixed classifiers.
+
 ## Reproduction
 
 Use the [spectroscopy environment and data](spectra.md#sources-and-reproduction)

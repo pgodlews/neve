@@ -77,6 +77,10 @@ angle from 0.069° to 0.505°. A [specialist comparison](ccsds.md)
 found that capped relative coding also worked well on Pavia, while
 uniform CCSDS limits worked better on Salinas A.
 
+The [classification test](spectral_labels.md) found 838 changed linear
+discriminant predictions for the conservative map and 470 for the
+conservative uniform control on 21,626 labelled pixels.
+
 ## Reproduction
 
 Use the [spectroscopy environment and data](spectra.md#sources-and-reproduction)

@@ -23,6 +23,12 @@ METHODS = tuple("hier2-"+mode for mode in MODES) + INTEGERS + (
     "sz3", "sz3-xyt", "sz3-lr", "sz3-interp", "sz3-2d", "zfp", "sperr", "hpez", "hpez-2d")
 
 
+def center(x):
+    """Align spectra and labels on the central spatial crop."""
+    y0, x0 = (max(0, (n-128)//2) for n in x.shape[:2])
+    return x[y0:y0+128, x0:x0+128]
+
+
 def scenes(cache):
     from scipy.io import loadmat
 
@@ -33,8 +39,7 @@ def scenes(cache):
         if x.shape != shape or x.dtype not in (np.int16, np.uint16):
             raise ValueError("unexpected spectrum array")
         # Preserve every band and take at most the central 128 by 128 pixels.
-        y0, x0 = (max(0, (n-128)//2) for n in shape[:2])
-        block = x[y0:y0+128, x0:x0+128].transpose(2, 0, 1)
+        block = center(x).transpose(2, 0, 1)
         yield field, np.ascontiguousarray(block, dtype=np.float32), x.dtype == np.int16
 
 

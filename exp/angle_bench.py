@@ -9,7 +9,7 @@ from spectral_bench import angles, scenes
 from neve import array, precision, safe
 
 
-def measure(x, limits, degrees, cap, levels, factor):
+def roundtrip(x, limits, degrees, cap, levels, factor):
     # The factor sweep tests relaxed bounds. An actual angle check is
     # essential for every such stream, including the uniform controls.
     if levels == 1:
@@ -32,9 +32,10 @@ def measure(x, limits, degrees, cap, levels, factor):
         raise ValueError("conservative map failed the angular check")
     _, _, [(offset, n)] = array._parse(blob)
     map_bytes = len(safe._unpack(blob[offset:offset+n])[2][3])
-    return dict(levels=levels, factor=factor, min_eb=eb if local is None else local.min(),
-                max_eb=eb, nbytes=len(blob), map_bytes=map_bytes, max_error=max_err.max(),
-                mean_deg=angle.mean(), max_deg=angle.max(), passed=int(passed))
+    result = dict(levels=levels, factor=factor, min_eb=eb if local is None else local.min(),
+                  max_eb=eb, nbytes=len(blob), map_bytes=map_bytes, max_error=max_err.max(),
+                  mean_deg=angle.mean(), max_deg=angle.max(), passed=int(passed))
+    return y, result
 
 
 def run(cache, output):
@@ -48,7 +49,7 @@ def run(cache, output):
                 factors = (1., 1.25, 1.5, 1.75, 2., 2.5, 3.) if levels in (1, 16) else (1.,)
                 for factor in factors:
                     print(field, levels, factor, flush=True)
-                    result = measure(x, limits, degrees, cap, levels, factor)
+                    _, result = roundtrip(x, limits, degrees, cap, levels, factor)
                     row = dict(field=field, degrees=degrees, cap=cap, **result)
                     if writer is None:
                         writer = csv.DictWriter(f, fieldnames=list(row), lineterminator="\n")

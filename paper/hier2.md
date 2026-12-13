@@ -347,6 +347,19 @@ The smallest verified 16-level maps used 791,991 bytes together.
 Choosing between verified uniform and capped relative settings for
 CCSDS per scene used 724,851 bytes. Hier2 won on Pavia University.
 
+### 6.6. Classification sensitivity
+
+A [spatially blocked evaluation](../results/spectral_labels.md) trained
+two classifiers on original spectra and held their parameters fixed
+for the decoded test data. The conservative map reduced pooled linear
+discriminant accuracy from 79.76% to 79.51%. It changed 838 predictions
+out of 21,626, compared with 470 for the conservative uniform bound.
+Indian Pines accounted for 741 of the 838 changes. A nearest-direction
+classifier changed 271 decisions. All 5,319 pixels with an original
+angular margin above 2° retained their nearest direction under the 1°
+constraint, as expected by the triangle inequality. These within-scene
+tests illustrate how aggregate accuracy can conceal disagreements.
+
 ## 7. Interpretation and limits
 
 On the original samples the automatic layout saved 8.5% against always
