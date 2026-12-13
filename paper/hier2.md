@@ -288,17 +288,51 @@ The 36 development cases include the imaging data in section 6.
 On the 48 cases from section 7, rANS improved read throughput by
 23.8% for 2.25% more bytes. The speed ratio ranged from 1.01 at the
 loosest tolerance to 1.56 at the tightest. Only four case medians
-were slower, all at the loosest tolerance. The frozen evaluation and
-all layout comparisons retain the original coder.
+were slower, all at the loosest tolerance. The frozen evaluation
+retains the original coder.
 
 On the same 48 cases we encoded the original float32 values at fixed
 layouts and effective bounds. The timer included a full verification
 decode. At the tightest limit, rANS reduced write time by 18.34% and
 added 2.06% to storage. At the loosest, it increased write time by
-15.52%. Buffering residuals for reverse encoding added 16 bytes of
-temporary storage per value on this machine. These measurements
-support testing rANS for tight bounds, with bounded memory use and
-a second CPU architecture still to be evaluated.
+15.52%. The first prototype buffered a context index and a signed
+residual in 16 bytes per value for reverse encoding.
+
+### 5.3. Compact event storage and cross-platform replication
+
+A [follow-up](../results/entropy_scaling.md) stored the context and
+residual in two bytes, with an escape for full-width residuals. On
+the 48 independent cases the average capacity was 2.021 bytes per
+value including overflow slots, a reduction of 87.37%. The two
+representations produced identical compressed bytes. On a 128³
+turbulence field, median peak process memory for a verified rANS
+write fell from 71.7 to 42.3 MiB on Apple M5 Max, from 67.5 to
+41.1 MiB on Intel Core i9-11900K and from 67.9 to 41.6 MiB on AMD
+Ryzen 7 H 255. On all 122 serial read cases, the rANS throughput
+ratio relative to the range coder was 1.39, 1.41 and 1.44 respectively.
+
+We then crossed the coder with the first-axis partitions described in
+section 7.2. For this experiment the reference was a fixed joint
+stack with one worker. Each rate below aggregates the same 16 fields
+at three absolute tolerances, including thread creation, reconstruction,
+checksums and output assembly.
+
+| Layout | Extra storage | Apple MB/s | Intel MB/s | AMD MB/s |
+|---|---:|---:|---:|---:|
+| Joint range | — | 175.6 | 109.6 | 130.6 |
+| Joint rANS | 2.25% | 219.5 | 137.5 | 168.6 |
+| Four groups, range | 2.79% | 633.6 | 390.5 | 443.5 |
+| Four groups, rANS | 5.64% | 786.1 | 471.1 | 564.2 |
+| Up to eight groups, range | 6.14% | 1,105.6 | 436.8 | 667.7 |
+| Up to eight groups, rANS | 9.90% | 1,450.0 | 541.1 | 826.6 |
+
+With four groups and four workers, rANS improved throughput by
+21–27% over range coding at the same partitioning. At 0.01% of range
+the gain rose to 48–56%. At 1% the corresponding change ranged
+from a 3.3% loss on Intel to a 2.1% gain on Apple. Precision therefore
+matters when choosing the residual coder. These tests use shared
+machines and warm in-memory data. They do not measure cold reads,
+GPU throughput or parallel encoding.
 
 ## 6. Transfer to integer imaging data
 

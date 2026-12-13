@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"exp"))
+import entropy_scaling
 import entropy_trial as entropy
 import independent_summary as study
 
@@ -82,6 +83,23 @@ def residual_coding():
     report("rANS loose-limit change in write time", 100*(rates["loose", "rans"][1]-1), 15.52)
 
 
+def scaling():
+    results = entropy_scaling.reports()
+    _, mem, groups = results["m5"]
+    ratio = mem["rans"]["bytes_per_value"]/mem["wide"]["bytes_per_value"]
+    report("Reduction in event buffer capacity", 100*(1-ratio), 87.37)
+    for level, expected in (("all", 5.64), ("tight", 4.35)):
+        overhead = groups[level, 4, True, "rans"][0]/groups[level, 1, False, "range"][0]-1
+        report(f"Four-group rANS overhead ({level})", 100*overhead, expected)
+    for chip, serial, peak, tight in (("m5", 1.39, 42.3, 5.61), ("i9", 1.41, 41.1, 5.32),
+                                       ("ryzen", 1.44, 41.6, 5.41)):
+        single, mem, groups = results[chip]
+        report(f"{chip} rANS serial throughput ratio", single[1]["speedup"], serial, 2, "x")
+        report(f"{chip} compact verified write peak", mem["rans"]["peak_mib"], peak, 1, " MiB")
+        rate = groups["tight", 4, True, "rans"][1]/groups["tight", 1, False, "range"][1]
+        report(f"{chip} tight four-group rANS / joint range", rate, tight, 2, "x")
+
+
 def secondary():
     controls = defaultdict(list)
     for r in study.read("nyx_relative"):
@@ -106,4 +124,5 @@ if __name__ == "__main__":
     frozen()
     parallel()
     residual_coding()
+    scaling()
     secondary()

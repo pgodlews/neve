@@ -12,6 +12,11 @@ Both alternatives are isolated in a [Rust test module](../rust/neve-decode/src/h
 The installed decoder, default coder, file format and selection rules
 remain unchanged. The trial reader expects trusted benchmark data.
 
+A [follow-up on three CPUs](entropy_scaling.md) reduced the event
+buffer to 2.021 bytes per value on average and directly measured
+rANS with parallel groups. The figures below describe the original
+single-worker prototype.
+
 ## One worker, fixed predictions
 
 | Set | Cases | Range MB/s | rANS MB/s | Speed ratio | Extra bytes | Zstd MB/s | Zstd extra bytes |
@@ -67,9 +72,8 @@ decoder outside the timer. After one warm-up per method we rotated
 the starting method over nine runs per case. Throughput divides total
 uncompressed bytes by the sum of per-case median times in decimal MB/s.
 The [measurements](entropy.csv) contain all 3,294 timed calls and SHA-256
-digests. The Rust harness omits Python and disk I/O. These gains cannot
-be multiplied by the separate [grouping results](split.md) without
-a combined measurement.
+digests. The Rust harness omits Python and disk I/O. The [combined measurement](entropy_scaling.md)
+compares against the same layout with the original coder.
 
 ## Limiting storage growth
 
@@ -120,13 +124,14 @@ runs](entropy_writes.csv), rotating order after one warm-up. Exact
 stream comparisons run outside the timer. These timings cover
 verified writes at fixed settings. Public API timings may differ.
 
-The prototype stores context and signed residual pairs for reverse
-encoding. This uses 16 additional bytes per value on the measured
+The first prototype stored context and signed residual pairs for reverse
+encoding. This used 16 additional bytes per value on the measured
 64-bit host, up to 32 MiB for a 128³ volume, excluding allocator and
 table costs. The range baseline emits bits directly. The size rule
 buffers events for both coders and can build two payloads without
-repeating prediction. Bounding this temporary memory is a prerequisite
-for larger fields.
+repeating prediction. The [compact implementation](entropy_scaling.md#event-storage-and-peak-resident-memory)
+subsequently reduced the largest event allocation to 4.0625 MiB.
+Use revision `71dfa72` for the original write measurements.
 
 ## Reproduction
 
