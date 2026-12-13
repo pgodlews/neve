@@ -95,7 +95,7 @@ fn oversized_shapes_are_refused_before_allocating() {
     assert!(is_format(any(&b), "65535^3").contains("limit"));
     // just over the limit
     let b = e5c1(7, (16385, 128, 128), f64::NEG_INFINITY, f64::INFINITY, [0; 8], [&1f64.to_le_bytes(), b"", b"", b""]);
-    assert!(16385 * 128 * 128 > MAX_VALUES);
+    const { assert!(16385 * 128 * 128 > MAX_VALUES) }
     assert!(is_format(any(&b), "over the limit").contains("limit"));
 }
 

@@ -560,3 +560,7 @@ fn level_pass<const MODE: u8, const PASS: usize, C: Coder>(
         t += ts;
     }
 }
+
+// Research-only residual coders use the same traversal as the standard streams.
+#[cfg(all(test, feature = "zstd-c"))]
+mod entropy;
