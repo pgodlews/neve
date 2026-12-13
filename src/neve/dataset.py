@@ -9,8 +9,8 @@
     ds["2m_temperature"].sel(latitude=52.25, longitude=21.0).plot()
 
 Variables use ARCO-ERA5's long names (short ERA5 names like "t2m" work too); the
-coordinates are `time`, `latitude` (90 to -90) and `longitude` (0 to 359.75), as in
-ARCO-ERA5, so code written for it needs only the opening line changed.
+coordinates are `time`, `latitude` (90 to -90) and `longitude` (0 to 359.75; a box crossing 0 is
+labelled from negative west, e.g. -10 to 10), as in ARCO-ERA5, so code written for it needs only the opening line changed.
 
 Loading is lazy when dask is installed: opening costs one small request per
 variable-month, and data is fetched and decoded only for what is computed, one
@@ -333,7 +333,8 @@ def open_dataset(source="era5", profile="standard", variables=None, start=None, 
     start/end: anything pandas.Timestamp understands; both inclusive, and a date-only
                `end` includes that whole day. Hourly data, 1979-01-01 onwards.
     lat, lon:  optional box, (south, north) and (west, east) in degrees; longitude is
-               0-360 and the box may cross 0 (e.g. lon=(350, 10)).
+               0-360 and the box may cross 0 (e.g. lon=(350, 10) or (-10, 10)); such a
+               box comes back labelled -10 .. 10, so `longitude` always increases.
     times:     optional list of hours to keep instead of every hour from start to end
                (start/end default to the first and last, and clip the list); only the
                months and days that hold one are opened and fetched (eager reads). A day
@@ -458,7 +459,7 @@ def open_dataset(source="era5", profile="standard", variables=None, start=None, 
     is_t5 = product == "era5t"
     ds = xr.Dataset(
         data_vars,
-        coords={"time": time, "latitude": pack.LAT[yi], "longitude": pack.LON[xi],
+        coords={"time": time, "latitude": pack.LAT[yi], "longitude": pack.lon_labels(xi),
                 "product": ("time", product.astype(str))},
         attrs={
             "title": f"Névé ERA5, profile '{profile}'",

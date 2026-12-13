@@ -70,7 +70,11 @@ def test_lazy_is_dask_and_box_crosses_greenwich(root):
                            lat=(49, 61), lon=(350, 2), root=r)
     a = ds["2m_temperature"]
     assert type(a.data).__module__.startswith("dask")
-    assert ds.longitude.values[0] == 350 and ds.longitude.values[-1] == 2
+    assert ds.longitude.values[0] == -10 and ds.longitude.values[-1] == 2
+    assert np.all(np.diff(ds.longitude.values) == 0.25)              # sorted: sel/slice work
+    pt = a.sel(latitude=51.5, longitude=0.1, method="nearest")
+    assert float(pt.longitude) == 0 and pt.sizes["time"] == 4
+    assert ds.sel(longitude=slice(-1, 1)).sizes["longitude"] == 9
     assert ds.latitude.values.max() <= 61 and ds.latitude.values.min() >= 49
     assert a.sizes["time"] == 4                                   # Jan 2 + Feb 1, 2 hours each
     yi = np.flatnonzero((pack.LAT >= 49) & (pack.LAT <= 61)); xi = pack.lon_index((350, 2))
@@ -278,3 +282,13 @@ def test_one_hugging_face_file_system_for_all_threads():
         t = threading.Thread(target=f); t.start(); t.join()
     assert len({id(fs) for fs, _ in got}) == 1
     assert got[0][1] == "datasets/pgodlews/neve-era5/tier3/msl/2005/2005-08.e5c"
+
+
+def test_lon_labels_increase_across_greenwich():
+    for box, first, last in [((350, 10), -10, 10), ((-1, 1), -1, 1), ((0, 1), 0, 1),
+                             ((10, 20), 10, 20), ((-5, -1), 355, 359), ((180, 539.75), -180, 179.75)]:
+        v = pack.lon_labels(pack.lon_index(box))
+        assert (v[0], v[-1]) == (first, last), box
+        assert np.all(np.diff(v) == 0.25), box
+        assert np.array_equal(v % 360, pack.LON[pack.lon_index(box)]), box
+    assert np.array_equal(pack.lon_labels(pack.lon_index((0, 360))), pack.LON)

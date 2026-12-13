@@ -3,7 +3,17 @@
 Decoded values of published data never change within a major version; see
 [DESIGN.md](DESIGN.md#dataset-versioning-adopted-2026-12-11).
 
-## neve 0.3.0, neve-rs 0.2.0 (unreleased)
+## neve 0.3.1 (2026-12-13)
+
+Published data are unchanged; this is a reader fix.
+
+### Reading
+- A box crossing 0 degrees longitude (e.g. `lon=(350, 10)` or `(-1, 1)`) now comes back
+  with `longitude` labelled from negative west (-10 .. 10) instead of 350 .. 359.75, 0 .. 10.
+  The axis is sorted, so `sel(..., method="nearest")` and slicing work on it; the values
+  were already correct. Boxes that do not cross 0 keep 0 .. 359.75.
+
+## neve 0.3.0, neve-rs 0.2.0
 
 Published data are unchanged: every pack and manifest written by this version for the
 main pass is byte-identical to the published ones.

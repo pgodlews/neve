@@ -168,6 +168,18 @@ def lon_index(lon):
     return idx[np.argsort((LON[idx] - lo) % 360, kind="stable")]
 
 
+def lon_labels(idx):
+    """Longitude labels for columns from lon_index, increasing along the box: when the
+    box crosses 0, the part west of it is labelled negative (lon=(350, 10) gives -10 .. 10),
+    so the axis stays sorted for xarray's sel/slice. Other boxes keep 0 .. 359.75."""
+    v = LON[np.asarray(idx)].astype(np.float64)
+    if len(v) > 1:
+        cut = np.flatnonzero(np.diff(v) < 0)
+        if len(cut):
+            v[:cut[0] + 1] -= 360
+    return v
+
+
 PRODUCTS = ("era5", "era5t")
 
 
