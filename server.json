@@ -1,0 +1,74 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.pgodlews/neve-mcp",
+  "title": "Névé ERA5",
+  "description": "Query, map, and animate hourly 0.25° global ERA5 weather (1979+) from Hugging Face.",
+  "version": "0.5.0",
+  "websiteUrl": "https://github.com/pgodlews/neve",
+  "repository": {
+    "url": "https://github.com/pgodlews/neve",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "pypi",
+      "registryBaseUrl": "https://pypi.org",
+      "identifier": "neve-mcp",
+      "version": "0.5.0",
+      "runtimeHint": "uvx",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "HF_TOKEN",
+          "description": "Optional Hugging Face token for higher rate limits on dataset reads.",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "NEVE_MCP_OUT",
+          "description": "Directory where generated PNG maps/charts, GIF/MP4 animations, and CSVs are saved (default: ~/.cache/neve-mcp/out).",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "NEVE_MCP_CACHE",
+          "description": "Directory for cached reference-year climatologies (default: ~/.cache/neve-mcp).",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "NEVE_ROOT",
+          "description": "Optional local Névé dataset directory (or fsspec URL) to read instead of Hugging Face.",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "NEVE_MCP_MAX_TILE_DAYS",
+          "description": "Pre-read cap on tile-days per tool call (default: 50000).",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "NEVE_MCP_MAX_MB",
+          "description": "Pre-read cap on estimated download size in MB per tool call (default: 1000).",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "NEVE_MCP_MAX_MEMORY_MB",
+          "description": "Pre-read cap on estimated memory usage in MB per tool call (default: 1024).",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "NEVE_MCP_MAX_FRAMES",
+          "description": "Maximum number of frames allowed in animate (default: 500).",
+          "isRequired": false,
+          "isSecret": false
+        }
+      ]
+    }
+  ]
+}

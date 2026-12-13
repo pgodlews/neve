@@ -3,7 +3,23 @@
 Decoded values of published data never change within a major version; see
 [DESIGN.md](DESIGN.md#dataset-versioning-adopted-2026-12-11).
 
-## Unreleased
+## neve 0.5.0, neve-mcp 0.5.0 (2026-12-13)
+
+Published data are unchanged.
+
+### MCP server (`neve-mcp`)
+- `region_series`: area-weighted mean, minimum and maximum of a bounding box over time,
+  with chart and CSV, without drawing an animation.
+- `field_map` takes `end` and `reduce` (`mean`, `min`, `max`): one map of a period,
+  showing the mean, minimum or maximum at each grid point.
+- Expected refusals (`ValueError`, timeouts, cancellation) return as MCP `ToolError`
+  messages so the model sees why a request was refused instead of a generic tool failure.
+- Animation 6-frame filmstrips always keep the frames containing the global minimum and
+  maximum.
+- Catalog readiness: standalone `neve-mcp` PyPI wrapper package (`packages/neve-mcp/`,
+  runnable with `uvx neve-mcp`), `server.json`, `glama.json`, `Dockerfile`, complete MCP
+  `server_info` metadata and `ToolAnnotations`, typed JSON Schema enums and parameter
+  descriptions, UTF-8 CSV output, and `--version` / `--help` CLI flags.
 
 ### Benchmark and documentation (from an external audit)
 - `exp/rivals.py` never gave SZ3, ZFP and SPERR their missing-value mask back (they fill
@@ -103,12 +119,6 @@ main pass is byte-identical to the published ones.
   from the dataset, with cost estimates and limits before any download, area-weighted
   box means, whole-circle and dateline boxes, and availability read from the dataset.
   The skill is in `skills/neve-era5/`.
-- `region_series`: the area-weighted mean and the extremes of a box over time, without
-  drawing an animation. A refused call returns the reason (what is not published, how to
-  narrow the request) instead of a generic tool failure. The animation strip keeps the
-  frame of the minimum and of the maximum.
-- `field_map` takes `end` and `reduce` (`mean`, `min`, `max`): one map of a period,
-  the mean or the lowest or highest value at each grid point.
 
 ### Building
 - Planner and combined passes: products are (variable, tier, format); `dispatch plan`

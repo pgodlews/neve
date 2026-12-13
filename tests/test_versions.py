@@ -17,11 +17,36 @@ def toml(p):
 
 def test_neve_version():
     v = toml("pyproject.toml")["project"]["version"]
-    assert v == "0.4.0"
+    assert v == "0.5.0"
     try:
         assert md.version("neve") == v
     except md.PackageNotFoundError:
         pytest.skip("neve is not installed (running from a source tree)")
+
+
+def test_neve_mcp_versions_and_manifests_agree():
+    import json
+    neve_v = toml("pyproject.toml")["project"]["version"]
+    mcp_proj = toml("packages/neve-mcp/pyproject.toml")["project"]
+    mcp_v = mcp_proj["version"]
+    assert mcp_v == neve_v
+    init_text = (ROOT / "packages/neve-mcp/src/neve_mcp/__init__.py").read_text()
+    assert f'__version__ = "{mcp_v}"' in init_text
+    # neve-mcp must require a neve[mcp] range that admits this neve version
+    (req,) = [d for d in mcp_proj["dependencies"] if d.startswith("neve[mcp]")]
+    a, b, c, d, e = map(int, re.fullmatch(r"neve\[mcp\]>=(\d+)\.(\d+)\.(\d+),<(\d+)\.(\d+)", req).groups())
+    nv = tuple(int(x) for x in neve_v.split("."))
+    assert (a, b, c) <= nv < (d, e, 0), (req, nv)
+    # server.json and the PyPI README's mcp-name tag must match
+    srv = json.loads((ROOT / "server.json").read_text())
+    assert srv["version"] == mcp_v
+    assert len(srv["description"]) <= 100
+    (pkg,) = srv["packages"]
+    assert pkg["registryType"] == "pypi" and pkg["identifier"] == "neve-mcp" and pkg["version"] == mcp_v
+    mcp_readme = (ROOT / "packages/neve-mcp/README.md").read_text()
+    assert f"mcp-name: {srv['name']}" in mcp_readme
+    glama = json.loads((ROOT / "glama.json").read_text())
+    assert "pgodlews" in glama["maintainers"]
 
 
 def test_neve_rs_versions_agree():

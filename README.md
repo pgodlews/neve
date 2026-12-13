@@ -35,7 +35,7 @@ pip install "neve[fast]"    # adds the Rust decoder: same values, multi-threaded
 pip install "neve[encode]"  # also the encoder, benchmarks and production tools
 ```
 
-On PyPI: [`neve`](https://pypi.org/project/neve/) and [`neve-rs`](https://pypi.org/project/neve-rs/).
+On PyPI: [`neve`](https://pypi.org/project/neve/), [`neve-rs`](https://pypi.org/project/neve-rs/) and [`neve-mcp`](https://pypi.org/project/neve-mcp/).
 Python 3.11 to 3.14. On Intel Macs `neve` installs `neve-rs` instead of numba (numba has
 no Intel macOS wheels after 0.62.1); `pip install "neve[reference]"` adds numba where it
 still installs. Free-threaded CPython builds are not supported by `neve-rs`.
@@ -102,8 +102,9 @@ a region, maps, animations, storm tracks, climatologies and anomalies. Every res
 bytes and requests to Hugging Face, wall time and decode time.
 
 ```bash
-pip install "neve[mcp]"                        # includes the Rust decoder
-claude mcp add neve-era5 -- uvx --from "neve[mcp]" neve-mcp      # Claude Code
+uvx neve-mcp                                   # run directly (includes the Rust decoder)
+pip install neve-mcp                           # or: pip install "neve[mcp]"
+claude mcp add neve-mcp -- uvx neve-mcp        # Claude Code
 ```
 
 or in a project's `.mcp.json` (Claude Code) or `claude_desktop_config.json`:
@@ -111,9 +112,9 @@ or in a project's `.mcp.json` (Claude Code) or `claude_desktop_config.json`:
 ```json
 {
   "mcpServers": {
-    "neve-era5": {
+    "neve-mcp": {
       "command": "uvx",
-      "args": ["--from", "neve[mcp]", "neve-mcp"],
+      "args": ["neve-mcp"],
       "env": {"NEVE_MCP_OUT": "/path/for/pictures"}
     }
   }
@@ -249,6 +250,7 @@ finished:
 | `src/neve/backend.py` | Chooses the decoder (Rust when installed, else numba) and the encoder (numba unless `NEVE_ENCODER=rust`). |
 | `src/neve/rust_encode.py` | The Rust encoder behind the Python encoder's calls; byte-identical blobs. |
 | `src/neve/mcp/` | The MCP server `neve-mcp`: tools, cost meter, pictures (`neve[mcp]`). |
+| `packages/neve-mcp/` | Standalone `neve-mcp` PyPI wrapper package (`uvx neve-mcp`); `server.json` and `glama.json` are at the repo root. |
 | `src/neve/era5t.py`, `refresh.py` | Provisional ERA5T: upstream's dates, and the hourly job that keeps `era5t/` current and promotes months to final (`cloud/neve-refresh.*`). |
 | `skills/neve-era5/` | Agent skill for the MCP tools; `examples/` has measured example runs. |
 | `rust/neve-decode` | Independent Rust decoder, bit-exact with Python (see its README). |

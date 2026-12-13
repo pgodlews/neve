@@ -1,0 +1,38 @@
+[project]
+name = "neve-mcp"
+version = "0.5.0"
+description = "MCP server for hourly 0.25° global ERA5 weather and climate reanalysis (1979 onward) from Névé on Hugging Face"
+requires-python = ">=3.11"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Piotr Godlewski" }]
+keywords = ["MCP", "model-context-protocol", "ERA5", "weather", "climate", "reanalysis", "neve"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Topic :: Scientific/Engineering :: Atmospheric Science",
+  "Intended Audience :: Science/Research",
+  "Intended Audience :: Developers",
+]
+dependencies = [
+  "neve[mcp]>=0.5.0,<0.6",
+]
+
+[project.scripts]
+neve-mcp = "neve.mcp.server:main"
+
+[project.urls]
+Source = "https://github.com/pgodlews/neve"
+Dataset = "https://huggingface.co/datasets/pgodlews/neve-era5"
+"Python package" = "https://pypi.org/project/neve/"
+Map = "https://pgodlews.github.io/neve/map/"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/neve_mcp"]
+
+[tool.hatch.build.targets.sdist]
+include = ["/src/neve_mcp", "/README.md", "/LICENSE", "/pyproject.toml"]
