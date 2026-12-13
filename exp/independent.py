@@ -195,11 +195,21 @@ def guarded_bound(x, eb):
     return limit
 
 
-def trials(cache, args):
+def roundtrip(x, eb, method, args, family):
+    if method == "cliz":
+        return cliz(x, eb, args.cliz, family in ("ncep", "oisst"))
+    if method == "mgard-huffman":
+        return mgard(x, eb, args.mgard, "huffman")
+    if method == "mgard":
+        return mgard(x, eb, args.mgard)
+    return grid.roundtrip(x, eb, method, args)
+
+
+def trials(cache, args, inputs=None):
     # Accumulate squared speeds per vector, tolerance and method. Only
     # report a derived error after all three components passed.
     speeds = {}
-    for family, sample, field, x in fields(cache):
+    for family, sample, field, x in (fields(cache) if inputs is None else inputs):
         if args.family and family != args.family:
             continue
         key = family, sample, field
@@ -227,14 +237,7 @@ def trials(cache, args):
                 if args.guard:
                     row.update(codec=method+"-guard", internal_bound=requested)
                 try:
-                    if method == "cliz":
-                        n, y, layout, _, _ = cliz(x, requested, args.cliz, family in ("ncep", "oisst"))
-                    elif method == "mgard-huffman":
-                        n, y, layout, _, _ = mgard(x, eb, args.mgard, "huffman")
-                    elif method == "mgard":
-                        n, y, layout, _, _ = mgard(x, eb, args.mgard)
-                    else:
-                        n, y, layout, _, _ = grid.roundtrip(x, requested, method, args)
+                    n, y, layout, _, _ = roundtrip(x, requested, method, args, family)
                     row.update(nbytes=n, layout=layout)
                     row.update(metrics(x, y, eb))
                     if not row["passed"]:

@@ -405,6 +405,23 @@ speed magnitude was higher for auto than for default SZ3 and 3D HPEZ.
 The same maximum component error can lead to different errors in derived
 quantities.
 
+### 7.1. Secondary volumes and relative limits
+
+A [separately specified extension](../results/transfer.md) covered two
+ROMS salinity volumes, two processed F3 seismic crops and two fields
+from a Nyx simulation slab. Auto saved 32.07% on ROMS and 7.97% on F3
+against the best passing control per case. Both snapshots or crops
+within each family share a source.
+
+On Nyx, even an absolute limit of 0.01% of the baryon density range
+exceeded the median density. Although auto met that bound, more than
+half the reconstructed values were zero or negative. A subsequent
+diagnostic applied the same logarithmic transform to every method on
+the positive density and temperature fields. We checked pointwise
+relative limits of 1%, 0.1% and 0.01% after exponentiation and float32
+conversion. Auto saved 5.36% in total over the six comparisons. The
+choice of error metric was critical to the usefulness of the result.
+
 ## 8. Interpretation and limits
 
 On the original samples the automatic layout saved 8.5% against always

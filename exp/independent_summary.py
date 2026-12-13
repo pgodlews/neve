@@ -12,9 +12,9 @@ def read(name):
         return list(csv.DictReader(f))
 
 
-def collect():
+def collect(names=("independent", "independent_cliz", "independent_guard", "mgard_huffman")):
     groups = defaultdict(dict)
-    for name in ("independent", "independent_cliz", "independent_guard", "mgard_huffman"):
+    for name in names:
         for row in read(name):
             key = tuple(row[k] for k in ("family", "sample", "field", "fraction"))
             g = groups[key]
@@ -64,6 +64,18 @@ def performance():
         yield (*key, med("stored_bytes"), med("indexed"), med("raw_bytes")*1e3/med("write_ns"),
                med("raw_bytes")*1e3/med("read_ns"), med("plane_ns")/1e6,
                med("max_worker_rss")/2**20, med("sum_worker_peaks")/2**20)
+
+
+def transfer_summary():
+    groups = collect(("transfer",))
+    for family in ("roms", "nyx", "f3"):
+        g = {k: v for k, v in groups.items() if k[0] == family}
+        print(family, compare(g), "extra controls", compare(g, extra=True)["saved"])
+    print("all pass", compare({k: g for k, g in groups.items() if complete(g)}))
+    relative = defaultdict(dict)
+    for row in read("nyx_relative"):
+        relative[row["field"], row["relative_limit"]][row["codec"]] = row
+    print("Nyx relative", compare(relative))
 
 
 def main():

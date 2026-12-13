@@ -93,3 +93,59 @@ def test_matched_budgets():
         for r in g:
             assert all(int(r[t+"_ns"]) > 0 for t in ("write", "read", "plane"))
             assert 0 < int(r["max_worker_rss"]) <= int(r["sum_worker_peaks"])
+
+
+def test_transfer_records():
+    b = bench()
+    import transfer
+    assert set(transfer.HASHES) == {name for name, _, _ in transfer.ranges()}
+    cases = summary.collect(("transfer",))
+    assert Counter(k[0] for k in cases) == {"roms": 6, "nyx": 6, "f3": 6}
+    for (family, _, _, _), g in cases.items():
+        assert set(g) == set(b.METHODS) | {"cliz", "mgard-huffman", "cliz-guard", "sperr-guard"}
+        assert len({(r["source_sha256"], r["shape"], r["bound"]) for r in g.values()}) == 1
+        for name, row in g.items():
+            assert (row["passed"] == "1") == (not row["failure"])
+            if name.startswith("hier2-"):
+                assert row["passed"] == "1"
+            if row["passed"] == "1":
+                assert float(row["worst_ratio"]) <= 1
+            count = np.prod([int(s) for s in row["shape"].split("x")])
+            assert (int(row["valid"]) < count) == (family == "roms")
+            assert float(row["conversion_max"]) < float(row["bound"])
+
+
+def test_log_transform():
+    bench()
+    import transfer
+    x = np.geomspace(.08, 850000., 1000).astype("f")
+    v, reserve = transfer.log_input(x)
+    assert np.max(np.abs(v-np.log(x.astype(float)))) == reserve
+    for tol in (1e-2, 1e-3, 1e-4):
+        bound = np.log1p(tol)-reserve-np.finfo("f").eps
+        for sign in (-1, 1):
+            y = np.exp(v.astype(float)+sign*bound).astype("f")
+            assert np.all(np.abs(y.astype(float)-x)/x <= tol)
+    with pytest.raises(ValueError):
+        transfer.log_input(np.array([0., 1.]))
+
+
+def test_nyx_diagnostics():
+    b = bench()
+    initial = summary.collect(("transfer",))
+    density = summary.read("nyx_density")
+    assert len(density) == 12
+    for r in density:
+        case = initial["nyx", "248", "baryon_density", r["fraction"]][r["codec"]]
+        assert r["nbytes"] == case["nbytes"]
+        assert 0 <= int(r["negative"])+int(r["zero"]) <= int(r["over_ten_percent"]) <= int(r["count"])
+    rows = summary.read("nyx_relative")
+    assert len(rows) == 90
+    for field in ("baryon_density", "temperature"):
+        for tol in b.FRACTIONS:
+            g = {r["codec"]: r for r in rows if r["field"] == field and float(r["relative_limit"]) == tol}
+            assert set(g) == set(b.METHODS) | {"cliz"}
+            assert g["hier2-auto"]["passed"] == "1"
+            for r in g.values():
+                if r["passed"] == "1":
+                    assert float(r["max_relative"]) <= tol and int(r["nonpositive"]) == 0

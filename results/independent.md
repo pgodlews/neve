@@ -147,6 +147,15 @@ streams were already separated in memory. Névé verifies the entire
 array checksum even for a single plane. These timings exclude physical
 range requests and do not measure cold storage latency.
 
+## Additional volumes and repeat checks
+
+A [separate extension](transfer.md) covers 3D ocean salinity, seismic
+amplitudes and cosmology, including failures of range-based tolerances
+to preserve positive density. It leaves the 48 primary cases unchanged.
+Repeating NCEP and F3 measurements revealed small size differences in
+plane-wise HPEZ, up to 35 bytes. The recorded error metrics and winners
+were unchanged.
+
 ## Reproduction
 
 See [build and run instructions](independent_reproduction.md). Run
