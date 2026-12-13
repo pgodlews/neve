@@ -177,3 +177,46 @@ def test_layout_records():
             request = a["requested"]
             expected = case[request] if request in ("auto", "balanced") else request
             assert a["layout"] == expected
+
+
+def test_split_records():
+    import csv
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]/"results"
+    with (root/"split.csv").open() as f:
+        rows = list(csv.DictReader(f))
+    with (root/"rc_select.csv").open() as f:
+        frozen = {r["stream_sha256"] for r in csv.DictReader(f)
+                  if r["source"] in ("oisst", "ncep", "wrf", "athena")}
+    assert len(rows) == 200 and len(frozen) == 16
+    assert frozen <= {r["stream_sha256"] for r in rows if r["layout"] == "auto"}
+    for a, b in zip(rows[::2], rows[1::2]):
+        assert a["threads"] == "1" and int(b["threads"]) > 1
+        assert a["stream_sha256"] == b["stream_sha256"]
+        assert 0 <= float(a["max_error"]) <= float(a["bound"])
+        if a["layout"].startswith("split"):
+            assert int(a["blobs"]) <= int(b["threads"])
+
+
+def test_portability_manifest():
+    import csv
+    from pathlib import Path
+
+    def read(stem):
+        with (Path(__file__).resolve().parents[1]/"results"/(stem+".csv")).open() as f:
+            return list(csv.DictReader(f))
+
+    expected = [r for r in read("split") if r["threads"] == "1"] + read("relative")
+    rows = read("array_portability")
+    assert len(rows) == len(expected) == 114
+    for row, source in zip(rows, expected, strict=True):
+        for key in ("source", "sample", "field", "stream_sha256"):
+            assert row[key] == source[key]
+        assert row["mode"] == source.get("rtol", source["layout"])
+        assert len(bytes.fromhex(row["decoded_sha256"])) == 32
+    baseline = {r["stream_sha256"]: r["decoded_sha256"] for r in read("rc_select")}
+    matched = [r for r in rows if r["stream_sha256"] in baseline]
+    # One WRF auto trial also occurs as a forced slices stream.
+    assert len({r["stream_sha256"] for r in matched}) == 16
+    assert all(r["decoded_sha256"] == baseline[r["stream_sha256"]] for r in matched)

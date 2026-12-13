@@ -48,8 +48,9 @@ and NumPy for the transforms. It performs an additional decode when
 encoding to verify the final values. Very tight bounds, subnormals
 and extreme inputs can be rejected. Platform differences in the
 inverse transform that change the final float32 bytes will cause a
-digest failure. Cross-platform compatibility of this experimental
-envelope remains to be tested.
+digest failure. A [cross-platform verification](array_portability.md)
+matched all 14 streams on arm64 macOS and x86-64 Linux with NumPy
+2.5.5. Other library versions may differ.
 
 ## Reproduction
 
