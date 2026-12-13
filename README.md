@@ -1,6 +1,7 @@
 # neve
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25108407.svg)](https://doi.org/10.5281/zenodo.25108407)
+[![Dataset DOI](https://img.shields.io/badge/dataset%20DOI-10.57967%2Fhf%2F12409-blue)](https://doi.org/10.57967/hf/12409)
 
 Névé is a library for error-bounded compression of scientific grids and a
 dataset of ERA5 weather fields. Its main algorithm, **hier2**, predicts values
@@ -372,4 +373,6 @@ Cite the software through its Zenodo DOI,
 [10.5281/zenodo.25108407](https://doi.org/10.5281/zenodo.25108407), which always
 resolves to the latest version (each release also has its own DOI on Zenodo).
 `CITATION.cff` has the full entry; GitHub shows it under "Cite this repository".
-If you use the Névé ERA5 dataset, please also cite ERA5 (Hersbach et al., 2020).
+Cite the Névé ERA5 dataset through its DOI,
+[10.57967/hf/12409](https://doi.org/10.57967/hf/12409) (version 1 on Hugging Face), and
+please also cite ERA5 (Hersbach et al., 2020).

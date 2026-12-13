@@ -49,8 +49,8 @@ further from ERA5 than it says.
   variables and climatology on 9. Ready-to-run notebooks are listed under "Training".
 - **See it first:** the [map](https://pgodlews.github.io/neve/map/) shows any published day,
   decoded in your browser straight from this repository.
-- **Software DOI:** [10.5281/zenodo.25108407](https://doi.org/10.5281/zenodo.25108407). The
-  dataset's own DOI will be added here.
+- **Dataset DOI:** [10.57967/hf/12409](https://doi.org/10.57967/hf/12409) (version 1).
+  **Software DOI:** [10.5281/zenodo.25108407](https://doi.org/10.5281/zenodo.25108407).
 
 ## What is in it
 
@@ -375,7 +375,7 @@ underlying ERA5 values remain Copernicus data, attributed below.
 If you use this dataset, please credit it as:
 
 > Godlewski, P. (2026). Névé ERA5: hourly global surface weather, 1979-present,
-> error-bounded. https://huggingface.co/datasets/pgodlews/neve-era5
+> error-bounded (version 1). Hugging Face. https://doi.org/10.57967/hf/12409
 
 Contains modified Copernicus Climate Change Service information (1979-2026). Neither the
 European Commission nor ECMWF is responsible for any use that may be made of the

@@ -1,5 +1,5 @@
 cff-version: 1.2.0
-message: "If you use this software, please cite it as below. If you use the Névé ERA5 dataset, please also cite ERA5 (Hersbach et al., 2020)."
+message: "If you use this software, please cite it as below. If you use the Névé ERA5 dataset, please cite it (doi:10.57967/hf/12409) and ERA5 (Hersbach et al., 2020)."
 title: "Névé: error-bounded, pick-and-mix compression of ERA5 weather grids"
 type: software
 authors:
@@ -60,4 +60,7 @@ references:
       - family-names: Godlewski
         given-names: Piotr
     url: "https://huggingface.co/datasets/pgodlews/neve-era5"
+    doi: "10.57967/hf/12409"
+    publisher:
+      name: "Hugging Face"
     year: 2026
