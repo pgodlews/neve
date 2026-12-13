@@ -1,6 +1,6 @@
 """Névé array interface to hier2 for 2-D and 3-D scientific grids.
 
-NVA1 is a small envelope around E5C1 blobs. See FORMAT.md.
+NVA1 wraps E5C1 blobs. NVR1 adds pointwise relative limits. See FORMAT.md.
 """
 import math
 import operator
@@ -11,7 +11,7 @@ import zlib
 import numpy as np
 
 from . import backend as engines
-from . import safe
+from . import _relative, safe
 
 _HEADER = struct.Struct("<4sBB3H")  # magic, rank, layout, T, Y, X
 _U32 = struct.Struct("<I")
@@ -76,8 +76,12 @@ def _parse(data):
 
 def array_info(data):
     """Return original shape, chosen layout and number of independently coded blobs."""
+    extra = {}
+    if data[:4] == _relative.MAGIC:
+        data, params, _ = _relative.unwrap(data)
+        extra["rtol"] = params[1]
     shape, layout, spans = _parse(data)
-    return dict(shape=shape, layout=layout, blobs=len(spans))
+    return dict(shape=shape, layout=layout, blobs=len(spans), **extra)
 
 
 def _threads(threads):
@@ -171,14 +175,20 @@ def _choose(x, encode, options, *, balanced=False):
     return layout, trials[layout] if sample is x else None
 
 
-def compress_array(x, eb, *, layout="auto", rules=(), ebmap=None, lo=-np.inf, hi=np.inf,
+def compress_array(x, eb=None, *, rtol=None, layout="auto", rules=(), ebmap=None, lo=-np.inf, hi=np.inf,
                    encoder=None, threads=1):
     """Compress a floating-point (Y, X) or (T, Y, X) array to bytes.
 
-    eb is the maximum absolute error for each finite input value. Rules are
-    (lower, upper, tighter_bound) intervals on original values. ebmap is a
-    shared (Y, X) map or a full (T, Y, X) array of local tolerances. The
-    tightest applicable bound wins. NaNs mark missing values. The first
+    Supply either eb (absolute error) or rtol (pointwise relative error).
+    With 0 < rtol < 1, each finite value has |error| <= rtol * abs(value).
+    Zeros stay zero and NaNs stay missing. Infinities, absolute bounds,
+    rules and maps are unsupported in this mode. The encoder verifies
+    the final float32 reconstruction and refuses unattainable precision.
+
+    With eb, rules are (lower, upper, tighter_bound) intervals on
+    original values. ebmap is a shared (Y, X) map or a full (T, Y, X)
+    array of local tolerances. The tightest applicable bound wins.
+    NaNs mark missing values. The first
     axis can be time, depth or another ordered dimension. Use layout='stack' to
     predict across it, 'slices' to code planes independently, or 'auto' to
     compare trial sizes. 'balanced' prefers slices within 1% of the stack
@@ -209,6 +219,14 @@ def compress_array(x, eb, *, layout="auto", rules=(), ebmap=None, lo=-np.inf, hi
         raise ValueError(f"layout must be one of {choices}")
     if rank == 2 and (layout in _GROUPS or layout in _SPLITS):
         raise ValueError("grouped planes require a 3-D grid")
+    relative = None
+    if rtol is not None:
+        if eb is not None or len(rules) or ebmap is not None or lo != -np.inf or hi != np.inf:
+            raise ValueError("rtol cannot be combined with eb, rules, ebmap, lo or hi")
+        original = x
+        x, eb, relative = _relative.forward(x, rtol)
+    elif eb is None:
+        raise TypeError("provide eb or rtol")
     if not float(lo) < float(hi):
         raise ValueError("lo must be less than hi")
     eb, rules, ebmap = safe._validate(x, eb, rules, ebmap)
@@ -222,7 +240,8 @@ def compress_array(x, eb, *, layout="auto", rules=(), ebmap=None, lo=-np.inf, hi
     if x.dtype.itemsize <= 4:
         x = x.astype(np.float32, copy=False)
     encode = safe.compress
-    if engines.encoder(encoder) == "rust":
+    encoder = engines.encoder(encoder)
+    if encoder == "rust":
         from . import rust_encode
         encode = rust_encode.compress
         if not rust_encode._plain(x, rules, ebmap):
@@ -237,25 +256,35 @@ def compress_array(x, eb, *, layout="auto", rules=(), ebmap=None, lo=-np.inf, hi
         layout, blobs = _smallest(x, encode, options, threads)
     if blobs is None:
         blobs = _encode(x, layout, encode, options, threads)
-    return _pack(rank, x.shape, layout, blobs)
+    data = _pack(rank, x.shape, layout, blobs)
+    if relative is None:
+        return data
+    decoded = decompress_array(data, backend=encoder, threads=threads)
+    return _relative.seal(data, relative, original, decoded.reshape(x.shape))
 
 
 def decompress_array(data, *, index=None, backend=None, threads=1):
-    """Decode NVA1 bytes to float32. For a 3-D input, index selects a 2-D plane.
+    """Decode absolute NVA1 or relative NVR1 bytes to float32.
 
-    The checksum covers the whole buffer. Only the requested plane is decoded
-    for slices. Grouped layouts decode its group. A stack needs a full decode.
+    For a 3-D input, index selects a 2-D plane. The checksum covers
+    the whole buffer. Slices decode only the requested plane. Grouped
+    layouts decode its group. A stack needs a full decode.
     threads limits CPU workers for independent Rust blobs. Stacks, selected
     planes and the reference decoder run serially.
     """
     threads = _threads(threads)
     data = bytes(data)
+    relative = None
+    plane = None
+    if data[:4] == _relative.MAGIC:
+        data, relative, digests = _relative.unwrap(data)
     shape, layout, spans = _parse(data)
     if index is not None:
         index = operator.index(index)
         if len(shape) != 3 or not -shape[0] <= index < shape[0]:
             raise IndexError(f"no plane {index} for array of shape {shape}")
-        group, index = divmod(index % shape[0], _depth(layout, shape[0]))
+        plane = index % shape[0]
+        group, index = divmod(plane, _depth(layout, shape[0]))
         spans = [spans[group]]
     rust = engines.resolve(backend) == "rust"
     if rust and not getattr(engines.neve_rs(), "HAS_VOXEL_BOUNDS", False):
@@ -268,6 +297,9 @@ def decompress_array(data, *, index=None, backend=None, threads=1):
     else:
         blocks = [safe.decompress(data[start:start+n]) for start, n in spans]
     if index is not None:
-        return blocks[0][0] if layout == "slices" else blocks[0][index].copy()
-    result = blocks[0] if len(blocks) == 1 else np.concatenate(blocks)
-    return result.reshape(shape)
+        result = blocks[0][0] if layout == "slices" else blocks[0][index].copy()
+    else:
+        result = (blocks[0] if len(blocks) == 1 else np.concatenate(blocks)).reshape(shape)
+    if relative is not None:
+        return _relative.restore(result, relative, digests, plane)
+    return result

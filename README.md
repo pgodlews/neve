@@ -117,10 +117,30 @@ plane = neve.decompress_array(blob, index=3)
   decoded = neve.decompress_array(blob, backend="rust", threads=8)
   ```
 
-- Each call stores one array in an experimental [NVA1 envelope](FORMAT.md#17-experimental-array-envelope-nva1).
+- Absolute mode stores one array in an experimental [NVA1 envelope](FORMAT.md#17-experimental-array-envelope-nva1).
   Keep coordinates and units separately. Split large arrays into chunks before
   calling. The format supports up to 65,535 points per axis and 2²⁸ total values.
   The underlying predictor assumes periodic columns at width 1440.
+
+### Pointwise relative error
+
+For densities and other quantities spanning several orders of magnitude,
+`rtol=0.001` limits each finite value's error to 0.1% of its own
+magnitude. Zeros stay zero, nonzero signs are preserved and NaNs stay
+missing. The encoder checks the final float32 result against the input.
+
+```python
+blob = neve.compress_array(density, rtol=0.001)
+decoded = neve.decompress_array(blob)
+```
+
+Use a fraction strictly between 0 and 1. This mode rejects infinities,
+unattainable precision, and combinations with `eb`, `rules`, `ebmap`,
+`lo` or `hi`. It includes a log transform and a verification decode,
+so allow extra encoding time and memory. The experimental
+[NVR1 envelope](FORMAT.md#18-experimental-relative-array-envelope-nvr1)
+requires the updated Python array reader. See [relative results](results/relative.md)
+for the Nyx, Athena and ROMS checks.
 
 ### Spectral angle limits
 

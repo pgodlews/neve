@@ -816,3 +816,51 @@ the decoder never needs to repeat a trial or know the selection heuristic.
 The wrapper preserves rank and shape. It has no coordinate, unit or date metadata.
 The existing per-blob limits, margins, digest and missing-value semantics apply.
 The inner blobs use version 3 or the experimental version 4 from section 7.
+
+## 18. Experimental relative array envelope (NVR1)
+
+The Python array API supports a pointwise relative limit r with
+0 < r < 1. The output must satisfy |y − x| ≤ r |x| at each finite
+input, including zero. Missing samples stay NaN. All numeric fields
+use little-endian byte order.
+
+| Offset | Type | Value |
+|---|---|---|
+| 0 | 4 bytes | ASCII `NVR1` |
+| 4 | u8 | 0 for positive logarithms, 1 for signed mode |
+| 5 | f64 | Relative limit r |
+| 13 | f64 | Log offset c, zero in positive mode |
+| 21 | u16 | Number T of planes, 1 for rank 2 |
+| 23 | T × 8 bytes | BLAKE2b-64 of each final plane in order |
+| 23 + 8T | u32 | CRC32 of all preceding bytes |
+| 27 + 8T | bytes | Exactly one complete NVA1 array with matching T |
+
+The encoder uses z = ln(x) for strictly positive data. If any sample
+is negative or zero, set c = 2 − ln(min |x|) over finite nonzero
+samples, or zero if there are none. Map a nonzero value to
+sign(x) (ln|x| + c) and zero to 0. The nonzero codes have magnitude
+at least 2 before rounding. NaNs pass through both transforms. Reject
+infinities and nonzero magnitudes outside the float32 range.
+
+The inner absolute budget is ln(1 + r) less the maximum error in
+casting the log grid from float64 to float32 and one float32 epsilon.
+Reject nonpositive budgets. The encoder decodes the inner stream and
+checks each final float32 sample against the original input before
+returning any bytes. This includes subnormal values for which a fixed
+relative rounding allowance may be inadequate.
+
+On decode, use z directly in positive mode. In signed mode use
+|z| − c as the exponent, restore the sign of z and set samples
+with |z| < 1 to zero. Clip the exponent to the log range of positive
+float32 values including subnormals before computing exp in float64
+and rounding to float32. Preserve NaNs. Hash the resulting little-endian
+float32 bytes in row-major order using canonical NumPy NaNs and
+BLAKE2b with an eight-byte digest. Check each returned plane, even
+for indexed reads. Differences in platform math that change those
+bytes cause a digest error. The digest checks consistency, and cannot
+prove a bound without the original input.
+
+Reject invalid flags, r outside the open interval, c outside [−87, 106],
+nonzero c in positive mode, empty or inconsistent counts, nested
+relative wrappers, infinite log values, bad checksums and malformed
+NVA1 data. The NVA1 checksum still covers the complete inner array.

@@ -73,8 +73,9 @@ An exact perturbation up to this size gives a multiplicative factor between
 error and one float32 epsilon. We then exponentiated each decoded log value
 in float64, cast to float32 and explicitly required |y − x| / x ≤ r.
 One MGARD-X reconstruction failed at the tightest temperature limit.
-The transform is agreed out of band for every method. This is a diagnostic
-on two positive fields and does not change the on-disk format or API.
+The transform is agreed out of band for every method. This diagnostic
+used two positive fields. A [subsequent array API experiment](relative.md)
+includes the transform metadata and final output digests in the byte count.
 
 ## Sources and reproduction
 
