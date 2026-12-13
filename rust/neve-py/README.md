@@ -10,6 +10,11 @@ Macs `neve` installs it by default, in place of numba); set
 `NEVE_BACKEND=numba` to force the pure-Python decoder, `NEVE_BACKEND=rust` to require
 this one.
 
+The research branch also accelerates `neve.surface_change` and
+`neve.surface_bounds` for aligned C-contiguous float32 volumes. The scan
+uses a single thread with the GIL released. The decoder choice is independent
+of precision scoring.
+
 ## Build
 
 ```sh

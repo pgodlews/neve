@@ -20,6 +20,11 @@ import numpy as np
 from ._neve_rs import (HAS_VOXEL_BOUNDS, NX, NY, IntegrityError, Pack as _Pack, __version__, decode_blobs,
                        decode_into, default_threads, tiles)
 
+try:
+    from ._neve_rs import _surface_change
+except ImportError:                     # earlier builds use NumPy scoring
+    pass
+
 try:                                    # the encoder (neve-encode), in builds that have it
     from ._neve_rs import encode_day, encode_safe, encode_wetdry, zstd_compress19, zstd_version
     HAS_ENCODER = True

@@ -135,3 +135,36 @@ Using diagonals to decide where to spend precision leaves the decoder
 unchanged. A [second experiment](cube.md) changes the decoding order so
 all 26 surrounding voxels can contribute to predicting a cube centre.
 It isolates the cost of that order from the benefit of a wider predictor.
+
+## Faster precision maps
+
+The optional [Rust scan](../rust/neve-py/src/precision.rs) updates both
+ends of a pair in one loop, keeping adjacent planes together. It reads
+float32 directly and computes differences in float64. It needs the output
+grid and a short list of offsets, avoiding a full-volume float64 input
+copy and separate grids of differences and validity flags. The percentile
+and final map assignment still use NumPy.
+
+| Operation | Neighbours | NumPy | Rust scan | Speedup |
+|---|---:|---:|---:|---:|
+| Scores | 6 | 42.5 ms | 15.5 ms | 2.75× |
+| Scores | 26 | 226.3 ms | 56.3 ms | 4.02× |
+| Complete map | 6 | 82.9 ms | 55.6 ms | 1.49× |
+| Complete map | 26 | 267.6 ms | 99.7 ms | 2.69× |
+
+These [measurements](neighbour_speed.csv) sum per-field medians for the
+brain and two microscopy channels on Apple M5 Max. Each function ran once
+to warm up, then ten times per implementation in alternating order. The
+complete map includes the scan, threshold selection and assignment of
+bounds. The comparison checks every score and every bound for bitwise
+equality outside the timer, including on the sphere. It excludes encoding
+and decoding the field. The original timing above used the NumPy path.
+
+The extension accelerates aligned C-contiguous float32 volumes on one
+thread. Older builds and other input layouts use the NumPy implementation.
+After [building this branch's extension](../rust/neve-py/README.md#build),
+run the comparison from the checkout.
+
+```sh
+python exp/neighbour_bench.py "$HOME/.cache/neve/grids" neighbour_speed.csv --speed
+```

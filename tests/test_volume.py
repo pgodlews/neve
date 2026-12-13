@@ -207,3 +207,60 @@ def test_diagonal_normalisation_and_threshold():
     assert m[1, 1, 1] == 0.01
     with pytest.raises(ValueError):
         neve.surface_change(field, neighbours=8)
+
+
+@pytest.mark.parametrize("shape", [(1, 1, 1), (1, 3, 9), (4, 1, 1), (5, 2, 1),
+                                   (2, 3, 4), (13, 33, 65)])
+@pytest.mark.parametrize("neighbours", [6, 26])
+def test_native_surface_equivalence(shape, neighbours, monkeypatch):
+    rs = backend.neve_rs()
+    if not hasattr(rs, "_surface_change"):
+        pytest.skip("requires Rust volume scoring")
+    x = np.random.default_rng(9).normal(size=shape).astype("f")
+    x.flat[::23] = np.nan
+    x.flat[2::17] = np.inf
+    x.flat[3::15] = -np.inf
+    if x.size > 2:
+        x.flat[:2] = [np.finfo("f").max, -np.finfo("f").max]
+    x.setflags(write=False)
+    opts = dict(neighbours=neighbours, spacing=(0.29, 0.26, 1.0))
+    original = rs._surface_change
+    calls = []
+
+    def tracked(*args):
+        calls.append(True)
+        return original(*args)
+
+    monkeypatch.setattr(rs, "_surface_change", tracked)
+    score = neve.surface_change(x, **opts)
+    bounds = neve.surface_bounds(x, coarse=0.1, fine=0.01, **opts)
+    assert calls == [True, True]
+    monkeypatch.delattr(rs, "_surface_change")
+    assert score.tobytes() == neve.surface_change(x, **opts).tobytes()
+    assert bounds.tobytes() == neve.surface_bounds(x, coarse=0.1, fine=0.01, **opts).tobytes()
+
+
+def test_surface_fallback(monkeypatch):
+    def unexpected():
+        pytest.fail("only aligned C-order float32 volumes can use the native path")
+
+    monkeypatch.setattr(backend, "neve_rs", unexpected)
+    x = np.arange(24, dtype="f").reshape(2, 3, 4)
+    unaligned = np.ndarray(x.shape, dtype="f", buffer=bytearray(x.nbytes + 1), offset=1)
+    unaligned[:] = x
+    for field in (x[::-1], x.transpose(), unaligned, x.astype(x.dtype.newbyteorder("S")), x[0]):
+        np.testing.assert_array_equal(neve.surface_change(field), neve.surface_change(field.astype(float)))
+
+
+def test_native_surface_validation():
+    rs = backend.neve_rs()
+    if not hasattr(rs, "_surface_change"):
+        pytest.skip("requires Rust volume scoring")
+    x = np.ones((2, 3, 4), np.float32)
+    for offset in [(2, 0, 0, 1.), (1, -2, 0, 1.), (1, 1, 2, 1.), (1, 0, 0, np.nan)]:
+        with pytest.raises(ValueError):
+            rs._surface_change(x, [offset])
+    with pytest.raises(ValueError):
+        rs._surface_change(x.transpose(), [])
+    with pytest.raises(ValueError):
+        rs._surface_change(x[:0], [])

@@ -145,6 +145,11 @@ with `score = neve.surface_change(volume)`. Each blob supports up to 255
 distinct map bounds. Use the full field or include neighbour cells when
 scoring chunk boundaries. Noise can also produce large differences.
 
+With this branch's [Rust extension](rust/neve-py/README.md#build), aligned
+C-contiguous float32 volumes automatically use a [faster scan](results/volumes.md#faster-precision-maps).
+Other arrays and installations without the extension use NumPy.
+The scan runs only when choosing precision.
+
 `layout="smallest"` tries full stack and slice encodings. For mapped data it
 also tries a stack with the tightest limit in each column and a stack with
 the tightest map limit everywhere. It keeps the shortest complete stream,

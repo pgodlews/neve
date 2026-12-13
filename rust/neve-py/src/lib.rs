@@ -12,6 +12,8 @@
 //! byte-identical to the Python/numba encoder (`neve.safe.compress`,
 //! `neve.wetdry.compress`, `neve.build.encode_day`). `neve.rust_encode` wraps these.
 
+mod precision;
+
 use std::borrow::Cow;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -694,6 +696,7 @@ fn tiles() -> Vec<((usize, usize), (usize, usize))> {
 #[pymodule]
 fn _neve_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Pack>()?;
+    m.add_function(wrap_pyfunction!(precision::_surface_change, m)?)?;
     m.add_function(wrap_pyfunction!(decode_into, m)?)?;
     m.add_function(wrap_pyfunction!(decode_blobs, m)?)?;
     m.add_function(wrap_pyfunction!(default_threads, m)?)?;

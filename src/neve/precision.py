@@ -4,6 +4,8 @@ import math
 
 import numpy as np
 
+from . import backend
+
 
 def surface_change(x, *, spacing=None, neighbours=None):
     """Largest absolute difference per unit distance to a neighbour.
@@ -20,14 +22,13 @@ def surface_change(x, *, spacing=None, neighbours=None):
     x = np.asarray(x)
     if x.ndim not in (2, 3) or not x.size or x.dtype.kind not in "iuf":
         raise TypeError("expected a nonempty 2-D or 3-D real grid")
-    x = x.astype(np.float64, copy=False)
     step = np.ones(x.ndim) if spacing is None else np.asarray(spacing, dtype=np.float64)
     if step.shape != (x.ndim,) or not (np.isfinite(step) & (step > 0)).all():
         raise ValueError("spacing needs one positive finite distance per axis")
     faces, full = 2 * x.ndim, 3**x.ndim - 1
     if neighbours not in (None, faces, full):
         raise ValueError(f"expected {faces} or {full} neighbours for a {x.ndim}-D array")
-    score = np.zeros_like(x)
+    offsets = []
     for shift in itertools.product((-1, 0, 1), repeat=x.ndim):
         # Visit each undirected pair once, then update both endpoints.
         if shift <= (0,) * x.ndim:
@@ -35,6 +36,19 @@ def surface_change(x, *, spacing=None, neighbours=None):
         if neighbours != full and shift.count(0) != x.ndim - 1:
             continue
         distance = math.hypot(*(s * h for s, h in zip(shift, step)))
+        offsets.append((*shift, distance))
+
+    if x.ndim == 3 and x.dtype == np.float32 and x.flags.c_contiguous and x.flags.aligned:
+        scan = getattr(backend.neve_rs(), "_surface_change", None)
+        if scan is not None:
+            return scan(x, offsets)
+    return _numpy_change(x, offsets)
+
+
+def _numpy_change(x, offsets):
+    x = x.astype(np.float64, copy=False)
+    score = np.zeros_like(x)
+    for *shift, distance in offsets:
         left = tuple(slice(max(0, -s), n - max(0, s)) for n, s in zip(x.shape, shift))
         right = tuple(slice(max(0, s), n - max(0, -s)) for n, s in zip(x.shape, shift))
         a, b = x[left], x[right]
