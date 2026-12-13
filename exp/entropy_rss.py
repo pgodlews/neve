@@ -8,11 +8,13 @@ import subprocess
 import sys
 
 
-def measure(binary, inputs, *, pool=False):
+def measure(binary, inputs, *, pool=False, fast=False):
     mac = sys.platform == "darwin"
     modes = ("serial", "pool") if pool else ("range", "wide", "rans")
-    test = "adaptive::selection::workers::peak_write" if pool else "memory_probe"
-    size = "nbytes" if pool else "event_bytes"
+    if fast:
+        modes = ("pool", "slab", "pipe")
+    test = "adaptive::selection::workers::peak_write" if pool or fast else "memory_probe"
+    size = "nbytes" if pool or fast else "event_bytes"
     for run in range(6):
         start = run % len(modes)
         for mode in modes[start:]+modes[:start]:
@@ -38,9 +40,11 @@ if __name__ == "__main__":
     parser.add_argument("binary", type=Path)
     parser.add_argument("inputs", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--pool", action="store_true")
+    choice = parser.add_mutually_exclusive_group()
+    choice.add_argument("--fast", action="store_true")
+    choice.add_argument("--pool", action="store_true")
     args = parser.parse_args()
-    rows = list(measure(args.binary, args.inputs, pool=args.pool))
+    rows = list(measure(args.binary, args.inputs, pool=args.pool, fast=args.fast))
     with args.output.open("w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=list(rows[0]), lineterminator="\n")
         writer.writeheader()

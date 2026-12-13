@@ -68,9 +68,9 @@ fn select_with(
     margin: usize,
     percent: u8,
     max_workers: usize,
-    candidate: impl Fn(&Layout, Mode) -> Vec<u8>,
+    mut candidate: impl FnMut(&Layout, Mode) -> Vec<u8>,
 ) -> (Choice, Vec<u8>, Stats) {
-    let joint = encode_choice(layouts, STACK);
+    let joint = candidate(&layouts[0], Mode::Range);
     let mut stats = Stats {
         passes: 1,
         ..Stats::default()

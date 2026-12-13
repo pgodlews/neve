@@ -94,28 +94,34 @@ fn pooled_encode(pool: &ThreadPool, layout: &Layout, mode: Mode) -> Vec<u8> {
                 (header, payload, trace)
             })
             .collect();
-        let mut headers = Vec::new();
-        let mut payloads = Vec::new();
-        let mut traces = Vec::new();
-        for (header, payload, trace) in groups {
-            headers.push(header);
-            payloads.push(payload);
-            if let Some(events) = trace {
-                traces.push(events);
-            }
-        }
-        let mut ans = mode != Mode::Range;
-        if let Mode::PreferRans(cap) = mode {
-            // The budget is for the whole array. Decide once, after all
-            // lengths are known, and reuse events even on a parallel retry.
-            if envelope_size(&payloads) > cap {
-                drop(payloads);
-                payloads = traces.par_iter().map(replay).collect();
-                ans = false;
-            }
-        }
-        assemble(layout.prefix, headers, payloads, ans)
+        finish_groups(layout, mode, groups)
     })
+}
+
+type Group = (Vec<u8>, Vec<u8>, Option<Compact>);
+
+fn finish_groups(layout: &Layout, mode: Mode, groups: Vec<Group>) -> Vec<u8> {
+    let mut headers = Vec::new();
+    let mut payloads = Vec::new();
+    let mut traces = Vec::new();
+    for (header, payload, trace) in groups {
+        headers.push(header);
+        payloads.push(payload);
+        if let Some(events) = trace {
+            traces.push(events);
+        }
+    }
+    let mut ans = mode != Mode::Range;
+    if let Mode::PreferRans(cap) = mode {
+        // The budget is for the whole array. Decide once, after all
+        // lengths are known, and reuse events even on a parallel retry.
+        if envelope_size(&payloads) > cap {
+            drop(payloads);
+            payloads = traces.par_iter().map(replay).collect();
+            ans = false;
+        }
+    }
+    assemble(layout.prefix, headers, payloads, ans)
 }
 
 fn load_layouts<'a>(arrays: &'a [Vec<u8>; 4], x: &'a Input) -> [Layout<'a>; 4] {
@@ -337,7 +343,14 @@ fn peak_write() {
                     let y = pooled_read(&pool, &b, true);
                     (c, b, y)
                 }
-                _ => panic!("expected serial or pool"),
+                mode @ ("slab" | "pipe") => {
+                    let pool = pool(LIMIT);
+                    let mut scratch = fast::Workspace::default();
+                    let (c, b, _) = scratch.write(&pool, x, &layouts, mode == "pipe");
+                    let y = scratch.decode(&pool, &b);
+                    (c, b, y)
+                }
+                _ => panic!("unknown peak mode"),
             };
             check(&y, x);
             assert_eq!(
@@ -353,3 +366,5 @@ fn peak_write() {
     );
     assert_eq!(count, 1);
 }
+
+mod fast;

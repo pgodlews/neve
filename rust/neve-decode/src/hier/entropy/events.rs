@@ -31,6 +31,13 @@ pub(super) struct Compact {
     overflow: Vec<i64>,
 }
 
+impl Compact {
+    pub(super) fn clear(&mut self) {
+        self.words.clear();
+        self.overflow.clear();
+    }
+}
+
 const ESC: i8 = i8::MIN;
 
 impl Events for Compact {
