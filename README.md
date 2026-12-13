@@ -133,7 +133,9 @@ a face neighbour divided by axis spacing. Pass `neighbours=26` to
 `surface_change` or `surface_bounds` for all surrounding voxels, including
 diagonals weighted by inverse distance. In 2-D, use `neighbours=8`.
 The [comparison](results/volumes.md#six-or-26-neighbours-for-precision-selection)
-measures the effect on storage and accuracy. Both modes ignore pairs
+measures the effect on storage and accuracy. This option changes the
+precision map only. A [separate experiment](results/cube.md) tests all
+26 neighbours for prediction. Both scoring modes ignore pairs
 with missing or infinite values. `surface_bounds` applies the fine limit to both sides
 of strong changes. Its default threshold is the 90th percentile of positive
 scores, rounded up to an observed score, including ties. Set `threshold=`

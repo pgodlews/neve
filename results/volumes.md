@@ -128,3 +128,10 @@ Reproduce the [measurements](neighbours.csv) with the
 ```sh
 python exp/neighbour_bench.py "$HOME/.cache/neve/grids" neighbours.csv
 ```
+
+## Six or 26 neighbours for prediction?
+
+Using diagonals to decide where to spend precision leaves the decoder
+unchanged. A [second experiment](cube.md) changes the decoding order so
+all 26 surrounding voxels can contribute to predicting a cube centre.
+It isolates the cost of that order from the benefit of a wider predictor.

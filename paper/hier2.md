@@ -260,6 +260,18 @@ the cost of the maps. It permits greater error elsewhere. At identical
 local bounds joint prediction saved 3.5% against independent slices.
 The latter support parallel reads and are preferable for some workloads.
 
+### 6.2. Predicting with 26 neighbours
+
+We [tested two alternative orders](../results/cube.md) that reconstruct
+all 26 neighbours before predicting an interior cube centre. Delaying
+only the centres and learning the weight of a diagonal correction saved
+0.24% across nine brain and microscopy cases. A six-face candidate alone
+saved 0.23% with the same order. Across twelve further cases on two CT
+volumes and two simulations, delaying centres alone increased size by
+3.09%. Adaptive prediction reduced that penalty to 0.73%. We retained
+the original order. The comparison fixes the error map for each case
+and changes only the prediction process.
+
 ## 7. Interpretation and limits
 
 On the original samples the automatic layout saved 8.5% against always

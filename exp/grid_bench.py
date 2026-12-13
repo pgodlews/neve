@@ -32,6 +32,10 @@ RAYLEIGH = ("https://huggingface.co/datasets/polymathic-ai/rayleigh_benard/"
             "data/test/rayleigh_benard_Rayleigh_1e10_Prandtl_1.hdf5")
 IMAGING = "https://gitlab.com/scikit-image/data/-/raw/2cdc5ce89b334d28f06a58c9f0ca21aa6992a5ba/"
 HASHES = {
+    "engine.raw.gz": "a9dfb368594d7923eb64692f122c1292cb7d480ab57cc82f077ce2886ad8bab1",
+    "bonsai.raw.gz": "a5acf9afbf4a601819078a021c0b6db74754357a798fec1135863eb0b433a441",
+    "fuel.raw.gz": "2bba84f5d50300714015e2f58c0e400047ba9a152d87e1909e7974edba073edc",
+    "neghip.raw.gz": "c303ee224cd6c976a281a47a348f47f4a325c25221eb84c6f9b8616c0bc43d4e",
     "brain.tiff": "bcdbaf424fbad7b1fb0f855f608c68e5a838f35affc323ff04ea17f678eef5c6",
     "cells3d.tif": "afc7c7d80d38bfde09788b4064ac1e64ec14e88454ab785ebdc8dbba5ca3b222",
     "nickel_solidification.tif": "50ef9a52c621b7c0c506ad1fe1b8ee8a158a4d7c8e50ddfce1e273a422dca3f9",
