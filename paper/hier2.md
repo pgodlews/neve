@@ -272,6 +272,19 @@ volumes and two simulations, delaying centres alone increased size by
 the original order. The comparison fixes the error map for each case
 and changes only the prediction process.
 
+### 6.3. Small neural predictors and decode speed
+
+Two [predictor experiments](../results/tiny.md) examined whether replacing
+the running weight calculation could speed up a single-threaded Numba
+decoder. A four-unit network trained on stock traces reduced throughput by
+3.4% on the separate CT and simulation cases. Precomputing all its answers
+increased throughput by 5.3% over hier2, at a cost of 8.1% more bytes.
+Equal weights gave higher throughput and smaller streams than the lookup
+in aggregate. An eight-unit network updating once per eight points from
+recent errors was within 1% of stock throughput. These tests changed the
+encoding and decoding rules together. We found no compelling speed benefit
+from either network.
+
 ## 7. Interpretation and limits
 
 On the original samples the automatic layout saved 8.5% against always
