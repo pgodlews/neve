@@ -1,6 +1,6 @@
 [package]
 name = "neve-py"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 description = "Python bindings (PyO3) for neve-decode and neve-encode, the Rust decoder and encoder of the Neve compressed ERA5 format"
 license = "MIT"

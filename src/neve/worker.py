@@ -27,7 +27,8 @@ import urllib.request, urllib.error
 # dispatcher gives a unit with config "min_worker": N only to workers with N or later.
 # 1: workers that do not send a version (before this field).
 # 3: provisional units ("YYYY-MM.era5t": config "days", era5t/ paths and manifest).
-WORKER_VERSION = 3
+# 4: rain coded with dry at or below build.DRY_BELOW (1e-8 m), neve_rs >= 0.3.0.
+WORKER_VERSION = 4
 PROVISIONAL_MIN_WORKER = 3
 UNIT_DIR = re.compile(r"^\d{4}-\d{2}(\.[a-z0-9][a-z0-9_-]{0,31})?$")
 

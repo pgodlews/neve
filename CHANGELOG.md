@@ -3,6 +3,32 @@
 Decoded values of published data never change within a major version; see
 [DESIGN.md](DESIGN.md#dataset-versioning-adopted-2026-12-11).
 
+## neve 0.4.0 (2026-12-13)
+
+### Rain: dry days stored as a small positive value
+- ERA5 stores dry rain as 0 on most days but as a tiny packing offset on others
+  (-1.86e-9 m, +1.86e-9 m, rarely +-0.93e-9 or +-3.73e-9 m). The encoder treated values
+  above 0 as rain, so on the days with a positive offset (16 % of the 171 sampled rain
+  days, 1979-2024) every dry point was coded as light rain and could decode as drizzle up
+  to the bound (0.1 mm at compact and standard, 0.01 mm at fine). Bounds and daily totals
+  were kept. Rain at or below 1e-8 m (`build.DRY_BELOW`) is now dry: it decodes exactly 0
+  on every day. The smallest real rain in ERA5 is about 5e-7 m. Rain files built by 0.4.0
+  differ from earlier ones (the threshold is stored in each blob header); reading is
+  unchanged, so earlier versions read them.
+- The dataset is a pre-release, so this is fixed in place rather than as a new version: all
+  572 months of rain (tiers 2 and 4) were re-encoded and replaced on Hugging Face `main`.
+  Decoded values changed on 2,847 of 17,410 days (16.4 %), every year from 1979;
+  `results/rain_dry_changes.csv.gz` lists every day and tier with its old and new decoded
+  hash. Both builds read identical ERA5 values. On the 171 sampled days no dry point now
+  decodes as rain, and files grow by about 1 % (0.469 to 0.474 bits per value at 0.1 mm).
+- neve-rs 0.3.0: `encode_day(..., dry_below=)`; the build refuses an older neve_rs for
+  encoding. Workers report version 4; rain re-encode units require it.
+
+### Evidence
+- `exp/card_tables.py`, `exp/rain_totals.py`, `exp/rain_dry_changes.py` and `results/`: the
+  benchmark sample, per-variable tables, rain totals and dry/wet checks, read speed, and
+  the list of changed rain days behind the dataset card.
+
 ## neve 0.3.2 (2026-12-13)
 
 ### Reading

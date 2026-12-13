@@ -1,0 +1,16 @@
+label,read,seconds_median,seconds_min,mb_received_median,values,repeats,neve,neve_rs,python,cpus
+cloud-us-east-24cpu,point,29.58,26.39,103.4,87672,3,0.3.1,0.2.0,3.12.3,24
+cloud-us-east-24cpu,region,1.79,1.59,8.9,42171408,3,0.3.1,0.2.0,3.12.3,24
+cloud-us-east-24cpu,globe,4.11,4.09,108.2,24917760,3,0.3.1,0.2.0,3.12.3,24
+laptop-uk-wifi-18cpu,point,42.52,35.39,113.8,87672,3,0.3.1,0.2.0,3.12.13,18
+laptop-uk-wifi-18cpu,region,3.28,2.97,9.2,42171408,3,0.3.1,0.2.0,3.12.13,18
+laptop-uk-wifi-18cpu,globe,5.64,5.55,112.4,24917760,3,0.3.1,0.2.0,3.12.13,18
+laptop-uk-wifi-18cpu,point,33.7,30.0,107.6,87672,3,0.3.2.dev,0.2.0,3.12.13,18
+laptop-uk-wifi-18cpu,region,2.82,2.81,9.2,42171408,3,0.3.2.dev,0.2.0,3.12.13,18
+laptop-uk-wifi-18cpu,globe,4.14,4.08,5.4,24917760,3,0.3.2.dev,0.2.0,3.12.13,18
+home-uk-wired-16cpu,point,29.37,28.63,107.7,87672,3,0.3.2,0.2.0,3.12.3,16
+home-uk-wired-16cpu,region,1.99,1.89,9.2,42171408,3,0.3.2,0.2.0,3.12.3,16
+home-uk-wired-16cpu,globe,3.18,3.17,5.4,24917760,3,0.3.2,0.2.0,3.12.3,16
+datacentre-8cpu,point,35.44,34.75,107.3,87672,3,0.3.2,0.2.0,3.12.3,8
+datacentre-8cpu,region,2.64,2.59,9.1,42171408,3,0.3.2,0.2.0,3.12.3,8
+datacentre-8cpu,globe,5.81,5.78,5.3,24917760,3,0.3.2,0.2.0,3.12.3,8

@@ -51,6 +51,11 @@ CODEC = "hier2"
 # Rain goes through wetdry.py: wet/dry map + per-tile mass correction (README, "Rain
 # totals"): exact rain occurrence and global totals within 0.02 % at tier 2.
 WETDRY = {"tp"}
+# Rain at or below this is dry. ERA5 stores dry as 0 on most days but as -1.86e-9 m or
+# +1.86e-9 m (rarely +-0.93e-9 or +-3.73e-9) on others, a packing offset; the smallest real
+# rain is about 5e-7 m. With 0 here, the +offset days' dry points were coded as light rain
+# and could decode as drizzle up to the bound (neve <= 0.3.x builds; fixed in 0.4.0).
+DRY_BELOW = 1e-8
 
 
 def codec_for(var):
@@ -132,7 +137,7 @@ def encode_day(var, x, tiers, dec_dir=None):
         for (y0, y1), (x0, x1) in pack.TILES:
             t = np.ascontiguousarray(x[:, y0:y1, x0:x1])
             if var in WETDRY:
-                b, y = wetdry.compress(t, eb, CODEC, return_decoded=True)
+                b, y = wetdry.compress(t, eb, CODEC, dry_below=DRY_BELOW, return_decoded=True)
             else:
                 b, y = safe.compress(t, eb, CODEC, lo, hi, return_decoded=True)   # y = decompress(b)
             dec[:, y0:y1, x0:x1] = y

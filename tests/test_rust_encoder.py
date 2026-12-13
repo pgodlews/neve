@@ -144,6 +144,53 @@ def test_encode_day_identical_on_the_grid(numba_decoder):
         backend.set_encoder(None)
 
 
+@pytest.mark.parametrize("dry", [0.0, -1.862645149230957e-09, 1.862645149230957e-09,
+                                 9.313225746154785e-10, 3.725290298461914e-09])
+def test_rain_dry_packing_offsets_decode_dry(dry, numba_decoder):
+    """ERA5 stores dry rain as 0 or a tiny packing offset (+-1.86e-9 m and others) by day.
+    Every offset decodes exactly 0 (build.DRY_BELOW), wet stays wet, the bound holds, and
+    Python and Rust write the same bytes. With dry at 0 the blobs differ from those of
+    threshold 0 (neve <= 0.3.x) only in the stored threshold (header bytes 8-12, not used
+    by the decoder), so unaffected days decode identically."""
+    from conftest import synthetic
+    x = synthetic("tp", 2, seed=11)
+    wet = x > 0
+    assert 0.2 < wet.mean() < 0.9
+    x = np.where(wet, np.maximum(x, np.float32(5e-7)), np.float32(dry)).astype(np.float32)
+    backend.set_encoder("numba")
+    try:
+        ref = build.encode_day("tp", x, [2, 4])
+        got = rust_encode.encode_day("tp", x, [2, 4], threads=2)
+    finally:
+        backend.set_encoder(None)
+    for t in (2, 4):
+        assert [hashlib.sha256(b).digest() for b in got[t]["blobs"]] == \
+               [hashlib.sha256(b).digest() for b in ref[t]["blobs"]], t
+        assert got[t]["encoded_sha256"] == ref[t]["encoded_sha256"]
+        y = np.empty_like(x)
+        for b, ((y0, y1), (x0, x1)) in zip(ref[t]["blobs"], pack.TILES):
+            y[:, y0:y1, x0:x1] = wetdry.decode_any(b)
+        assert np.all(y[~wet] == 0), "a dry point decoded as rain"
+        assert np.all(y[wet] > 0), "a wet point decoded dry"
+        assert np.abs(y.astype(np.float64) - x).max() <= TIERS["tp"][t]
+        if dry == 0.0:
+            old = [wetdry.compress(np.ascontiguousarray(x[:, y0:y1, x0:x1]), TIERS["tp"][t], build.CODEC, dry_below=0.0)
+                   for (y0, y1), (x0, x1) in pack.TILES]
+            for a, b in zip(old, ref[t]["blobs"]):
+                assert a[:8] == b[:8] and a[12:] == b[12:]
+                assert struct.unpack("<f", a[8:12])[0] == 0 and struct.unpack("<f", b[8:12])[0] == np.float32(build.DRY_BELOW)
+
+
+def test_old_neve_rs_refused_for_encoding(monkeypatch):
+    """A neve_rs before 0.3.0 cannot set the rain dry threshold: not used to encode."""
+    m = backend.neve_rs()
+    if m is None:
+        pytest.skip("neve_rs not installed")
+    monkeypatch.setattr(m, "__version__", "0.2.0")
+    p = backend.rust_encoder_problem()
+    assert p and "0.3.0" in p
+
+
 def test_encoder_switch(monkeypatch, numba_decoder):
     """NEVE_ENCODER=rust routes build.encode_day to Rust; default stays numba."""
     from conftest import synthetic

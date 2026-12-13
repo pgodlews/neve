@@ -1,6 +1,6 @@
 [project]
 name = "neve"
-version = "0.3.2"
+version = "0.4.0"
 description = "Névé: error-bounded, pick-and-mix compression of ERA5 weather grids"
 requires-python = ">=3.11"
 readme = "README.md"
@@ -25,18 +25,18 @@ dependencies = [
   # numba (and llvmlite) stopped shipping Intel macOS wheels after 0.62.1, so there the
   # Rust package is the decoder and encoder and numba is left out (see "reference").
   "numba; sys_platform != 'darwin' or platform_machine != 'x86_64'",
-  "neve-rs>=0.2,<0.3; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+  "neve-rs>=0.3,<0.4; sys_platform == 'darwin' and platform_machine == 'x86_64'",
 ]
 
 [project.optional-dependencies]
 # the numba reference decoder/encoder on Intel Macs (last wheels: numba 0.62.1, Python <= 3.13)
 reference = ["numba"]
 # The Rust decoder (rust/neve-py): bit-identical, multi-threaded, used automatically.
-fast = ["neve-rs>=0.2,<0.3"]
+fast = ["neve-rs>=0.3,<0.4"]
 # The MCP server (neve-mcp): lets an AI assistant query, plot and animate ERA5 from
 # Hugging Face, with the measured cost of every answer. pip install "neve[mcp]".
 # Includes the Rust decoder: without it the first call would compile numba for a minute.
-mcp = ["mcp>=2.3,<3", "matplotlib", "pillow", "neve-rs>=0.2,<0.3"]
+mcp = ["mcp>=2.3,<3", "matplotlib", "pillow", "neve-rs>=0.3,<0.4"]
 encode = [
   "zarr",
   "gcsfs",

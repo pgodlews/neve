@@ -7,9 +7,10 @@ values below 0, so coarse tiers lose rain mass (tier 2: about 6 % of the global
 total, tier 0: about 40 %).
 
 How:
-  * dry cells (x <= dry_below, normally 0; this includes the -1.9e-9 m that some
-    ERA5 days use for dry, a packing offset) are stored as missing values in
-    the safe.py mask, so they decode exactly dry and never get drizzle;
+  * dry cells (x <= dry_below; the build uses 1e-8 m, build.DRY_BELOW, which covers
+    the -1.86e-9 / +1.86e-9 m that some ERA5 days use for dry, a packing offset) are
+    stored as missing values in the safe.py mask, so they decode exactly 0 and never
+    get drizzle;
   * wet cells are coded by safe.py with the same bound and limit (rain >= 0);
   * wet cells that still decode as 0 (set S, known to the decoder from the mask and
     the decoded values) are all set to one per-tile value c, chosen by the encoder to
@@ -17,8 +18,8 @@ How:
     kept within [smallest wet value in S, eb].
 
 Guarantees (same as safe.py): every decoded value is within eb of the original,
-never negative, and with dry_below = 0 every cell keeps ERA5's wet/dry state
-exactly (dry decodes 0, wet decodes > 0). A wet cell in S has
+never negative, and every cell keeps its wet/dry state relative to dry_below
+(dry decodes 0, wet decodes > 0). A wet cell in S has
 0 < x <= eb (it decoded to 0 within the bound), so any c in [0, eb] keeps the bound;
 the encoder checks this on the float32 value it stores.
 
@@ -58,7 +59,8 @@ def compress(x, eb, method="hier2", dry_below=0.0, return_decoded=False, mask_co
     # float32 values against the float64 threshold, whatever its type: comparing in
     # float32 (NumPy 2 does, for a Python float) calls a value just above dry_below
     # dry, and with dry_below = eb it then decodes 0, more than eb away (review).
-    # dry_below = 0 (production) classifies the same either way. The range check is
+    # 0 and the build's 1e-8 m classify the same either way (no ERA5 rain value lies
+    # near them). The range check is
     # in float64 too: float32(eb) is above eb for most eb and is refused.
     dry_below = float(dry_below)
     if not 0 <= dry_below <= float(eb):

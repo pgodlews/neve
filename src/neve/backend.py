@@ -187,6 +187,9 @@ def rust_encoder_problem():
         return f"neve_rs is not importable ({_rs_error})"
     if not getattr(m, "HAS_ENCODER", False):
         return f"this neve_rs ({m.__version__}) has no encoder; build rust/neve-py from this source"
+    if tuple(int(p) for p in str(m.__version__).split(".")[:2]) < (0, 3):
+        return (f"this neve_rs ({m.__version__}) encodes rain with dry at 0 only; "
+                "neve_rs >= 0.3.0 is needed (build rust/neve-py from this source)")
     return zstd_problem(m)
 
 

@@ -51,7 +51,8 @@ def encode_day(var, x, tiers, threads=None, verify=None):
     res = _rs().encode_day(x, [(t, float(TIERS[var][t])) for t in tiers],
                            wetdry=var in build.WETDRY, lo=float(lo), hi=float(hi), method=build.CODEC,
                            verify=_verify() if verify is None else verify,
-                           threads=threads or _threads())
+                           threads=threads or _threads(),
+                           dry_below=float(build.DRY_BELOW) if var in build.WETDRY else 0.0)
     return {t: res[t] for t in tiers}
 
 

@@ -13,7 +13,7 @@ def test_dependencies_leave_numba_out_on_intel_macs():
     deps = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text())["project"]
     base = deps["dependencies"]
     assert "numba; sys_platform != 'darwin' or platform_machine != 'x86_64'" in base
-    assert f"neve-rs>=0.2,<0.3; {INTEL}" in base
+    assert f"neve-rs>=0.3,<0.4; {INTEL}" in base
     assert not any(d.split(";")[0].strip() == "numba" and ";" not in d for d in base)
     assert deps["optional-dependencies"]["reference"] == ["numba"]
 

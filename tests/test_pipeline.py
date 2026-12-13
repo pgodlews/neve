@@ -250,7 +250,8 @@ def test_rain_goes_through_wetdry(tmp_path):
     pack.write(p, dict(var="tp", tier=2, dates=["2000-01-01"]), [r["blobs"]])
     y, _, _ = pack.Pack(str(p)).read()
     y = y[0] if y.ndim == 4 else y
-    assert (y[x == 0] == 0).all() and (y[x > 0] > 0).all()
+    dry = x <= build.DRY_BELOW                  # 1e-8 m: ERA5's packing offsets are dry
+    assert (y[dry] == 0).all() and (y[~dry] > 0).all()
     assert (np.abs(y.astype(np.float64) - x) <= 1e-4).all()
 
 

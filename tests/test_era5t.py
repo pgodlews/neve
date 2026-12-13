@@ -107,8 +107,8 @@ def test_read_attrs_from_a_store(tmp_path):
 # be the bytes the code before the ERA5T change wrote: these hashes were made by the
 # integration branch's build_month (752d6b4) with the same source.
 GOLDEN = {"tier2/t2m/2001/2001-03.e5c": "0d7fc236991513d35d9da1f19d076f80c49a035e2ebdeb320775a8fca41f5447",
-          "tier2/tp/2001/2001-03.e5c": "87fba1eb9723097ad7ff9a79a6b26621db22221c544081d953ba69fc224e8bb8"}
-GOLDEN_CONTENT = "a213ad1a18e0c2d4edac7e3cfc0e868813f346b4e3d82f7eb016c9feaed404c7"
+          "tier2/tp/2001/2001-03.e5c": "d7ee2156686d718bee0d2abb447880940634b72a42b9e6a561b228ebae075ce5"}   # neve 0.4.0: rain dry threshold 1e-8 in the blob header
+GOLDEN_CONTENT = "253e2becaf271efa2a057579f08d262b9a5a88a65bccec7e7141abd9f34a23c1"
 
 
 def test_final_packs_byte_identical_and_without_products_key(tmp_path):

@@ -17,6 +17,9 @@ pub struct DayOptions {
     pub method: Method,
     /// Rain: the `EWD1` wet/dry wrapper (build.WETDRY).
     pub wetdry: bool,
+    /// Rain: values at or below this are dry (build.DRY_BELOW: 1e-8 m, which covers the
+    /// +-1.86e-9 m ERA5 uses for dry on some days).
+    pub dry_below: f64,
     /// Physical limits (build.limits); ignored for wet/dry (always [0, inf)).
     pub lo: f64,
     pub hi: f64,
@@ -74,6 +77,7 @@ pub fn encode_day(
         let (b, y) = if o.wetdry {
             let wo = wetdry::Options {
                 method: o.method,
+                dry_below: o.dry_below,
                 verify,
                 ..Default::default()
             };

@@ -624,7 +624,7 @@ fn encode_wetdry<'py>(
 /// already runs one process per variable).
 #[pyfunction]
 #[pyo3(signature = (x, tiers, wetdry=false, lo=f64::NEG_INFINITY, hi=f64::INFINITY, method="hier2",
-                    verify=true, threads=1))]
+                    verify=true, threads=1, dry_below=0.0))]
 #[allow(clippy::too_many_arguments)]
 fn encode_day<'py>(
     py: Python<'py>,
@@ -636,6 +636,7 @@ fn encode_day<'py>(
     method: &str,
     verify: bool,
     threads: Option<usize>,
+    dry_below: f64,
 ) -> PyResult<Bound<'py, PyDict>> {
     let (v, shape) = input3(&x)?;
     if (shape.1, shape.2) != (NY, NX) {
@@ -644,6 +645,7 @@ fn encode_day<'py>(
     let o = neve_encode::day::DayOptions {
         method: neve_encode::safe::Method::parse(method).map_err(enc_err)?,
         wetdry,
+        dry_below,
         lo,
         hi,
         verify,
