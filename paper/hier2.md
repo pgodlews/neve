@@ -271,6 +271,35 @@ generalisation. A separate test of independent groups of four planes
 on the original regridded ocean fields nearly halved the cost of a
 single-plane read at 6.4% additional storage.
 
+### 5.2. Replacing the binary range coder
+
+A [subsequent experiment](../results/entropy.md) held the predictions,
+quantisation and layouts fixed. The prototype uses range asymmetric
+numeral systems (rANS) to code signed residuals with static frequency
+tables. The encoder combines contexts with similar histograms to
+reduce table overhead. A separate control codes variable-length
+residuals with Zstandard. Both reproduced the original float32 bytes
+on 122 cases. In warm, single-worker Rust measurements on the M5,
+throughput rose from 166.5 MB/s for the range coder to 231.6 MB/s
+for rANS and 227.9 MB/s for Zstandard. Storage increased by 1.50%
+and 19.88%, respectively.
+
+The 36 development cases include the imaging data in section 6.
+On the 48 cases from section 7, rANS improved read throughput by
+23.8% for 2.25% more bytes. The speed ratio ranged from 1.01 at the
+loosest tolerance to 1.56 at the tightest. Only four case medians
+were slower, all at the loosest tolerance. The frozen evaluation and
+all layout comparisons retain the original coder.
+
+On the same 48 cases we encoded the original float32 values at fixed
+layouts and effective bounds. The timer included a full verification
+decode. At the tightest limit, rANS reduced write time by 18.34% and
+added 2.06% to storage. At the loosest, it increased write time by
+15.52%. Buffering residuals for reverse encoding added 16 bytes of
+temporary storage per value on this machine. These measurements
+support testing rANS for tight bounds, with bounded memory use and
+a second CPU architecture still to be evaluated.
+
 ## 6. Transfer to integer imaging data
 
 We tested the unchanged method on a brain volume, two fluorescence

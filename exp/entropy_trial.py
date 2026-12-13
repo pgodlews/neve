@@ -13,11 +13,15 @@ def prepare(cache, root):
     import independent as study
     import serial_decode as serial
 
+    originals = root/"original"
+    originals.mkdir(exist_ok=True, parents=True)
     for corpus in ("dev", "validation"):
         serial.prepare(cache, root/corpus, validation=corpus == "validation")
 
     def records(directory, fraction):
         for i, (source, sample, field, x) in enumerate(study.fields(cache)):
+            if directory.name == "new":
+                x.astype("<f4", copy=False).tofile(originals/f"{i}.f32")
             eb = (float(x.max())-float(x.min()))*fraction
             data = serial.neve.compress_array(x, eb, encoder="rust")
             (directory/f"{i}.nva").write_bytes(data)
@@ -142,7 +146,47 @@ def summary(rows):
                   round(r["speedup"], 3), r["faster"])
 
 
-def run(directory, output):
+def write_rates(rows, cases):
+    # The source hash ties each new encode to the original comparison.
+    sources = {(r["family"], r["sample"], r["field"], r["bound"]): r["source_sha256"]
+               for r in read(ROOT/"results/independent.csv") if r["codec"] == "hier2-auto"}
+    groups = ("loose", "new", "tight")
+    active = {c["range"]["stream_sha256"]: c for c in cases if c["range"]["corpus"] in groups}
+    records = {}
+    for row in rows:
+        sha, mode = row["stream_sha256"], row["mode"]
+        c = active[sha]
+        ref = c[choose(c) if mode == "limit" else mode]
+        key = tuple(ref[k] for k in ("source", "sample", "field", "bound"))
+        if (row["source_sha256"] != sources[key] or row["trial_sha256"] != ref["trial_sha256"]
+                or row["nbytes"] != ref["nbytes"] or row["corpus"] != ref["corpus"]):
+            raise ValueError(f"write differs from source or timed stream {key}")
+        times = [int(row[f"write_ns_{i}"]) for i in range(1, 7)]
+        if min(times) <= 0 or (sha, mode) in records:
+            raise ValueError("invalid or duplicate write measurements")
+        records[sha, mode] = median(times)
+    modes = ("range", "rans", "limit")
+    if set(records) != {(sha, mode) for sha in active for mode in modes}:
+        raise ValueError("missing write comparison")
+    rates = {}
+    for group in (*groups, "independent"):
+        ids = [k for k, c in active.items() if group == "independent" or c["range"]["corpus"] == group]
+        raw = sum(int(active[k]["range"]["raw_bytes"]) for k in ids)
+        baseline = sum(records[k, "range"] for k in ids)
+        for mode in modes:
+            ns = sum(records[k, mode] for k in ids)
+            rates[group, mode] = 1000*raw/ns, ns/baseline
+    return rates
+
+
+def write_summary(rows, cases):
+    rates = write_rates(rows, cases)
+    print("verified writes MB/s and time relative to range")
+    for (group, mode), (rate, ratio) in rates.items():
+        print(group, mode, round(rate, 1), round(ratio, 4))
+
+
+def run(directory, output, writes):
     import os
     import subprocess
 
@@ -150,10 +194,15 @@ def run(directory, output):
     results.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, NEVE_ENTROPY_ROOT=str((directory/"inputs").resolve()),
                NEVE_ENTROPY_OUT=str(results.resolve()), NEVE_ENTROPY_CASES=",".join(CORPORA))
+    target = "hier::entropy" if writes else "hier::entropy::benchmark"
     subprocess.run(["cargo", "test", "--manifest-path", str(ROOT/"rust/neve-decode/Cargo.toml"),
-                    "--locked", "--release", "--lib", "hier::entropy", "--", "--include-ignored",
+                    "--locked", "--release", "--lib", target, "--", "--include-ignored",
                     "--test-threads=1"], check=True, env=env)
     merge(results, output)
+    if writes:
+        measured = results/"writes.csv"
+        write_summary(read(measured), validate(read(output)))
+        writes.write_bytes(measured.read_bytes())
 
 
 def merge(results, output):
@@ -170,12 +219,17 @@ if __name__ == "__main__":
     parser.add_argument("--prepare-from", type=Path, help="prepare 122 fixtures from a grid cache")
     parser.add_argument("--work", type=Path, help="scratch directory for preparation and timing")
     parser.add_argument("--output", type=Path, help="run the timed experiment and write a CSV")
+    parser.add_argument("--writes", type=Path, help="also measure verified writes to a separate CSV")
     args = parser.parse_args()
+    if args.writes and (not args.output or args.output.resolve() == args.writes.resolve()):
+        parser.error("provide distinct --output and --writes paths")
     if (args.prepare_from or args.output) and not args.work:
         parser.error("specify --work to prepare or benchmark")
     if args.prepare_from:
         prepare(args.prepare_from, args.work/"inputs")
     if args.output:
-        run(args.work, args.output)
+        run(args.work, args.output, args.writes)
     if not (args.prepare_from or args.output):
-        summary(read(ROOT/"results/entropy.csv"))
+        data = read(ROOT/"results/entropy.csv")
+        summary(data)
+        write_summary(read(ROOT/"results/entropy_writes.csv"), validate(data))

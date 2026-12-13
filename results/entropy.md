@@ -84,6 +84,50 @@ the original for the 22.72% outlier. Over all 122 cases the figures
 were 30.7% and 0.81%. These are projections from the measured streams.
 Selecting by size can require building both encodings.
 
+## Verified writes from the source fields
+
+For the 48 independent cases, a second harness starts from the
+[original float32 fields](independent_reproduction.md). It uses each
+baseline layout and effective error budget, computes predictions and
+quantised residuals afresh and builds new payloads, digests, length
+indices and checksums. The 144 resulting arrays matched the earlier
+read experiment byte-for-byte, including the 48 selections under the
+size rule. The encoder checks the returned values against the original
+field on every repetition.
+
+| Absolute limit | Range MB/s | rANS MB/s | rANS change in write time | Size rule MB/s |
+|---|---:|---:|---:|---:|
+| 1% of range | 95.6 | 82.8 | +15.52% | 85.1 |
+| 0.1% | 83.9 | 81.2 | +3.29% | 75.5 |
+| 0.01% | 63.2 | 77.5 | −18.34% | 62.7 |
+| All 48 cases | 78.6 | 80.4 | −2.31% | 73.2 |
+
+The strongest case for rANS is tight precision. At 0.01% of range,
+reads were 1.56× as fast and verified writes took 18.34% less time,
+with 2.06% more storage. At 1% of range, the existing coder gave
+nearly the same read speed while writing smaller streams in less time.
+The size rule reduced aggregate growth to 1.35% and retained an
+estimated 18.7% read gain, but added 7.25% to measured write time.
+
+The [write experiment](../rust/neve-decode/src/hier/entropy/write.rs)
+includes conversion to float64, mask allocation, prediction, residual
+coding, container assembly, a full verification decode and a pointwise
+bound check. It excludes layout trials, initial input inspection,
+setting the error budget, disk I/O and Python. It reuses the fixed
+header fields for these finite, unmasked inputs. The reported rates
+divide raw bytes by the sum of per-case medians across [six timed
+runs](entropy_writes.csv), rotating order after one warm-up. Exact
+stream comparisons run outside the timer. These timings cover
+verified writes at fixed settings. Public API timings may differ.
+
+The prototype stores context and signed residual pairs for reverse
+encoding. This uses 16 additional bytes per value on the measured
+64-bit host, up to 32 MiB for a 128³ volume, excluding allocator and
+table costs. The range baseline emits bits directly. The size rule
+buffers events for both coders and can build two payloads without
+repeating prediction. Bounding this temporary memory is a prerequisite
+for larger fields.
+
 ## Reproduction
 
 Use the [independent environment](independent_reproduction.md),
@@ -92,7 +136,7 @@ Rust 1.96.0 and a compatible release extension. From the repository root
 run the [driver](../exp/entropy_trial.py) in an activated environment.
 
 ```sh
-python exp/entropy_trial.py --work .venv/entropy --prepare-from "$HOME/.cache/neve/grids" --output trial.csv
+python exp/entropy_trial.py --work .venv/entropy --prepare-from "$HOME/.cache/neve/grids" --output trial.csv --writes writes.csv
 ```
 
 For an offline summary of the checked-in results, Python 3.11 or newer

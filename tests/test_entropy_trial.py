@@ -45,3 +45,16 @@ def test_broken_comparisons(kind):
 def test_size_guard(raw, candidate, choice):
     case = {"range": dict(nbytes="100", raw_bytes=str(raw)), "rans": dict(nbytes=str(candidate))}
     assert trial.choose(case) == choice
+
+
+def test_verified_writes():
+    cases = trial.validate(rows())
+    data = trial.read(trial.ROOT/"results/entropy_writes.csv")
+    assert len(data) == 3*48
+    trial.write_summary(data, cases)
+    with pytest.raises(ValueError, match="missing"):
+        trial.write_summary(data[:-1], cases)
+    for k in ("trial_sha256", "source_sha256"):
+        bad = [dict(data[0], **{k: "0"*64}), *data[1:]]
+        with pytest.raises(ValueError, match="differs"):
+            trial.write_summary(bad, cases)

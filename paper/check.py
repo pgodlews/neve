@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"exp"))
+import entropy_trial as entropy
 import independent_summary as study
 
 
@@ -66,6 +67,21 @@ def parallel():
     report("Highest grouped SZ3 throughput / hier2", max(ratios), 8.2, 1, "x")
 
 
+def residual_coding():
+    cases = entropy.validate(study.read("entropy"))
+    rates = entropy.write_rates(study.read("entropy_writes"), cases)
+    overall = entropy.metrics(cases, "rans")
+    independent = [c for c in cases if c["range"]["corpus"] in ("loose", "new", "tight")]
+    tight = [c for c in independent if c["range"]["corpus"] == "tight"]
+    report("rANS storage increase across all cases", overall["growth"], 1.50)
+    report("rANS read throughput across all cases", overall["mb_s"], 231.6, 1, " MB/s")
+    gain = 100*(entropy.metrics(independent, "rans")["speedup"]-1)
+    report("rANS independent read throughput gain", gain, 23.8, 1)
+    report("rANS tight-limit read speed ratio", entropy.metrics(tight, "rans")["speedup"], 1.56, 2, "x")
+    report("rANS tight-limit change in write time", 100*(rates["tight", "rans"][1]-1), -18.34)
+    report("rANS loose-limit change in write time", 100*(rates["loose", "rans"][1]-1), 15.52)
+
+
 def secondary():
     controls = defaultdict(list)
     for r in study.read("nyx_relative"):
@@ -89,4 +105,5 @@ if __name__ == "__main__":
     selection()
     frozen()
     parallel()
+    residual_coding()
     secondary()
