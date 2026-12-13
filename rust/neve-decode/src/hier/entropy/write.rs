@@ -3,13 +3,13 @@
 use super::*;
 use std::{env, fs, io::Write, path::PathBuf};
 
-struct Capture(Vec<Event>);
+struct Capture<E>(E);
 
-impl Coder for Capture {
+impl<E: Events> Coder for Capture<E> {
     const ENCODE: bool = true;
     #[inline(always)]
     fn residual(&mut self, _: &mut [Prob], _: &ResLayout, c: usize, _: usize, r: i64) -> i64 {
-        self.0.push((c, r));
+        self.0.record((c, r));
         r
     }
 }
@@ -52,7 +52,7 @@ enum Mode {
     Limit,
 }
 
-fn encode(prefix: &[u8], frames: &[Frame], mode: Mode) -> Vec<u8> {
+fn encode<E: Events>(prefix: &[u8], frames: &[Frame], mode: Mode) -> (Vec<u8>, usize) {
     let mut blobs = Vec::new();
     let mut traces = Vec::new();
     let mut range = Vec::new();
@@ -63,13 +63,7 @@ fn encode(prefix: &[u8], frames: &[Frame], mode: Mode) -> Vec<u8> {
             let encoder = Encoder::with_capacity(x.len() / 2 + 1024);
             range.push(traverse(&frame.header, &mask, encoder, &mut x).finish());
         } else {
-            let events = traverse(
-                &frame.header,
-                &mask,
-                Capture(Vec::with_capacity(x.len())),
-                &mut x,
-            )
-            .0;
+            let events = traverse(&frame.header, &mask, Capture(E::allocate(x.len())), &mut x).0;
             if mode == Mode::Limit {
                 range.push(replay(&events));
             }
@@ -111,7 +105,7 @@ fn encode(prefix: &[u8], frames: &[Frame], mode: Mode) -> Vec<u8> {
         data.extend(b);
     }
     data.extend_from_slice(&hash::crc32(&data).to_le_bytes());
-    data
+    (data, traces.iter().map(Events::bytes).sum())
 }
 
 #[test]
@@ -119,13 +113,18 @@ fn encode(prefix: &[u8], frames: &[Frame], mode: Mode) -> Vec<u8> {
 fn verified_writes() {
     let root = PathBuf::from(env::var("NEVE_ENTROPY_ROOT").unwrap());
     let dest = PathBuf::from(env::var("NEVE_ENTROPY_OUT").unwrap());
-    let mut out = fs::File::create(dest.join("writes.csv")).unwrap();
+    let compare = env::var_os("NEVE_COMPARE_BUFFERS").is_some();
+    let filename = if compare { "buffers.csv" } else { "writes.csv" };
+    let mut out = fs::File::create(dest.join(filename)).unwrap();
     const RUNS: usize = 6;
     write!(
         out,
         "corpus,stream_sha256,source_sha256,mode,trial_sha256,nbytes"
     )
     .unwrap();
+    if compare {
+        write!(out, ",event_bytes").unwrap();
+    }
     for i in 1..=RUNS {
         write!(out, ",write_ns_{i}").unwrap();
     }
@@ -150,13 +149,23 @@ fn verified_writes() {
             let eb: f64 = meta.split(',').nth(3).unwrap().parse().unwrap();
             let frames = frames(&original, &source);
             let mut times = [[0; RUNS]; 3];
-            let modes = [Mode::Range, Mode::Rans, Mode::Limit];
+            let mut event_bytes = [0usize; 3];
+            let names = if compare {
+                ["range", "rans", "wide"]
+            } else {
+                ["range", "rans", "limit"]
+            };
             let mut reference = [Vec::new(), Vec::new(), Vec::new()];
             for run in 0..=RUNS {
                 for j in 0..3 {
                     let k = (run + j) % 3;
                     let start = Instant::now();
-                    let data = encode(&original[..12], &frames, modes[k]);
+                    let (data, allocated) = match names[k] {
+                        "range" => encode::<Compact>(&original[..12], &frames, Mode::Range),
+                        "wide" => encode::<Vec<Event>>(&original[..12], &frames, Mode::Rans),
+                        "rans" => encode::<Compact>(&original[..12], &frames, Mode::Rans),
+                        _ => encode::<Compact>(&original[..12], &frames, Mode::Limit),
+                    };
                     let y = read(&data);
                     assert_eq!(y.len(), source.len());
                     assert!(y
@@ -165,8 +174,10 @@ fn verified_writes() {
                         .all(|(&a, &b)| (f64::from(a) - f64::from(b)).abs() <= eb));
                     let ns = start.elapsed().as_nanos();
                     if run == 0 {
+                        event_bytes[k] = allocated;
                         reference[k] = data;
                     } else {
+                        assert_eq!(allocated, event_bytes[k]);
                         assert_eq!(data.len(), reference[k].len());
                         assert!(data == reference[k]);
                         times[k][run - 1] = ns;
@@ -174,7 +185,10 @@ fn verified_writes() {
                 }
             }
             assert!(reference[0] == original);
-            for (k, name) in ["range", "rans", "limit"].iter().enumerate() {
+            if compare {
+                assert!(reference[1] == reference[2]);
+            }
+            for (k, name) in names.iter().enumerate() {
                 let digest = hash::hex(&hash::sha256(&reference[k]));
                 write!(
                     out,
@@ -182,6 +196,9 @@ fn verified_writes() {
                     reference[k].len()
                 )
                 .unwrap();
+                if compare {
+                    write!(out, ",{}", event_bytes[k]).unwrap();
+                }
                 for ns in times[k] {
                     write!(out, ",{ns}").unwrap();
                 }
@@ -189,4 +206,30 @@ fn verified_writes() {
             }
         }
     }
+}
+
+/// Run in a fresh process for each storage mode so peak RSS is comparable.
+#[test]
+#[ignore = "requires original fields"]
+fn memory_probe() {
+    let root = PathBuf::from(env::var("NEVE_ENTROPY_ROOT").unwrap());
+    let raw = fs::read(root.join("original/9.f32")).unwrap();
+    let source: Vec<_> = raw
+        .chunks_exact(4)
+        .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+        .collect();
+    drop(raw);
+    let original = fs::read(root.join("tight/9.nva")).unwrap();
+    let frames = frames(&original, &source);
+    assert_eq!(frames.len(), 1);
+    assert_eq!(frames[0].header.shape, (128, 128, 128));
+    let (data, bytes) = match env::var("NEVE_BUFFER").unwrap().as_str() {
+        "range" => encode::<Compact>(&original[..12], &frames, Mode::Range),
+        "wide" => encode::<Vec<Event>>(&original[..12], &frames, Mode::Rans),
+        "rans" => encode::<Compact>(&original[..12], &frames, Mode::Rans),
+        _ => panic!("unknown event buffer"),
+    };
+    let y = read(&data);
+    assert_eq!(y.len(), source.len());
+    println!("probe {} {}", bytes, hash::hex(&hash::sha256(&data)));
 }

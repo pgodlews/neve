@@ -4,18 +4,21 @@ use super::*;
 use crate::{blob, hash};
 use std::time::Instant;
 
+mod events;
+use events::{Compact, Events};
+
 type Event = (usize, i64);
 
 struct Trace<'a> {
     original: Decoder<'a>,
-    events: Vec<Event>,
+    events: Compact,
 }
 
 impl Coder for Trace<'_> {
     const ENCODE: bool = false;
     fn residual(&mut self, p: &mut [Prob], l: &ResLayout, c: usize, s: usize, r: i64) -> i64 {
         let v = self.original.residual(p, l, c, s, r);
-        self.events.push((c, v));
+        self.events.record((c, v));
         v
     }
 }
@@ -42,9 +45,9 @@ fn get(input: &mut &[u8]) -> u64 {
     panic!("invalid varint")
 }
 
-fn pack_zstd(events: &[Event]) -> Vec<u8> {
-    let mut buf = Vec::with_capacity(events.len());
-    for &(_, v) in events {
+fn pack_zstd(events: &impl Events) -> Vec<u8> {
+    let mut buf = Vec::with_capacity(events.pairs().len());
+    for (_, v) in events.pairs() {
         put(&mut buf, ((v << 1) ^ (v >> 63)) as u64);
     }
     zstd::bulk::compress(&buf, 3).unwrap()
@@ -138,9 +141,9 @@ fn cost(hist: &Hist) -> f64 {
     bits
 }
 
-fn clusters(events: &[Event]) -> ([u8; MODELS], Vec<Hist>) {
+fn clusters(events: &impl Events) -> ([u8; MODELS], Vec<Hist>) {
     let mut counts = vec![[0; ALPHABET]; MODELS];
-    for &(c, v) in events {
+    for (c, v) in events.pairs() {
         counts[c.min(ANCHOR_ID)][symbol(v).0] += 1;
     }
     let mut id = [255; MODELS];
@@ -176,7 +179,7 @@ fn clusters(events: &[Event]) -> ([u8; MODELS], Vec<Hist>) {
     (id, merged)
 }
 
-fn rans(events: &[Event]) -> Vec<u8> {
+fn rans(events: &impl Events) -> Vec<u8> {
     let (id, counts) = clusters(events);
     let mut data = vec![counts.len() as u8];
     for chunk in id.chunks(8) {
@@ -202,7 +205,7 @@ fn rans(events: &[Event]) -> Vec<u8> {
         }
     }
     let mut x = 1u32 << 16;
-    for &(c, v) in events.iter().rev() {
+    for (c, v) in events.pairs().rev() {
         let (s, mut bits) = symbol(v);
         let mut mag = v.unsigned_abs();
         while bits != 0 {
@@ -358,7 +361,7 @@ fn u32_at(data: &[u8], i: usize) -> usize {
     u32::from_le_bytes(data[i..i + 4].try_into().unwrap()) as usize
 }
 
-// These fixtures have one stack or independent slices. Check the envelope
+// These fixtures use stacks, slices or independent groups. Check the envelope
 // and each blob as part of every read, including the original baseline.
 fn blocks(data: &[u8]) -> impl Iterator<Item = &[u8]> {
     let end = data.len() - 4;
@@ -366,7 +369,12 @@ fn blocks(data: &[u8]) -> impl Iterator<Item = &[u8]> {
     let n = match data[5] {
         0 => 1,
         1 => u16::from_le_bytes([data[6], data[7]]) as usize,
-        _ => panic!("expected stack or slices"),
+        code @ (6 | 7) => {
+            let planes = u16::from_le_bytes([data[6], data[7]]) as usize;
+            let depth = planes.div_ceil(if code == 6 { 4 } else { 8 });
+            planes.div_ceil(depth)
+        }
+        _ => panic!("unsupported benchmark layout"),
     };
     let mut pos = 12 + 4 * n;
     (0..n).map(move |i| {
@@ -379,11 +387,11 @@ fn blocks(data: &[u8]) -> impl Iterator<Item = &[u8]> {
     })
 }
 
-fn replay(events: &[Event]) -> Vec<u8> {
+fn replay(events: &impl Events) -> Vec<u8> {
     let model = layout(HIER2);
     let mut probabilities = rc::probs(model.nprob);
     let mut encoder = Encoder::new();
-    for &(context, value) in events {
+    for (context, value) in events.pairs() {
         encoder.residual(&mut probabilities, &model.res, context, 0, value);
     }
     encoder.finish()
@@ -405,7 +413,7 @@ fn variants(data: &[u8]) -> Vec<Vec<u8>> {
             &mask,
             Trace {
                 original: Decoder::new(s.payload),
-                events: Vec::new(),
+                events: Compact::allocate(mask.len()),
             },
             &mut x,
         );
@@ -440,34 +448,38 @@ fn variants(data: &[u8]) -> Vec<Vec<u8>> {
 fn read(data: &[u8]) -> Vec<f32> {
     let mut out = Vec::new();
     for b in blocks(data) {
-        let (h, s) = blob::parse(b).unwrap();
-        let mask = blob::decode_mask(s.mask, h.shape).unwrap();
-        let mut x = vec![0.; mask.len()];
-        match &data[..4] {
-            b"NVA1" => {
-                traverse(&h, &mask, Decoder::new(s.payload), &mut x);
-            }
-            b"NVX1" => {
-                let ans = traverse(&h, &mask, Ans::new(s.payload), &mut x);
-                assert_eq!(ans.state, 1 << 16);
-                assert!(ans.data.is_empty());
-            }
-            b"NVX2" => {
-                let raw = zstd::bulk::decompress(s.payload, mask.len() * 10).unwrap();
-                let packed = traverse(&h, &mask, Packed(&raw), &mut x);
-                assert!(packed.0.is_empty());
-            }
-            _ => unreachable!(),
-        }
-        let at = out.len();
-        out.extend(
-            x.iter()
-                .zip(mask)
-                .map(|(&v, m)| if m { f32::NAN } else { v as f32 }),
-        );
-        assert_eq!(hash::blake2b8_f32(&out[at..]), h.digest);
+        append_block(&data[..4], b, &mut out);
     }
     out
+}
+
+fn append_block(magic: &[u8], b: &[u8], out: &mut Vec<f32>) {
+    let (h, s) = blob::parse(b).unwrap();
+    let mask = blob::decode_mask(s.mask, h.shape).unwrap();
+    let mut x = vec![0.; mask.len()];
+    match magic {
+        b"NVA1" => {
+            traverse(&h, &mask, Decoder::new(s.payload), &mut x);
+        }
+        b"NVX1" => {
+            let ans = traverse(&h, &mask, Ans::new(s.payload), &mut x);
+            assert_eq!(ans.state, 1 << 16);
+            assert!(ans.data.is_empty());
+        }
+        b"NVX2" => {
+            let raw = zstd::bulk::decompress(s.payload, mask.len() * 10).unwrap();
+            let packed = traverse(&h, &mask, Packed(&raw), &mut x);
+            assert!(packed.0.is_empty());
+        }
+        _ => unreachable!(),
+    }
+    let at = out.len();
+    out.extend(
+        x.iter()
+            .zip(mask)
+            .map(|(&v, m)| if m { f32::NAN } else { v as f32 }),
+    );
+    assert_eq!(hash::blake2b8_f32(&out[at..]), h.digest);
 }
 
 #[test]
@@ -541,3 +553,5 @@ fn benchmark() {
 }
 
 mod write;
+
+mod parallel;
