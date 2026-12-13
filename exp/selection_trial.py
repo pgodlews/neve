@@ -25,16 +25,46 @@ def transfer(cache):
             yield sample, name, x
 
 
+def confirm(cache):
+    """Non-overlapping fields or windows for the more conservative screen."""
+    import gzip
+    import grid_bench as grid
+    import independent
+    import numpy as np
+    from scipy.io import netcdf_file
+    import transfer as study
+
+    with netcdf_file(independent.source(cache, "wrf2005.nc"), mmap=True) as f:
+        for t in (1, 2):
+            for name in ("V", "W", "P", "QCLOUD", "QRAIN", "QVAPOR"):
+                yield f"wrf2005_{t}", name, f.variables[name][t].astype("f", order="C")
+    with netcdf_file(independent.source(cache, "wrf2003.nc"), mmap=True) as f:
+        for name in ("PH", "WW"):
+            yield "wrf2003", name, f.variables[name][0].astype("f", order="C")
+    name, url, part = next(item for item in study.ranges() if item[0] == "f3-test1.bin")
+    grid.HASHES[name] = study.HASHES[name]
+    x = np.fromfile(grid.fetch(cache, name, url, part), "<f8").reshape(16, 701, 255)
+    for y in (0, 501):
+        yield f"f3_edge_{y}", "amplitude", x[:, y:y+200].astype("f", order="C")
+    for name in ("engine", "bonsai"):
+        filename = name+".raw.gz"
+        with gzip.open(grid.fetch(cache, filename, "https://tc18.org/DataSets/3D_greyscale/"+filename)) as stream:
+            volume = np.frombuffer(stream.read(), np.uint8).reshape(-1, 256, 256)
+        for y in (0, 192):
+            yield f"tc18_edge_{y}", name, volume[:64, y:y+64].astype("f")
+
+
 def measure(directory, binary, chip):
     import os
     import subprocess
 
-    for sample in ("dev", "transfer"):
+    for sample in ("dev", "transfer", "confirm"):
         out = directory/chip/sample
         out.mkdir(exist_ok=True, parents=True)
         env = dict(os.environ, NEVE_ENTROPY_ROOT=str((directory/sample).resolve()),
                    NEVE_ENTROPY_OUT=str(out.resolve()))
-        subprocess.run([str(binary.resolve()), "hier::entropy::write::adaptive::selection::capped_writes",
+        test = "guarded_writes" if sample == "confirm" else "capped_writes"
+        subprocess.run([str(binary.resolve()), "hier::entropy::write::adaptive::selection::"+test,
                         "--ignored", "--exact", "--test-threads=1"], env=env, check=True)
         if len((out/"selection.csv").read_text().splitlines()) != 181:
             raise ValueError("expected three measurements for each of 60 cases")
@@ -54,5 +84,6 @@ if __name__ == "__main__":
     if args.prepare_from:
         adaptive.prepare(args.prepare_from, args.work/"dev")
         adaptive.prepare(args.prepare_from, args.work/"transfer", transfer)
+        adaptive.prepare(args.prepare_from, args.work/"confirm", confirm)
     if args.measure:
         measure(args.work, args.measure, args.chip)

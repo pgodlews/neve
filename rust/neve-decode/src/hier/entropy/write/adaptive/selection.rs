@@ -53,7 +53,7 @@ struct Stats {
 fn select(
     x: &Input,
     layouts: &[Layout],
-    screen: bool,
+    margin: usize,
     percent: u8,
     max_workers: usize,
 ) -> (Choice, Vec<u8>, Stats) {
@@ -65,7 +65,7 @@ fn select(
     let slack = (joint.len() as u128 * u128::from(percent) / 100) as usize;
     let cap = joint.len() + slack;
     let try_ans = 16 * joint.len() >= 3 * x.values.len();
-    let reset = if screen {
+    let reset = if margin > 0 {
         stats.gain = continuity(x);
         reset_bytes(x, joint.len(), stats.gain)
     } else {
@@ -76,7 +76,8 @@ fn select(
         if target == 1 && !try_ans {
             break;
         }
-        if (workers(x.shape.0, target) - 1) * reset > slack {
+        // Margin only affects screening. The exact final cap never changes.
+        if (workers(x.shape.0, target) - 1) * reset > slack * margin {
             stats.skipped += 1;
             continue;
         }
@@ -114,7 +115,7 @@ fn probe_extremes() {
     assert_eq!(continuity(&input), 0);
 }
 
-fn trial(root: &Path, key: &str, x: &Input, file: &mut fs::File) {
+fn trial(root: &Path, key: &str, x: &Input, file: &mut fs::File, margin: usize) {
     let arrays = [1, 2, 4, 8].map(|k| fs::read(root.join(format!("{key}-{k}.nva"))).unwrap());
     let layouts = arrays.each_ref().map(|a| Layout {
         prefix: &a[..12],
@@ -131,7 +132,7 @@ fn trial(root: &Path, key: &str, x: &Input, file: &mut fs::File) {
             });
             (c, b, stats)
         } else {
-            select(x, &layouts, profile == 2, 8, LIMIT)
+            select(x, &layouts, if profile == 2 { margin } else { 0 }, 8, LIMIT)
         };
         let y = read(&data);
         check(&y, x);
@@ -188,7 +189,11 @@ fn trial(root: &Path, key: &str, x: &Input, file: &mut fs::File) {
         assert!(100 * b.len() <= 108 * arrays[0].len());
         let y = parallel::decode(b, c.target > 1);
         check(&y, x);
-        let name = ["original", "reuse", "screen"][i];
+        let name = [
+            "original",
+            "reuse",
+            if margin == 1 { "screen" } else { "guarded" },
+        ][i];
         write!(
             file,
             "{key},{name},{},{},{},{},{},{},{},{}",
@@ -222,6 +227,16 @@ fn trial(root: &Path, key: &str, x: &Input, file: &mut fs::File) {
 #[test]
 #[ignore = "requires finite fields and prepared reference streams"]
 fn capped_writes() {
+    measure(1);
+}
+
+#[test]
+#[ignore = "requires separate confirmation fields"]
+fn guarded_writes() {
+    measure(2);
+}
+
+fn measure(margin: usize) {
     let root = PathBuf::from(env::var("NEVE_ENTROPY_ROOT").unwrap());
     let dest = PathBuf::from(env::var("NEVE_ENTROPY_OUT").unwrap());
     let mut file = fs::File::create(dest.join("selection.csv")).unwrap();
@@ -240,7 +255,7 @@ fn capped_writes() {
         write!(file, ",read_ns_{i}").unwrap();
     }
     writeln!(file).unwrap();
-    for_inputs(&root, |key, x| trial(&root, key, x, &mut file));
+    for_inputs(&root, |key, x| trial(&root, key, x, &mut file, margin));
 }
 
 #[test]
