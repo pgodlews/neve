@@ -86,3 +86,45 @@ The target miss count always uses the original adaptive map, including
 for the coarse baseline. All stream sizes include headers, checksums,
 map payloads and plane lengths. The two microscopy channels come from
 one acquisition, limiting conclusions about transfer to other volumes.
+
+## Six or 26 neighbours for precision selection?
+
+We repeated the joint voxel experiment with the full 3 × 3 × 3 neighbourhood.
+Each comparison divides the absolute difference by the Euclidean distance
+between voxel centres, including physical spacing. For a unit grid the
+distances are 1 at faces, √2 across edges and √3 across corners. The
+encoder visits 13 distinct offsets and assigns each pair's score to both
+ends. The decoder reads the stored map and does no neighbourhood search
+for precision selection. The hier2 prediction algorithm stays unchanged.
+
+Across the three real volumes, 26 neighbours reduced the combined stream
+from 3,946,284 to 3,902,100 bytes (1.1%). Preparing the maps on the M5
+took 273 ms against 90 ms for six neighbours. These times sum three
+per-field medians, each from three measurements following one warm-up.
+
+To check *which* regions received fine precision, we used a common reference
+region for both methods. For the real volumes this was the top decile of
+gradient magnitude from NumPy's three axis derivatives. On the synthetic
+sphere it was the shell within one voxel of the known radius.
+
+| Reference region | Coverage, 6 | Coverage, 26 | RMSE, 6 | RMSE, 26 |
+|---|---:|---:|---:|---:|
+| Brain | 74.0% | 72.5% | 38.35 | 39.33 |
+| Membranes | 83.4% | 78.7% | 31.24 | 35.06 |
+| Nuclei | 73.3% | 72.1% | 39.02 | 39.81 |
+| Sphere | 100% | 100% | 0.00277 | 0.00274 |
+
+Coverage is the fraction of the reference region assigned the fine bound.
+The gradient reference uses axis differences, so it can favour the face
+criterion. The percentile threshold was recomputed for each neighbourhood.
+A voxel that qualifies with six neighbours can therefore be displaced by
+a larger diagonal score elsewhere. With the same fixed positive threshold,
+adding diagonals can only expand the fine region. All eight encodings
+passed their own pointwise checks. The six-neighbour default is retained.
+
+Reproduce the [measurements](neighbours.csv) with the
+[comparison script](../exp/neighbour_bench.py).
+
+```sh
+python exp/neighbour_bench.py "$HOME/.cache/neve/grids" neighbours.csv
+```

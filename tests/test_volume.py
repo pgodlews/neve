@@ -178,3 +178,32 @@ def test_c_decoder_volume(tmp_path):
         src.write_bytes(safe._pack(header, digest, sections[:-1]+[invalid]))
         proc = subprocess.run(command, capture_output=True)
         assert proc.returncode > 0
+
+
+@pytest.mark.parametrize("shape", [(3, 4), (3, 4, 5), (1, 4, 2)])
+def test_all_neighbours_against_direct_search(shape):
+    x = np.random.default_rng(55).normal(size=shape)
+    x.flat[1] = np.nan
+    spacing = np.arange(1, x.ndim + 1)
+    expected = np.zeros_like(x)
+    for i in np.ndindex(shape):
+        for j in np.ndindex(shape):
+            diff = np.subtract(i, j)
+            if max(abs(diff)) != 1 or not np.isfinite([x[i], x[j]]).all():
+                continue
+            slope = abs(x[i] - x[j]) / np.linalg.norm(diff * spacing)
+            expected[i] = max(expected[i], slope)
+    actual = neve.surface_change(x, spacing=spacing, neighbours=3**x.ndim-1)
+    np.testing.assert_allclose(actual, expected)
+    assert np.all(actual >= neve.surface_change(x, spacing=spacing))
+
+
+def test_diagonal_normalisation_and_threshold():
+    z, y, x = np.indices((3, 3, 3))
+    field = z + y + x
+    assert neve.surface_change(field)[1, 1, 1] == 1
+    assert neve.surface_change(field, neighbours=26)[1, 1, 1] == pytest.approx(np.sqrt(3))
+    m = neve.surface_bounds(field, coarse=1, fine=0.01, threshold=1.6, neighbours=26)
+    assert m[1, 1, 1] == 0.01
+    with pytest.raises(ValueError):
+        neve.surface_change(field, neighbours=8)

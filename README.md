@@ -129,8 +129,12 @@ assert np.all(np.abs(restored.astype(float) - volume) <= bounds)
 ```
 
 `surface_change` scores each voxel by the largest absolute difference to
-a face neighbour divided by axis spacing. It ignores pairs with missing
-or infinite values. `surface_bounds` applies the fine limit to both sides
+a face neighbour divided by axis spacing. Pass `neighbours=26` to
+`surface_change` or `surface_bounds` for all surrounding voxels, including
+diagonals weighted by inverse distance. In 2-D, use `neighbours=8`.
+The [comparison](results/volumes.md#six-or-26-neighbours-for-precision-selection)
+measures the effect on storage and accuracy. Both modes ignore pairs
+with missing or infinite values. `surface_bounds` applies the fine limit to both sides
 of strong changes. Its default threshold is the 90th percentile of positive
 scores, rounded up to an observed score, including ties. Set `threshold=`
 explicitly for a fixed physical cutoff. For more levels, pass your own

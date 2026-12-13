@@ -1,9 +1,15 @@
 """Local precision choices for 2-D scalar fields and 3-D volumes."""
+import itertools
+import math
+
 import numpy as np
 
 
-def surface_change(x, *, spacing=None):
-    """Largest absolute difference per unit distance to a face neighbour.
+def surface_change(x, *, spacing=None, neighbours=None):
+    """Largest absolute difference per unit distance to a neighbour.
+
+    Default to faces (6 in 3-D, 4 in 2-D). Pass neighbours=26 in 3-D
+    or neighbours=8 in 2-D to include diagonals at their actual distance.
 
     Use spacing in array axis order, e.g. (dz, dy, dx). Both ends of each
     finite pair receive its score. Missing, isolated and flat cells score zero.
@@ -18,21 +24,31 @@ def surface_change(x, *, spacing=None):
     step = np.ones(x.ndim) if spacing is None else np.asarray(spacing, dtype=np.float64)
     if step.shape != (x.ndim,) or not (np.isfinite(step) & (step > 0)).all():
         raise ValueError("spacing needs one positive finite distance per axis")
+    faces, full = 2 * x.ndim, 3**x.ndim - 1
+    if neighbours not in (None, faces, full):
+        raise ValueError(f"expected {faces} or {full} neighbours for a {x.ndim}-D array")
     score = np.zeros_like(x)
-    for axis, distance in enumerate(step):
-        v = np.moveaxis(x, axis, 0)
-        out = np.moveaxis(score, axis, 0)
-        valid = np.isfinite(v[1:]) & np.isfinite(v[:-1])
-        delta = np.zeros_like(v[1:])
-        np.subtract(v[1:], v[:-1], out=delta, where=valid)
+    for shift in itertools.product((-1, 0, 1), repeat=x.ndim):
+        # Visit each undirected pair once, then update both endpoints.
+        if shift <= (0,) * x.ndim:
+            continue
+        if neighbours != full and shift.count(0) != x.ndim - 1:
+            continue
+        distance = math.hypot(*(s * h for s, h in zip(shift, step)))
+        left = tuple(slice(max(0, -s), n - max(0, s)) for n, s in zip(x.shape, shift))
+        right = tuple(slice(max(0, s), n - max(0, -s)) for n, s in zip(x.shape, shift))
+        a, b = x[left], x[right]
+        valid = np.isfinite(a) & np.isfinite(b)
+        delta = np.zeros_like(a)
+        np.subtract(a, b, out=delta, where=valid)
         np.abs(delta, out=delta)
         delta /= distance
-        np.maximum(out[:-1], delta, out=out[:-1])
-        np.maximum(out[1:], delta, out=out[1:])
+        np.maximum(score[left], delta, out=score[left])
+        np.maximum(score[right], delta, out=score[right])
     return score
 
 
-def surface_bounds(x, *, coarse, fine, threshold=None, spacing=None):
+def surface_bounds(x, *, coarse, fine, threshold=None, spacing=None, neighbours=None):
     """Build a two-level absolute error map for compress_array(ebmap=...).
 
     Use fine wherever surface_change is positive and at least threshold.
@@ -42,7 +58,7 @@ def surface_bounds(x, *, coarse, fine, threshold=None, spacing=None):
     coarse, fine = float(coarse), float(fine)
     if not 0 < fine <= coarse < np.inf:
         raise ValueError("require finite bounds with 0 < fine <= coarse")
-    score = surface_change(x, spacing=spacing)
+    score = surface_change(x, spacing=spacing, neighbours=neighbours)
     if threshold is None:
         positive = score[score > 0]
         if not positive.size:
