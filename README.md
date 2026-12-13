@@ -56,6 +56,10 @@ again. Speed and checks are in [`rust/neve-encode`](https://github.com/pgodlews/
 
 ## Compressing scientific arrays
 
+See the [hier2 research draft](paper/hier2.md) and
+[reproduction guide](paper/README.md) for the compression results,
+speed comparisons and limitations.
+
 The experimental array API is available from this checkout. It accepts a
 floating-point grid shaped `(Y, X)` or `(T, Y, X)`. The first axis of a stack
 can represent time, depth or another ordered dimension. The following example

@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="450" viewBox="0 0 1000 450" role="img" aria-labelledby="title desc">
+<title id="title">Read throughput and storage cost by layout</title>
+<desc id="desc">Four groups increased read throughput about 3.6 times on both sets. Eight groups approached the speed of individual planes at lower storage cost.</desc>
+<rect width="1000" height="450" fill="white"/>
+<g font-family="Arial,Helvetica,sans-serif" font-size="17">
+<text x="24" y="35" fill="#162F39" font-weight="700" font-size="26">Parallel reads of a single volume</text>
+<rect x="24" y="58" width="20.00" height="15" fill="#115B70"/>
+<text x="54" y="72" fill="#162F39" font-weight="400" font-size="17">16 fields from the independent study</text>
+<rect x="437" y="58" width="20.00" height="15" fill="#AE481C"/>
+<text x="467" y="72" fill="#162F39" font-weight="400" font-size="17">4 ROMS and F3 volumes</text>
+<text x="24" y="115" fill="#162F39" font-weight="700" font-size="17">Layout</text>
+<text x="195" y="115" fill="#162F39" font-weight="700" font-size="17">Read throughput relative to auto</text>
+<text x="603" y="115" fill="#162F39" font-weight="700" font-size="17">Additional bytes relative to auto</text>
+<path d="M24 126 H976" stroke="#D8E0E3"/>
+<text x="24" y="162" fill="#162F39" font-weight="400" font-size="17">2 groups</text>
+<rect x="195" y="138" width="89.41" height="15" fill="#115B70"/>
+<text x="293" y="152" fill="#115B70" font-weight="700" font-size="17">1.90×</text>
+<rect x="603" y="138" width="6.51" height="15" fill="#115B70"/>
+<text x="619" y="152" fill="#115B70" font-weight="700" font-size="17">1.12%</text>
+<rect x="195" y="160" width="90.47" height="15" fill="#AE481C"/>
+<text x="294" y="174" fill="#AE481C" font-weight="700" font-size="17">1.92×</text>
+<rect x="603" y="160" width="12.51" height="15" fill="#AE481C"/>
+<text x="625" y="174" fill="#AE481C" font-weight="700" font-size="17">2.16%</text>
+<path d="M24 193 H976" stroke="#D8E0E3"/>
+<text x="24" y="229" fill="#162F39" font-weight="400" font-size="17">4 groups</text>
+<rect x="195" y="205" width="169.39" height="15" fill="#115B70"/>
+<text x="373" y="219" fill="#115B70" font-weight="700" font-size="17">3.60×</text>
+<rect x="603" y="205" width="20.74" height="15" fill="#115B70"/>
+<text x="633" y="219" fill="#115B70" font-weight="700" font-size="17">3.58%</text>
+<rect x="195" y="227" width="168.07" height="15" fill="#AE481C"/>
+<text x="372" y="241" fill="#AE481C" font-weight="700" font-size="17">3.58×</text>
+<rect x="603" y="227" width="40.90" height="15" fill="#AE481C"/>
+<text x="653" y="241" fill="#AE481C" font-weight="700" font-size="17">7.05%</text>
+<path d="M24 260 H976" stroke="#D8E0E3"/>
+<text x="24" y="296" fill="#162F39" font-weight="400" font-size="17">8 groups</text>
+<rect x="195" y="272" width="291.62" height="15" fill="#115B70"/>
+<text x="496" y="286" fill="#115B70" font-weight="700" font-size="17">6.20×</text>
+<rect x="603" y="272" width="47.76" height="15" fill="#115B70"/>
+<text x="660" y="286" fill="#115B70" font-weight="700" font-size="17">8.23%</text>
+<rect x="195" y="294" width="282.01" height="15" fill="#AE481C"/>
+<text x="486" y="308" fill="#AE481C" font-weight="700" font-size="17">6.00×</text>
+<rect x="603" y="294" width="94.47" height="15" fill="#AE481C"/>
+<text x="706" y="308" fill="#AE481C" font-weight="700" font-size="17">16.29%</text>
+<path d="M24 327 H976" stroke="#D8E0E3"/>
+<text x="24" y="363" fill="#162F39" font-weight="400" font-size="17">Individual planes</text>
+<rect x="195" y="339" width="296.57" height="15" fill="#115B70"/>
+<text x="501" y="353" fill="#115B70" font-weight="700" font-size="17">6.31×</text>
+<rect x="603" y="339" width="290.20" height="15" fill="#115B70"/>
+<text x="902" y="353" fill="#115B70" font-weight="700" font-size="17">50.03%</text>
+<rect x="195" y="361" width="268.44" height="15" fill="#AE481C"/>
+<text x="472" y="375" fill="#AE481C" font-weight="700" font-size="17">5.71×</text>
+<rect x="603" y="361" width="277.46" height="15" fill="#AE481C"/>
+<text x="889" y="375" fill="#AE481C" font-weight="700" font-size="17">47.84%</text>
+<text x="24" y="425" fill="#405962" font-weight="400" font-size="16">Apple M5 Max  ·  0.1% of range  ·  Up to one worker per group, eight for auto and individual planes</text>
+</g>
+</svg>

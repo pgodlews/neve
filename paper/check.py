@@ -1,0 +1,92 @@
+"""Offline arithmetic checks for the hier2 draft. Requires only Python 3.11+."""
+from collections import defaultdict
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"exp"))
+import independent_summary as study
+
+
+def report(label, value, expected, places=2, unit="%"):
+    if round(value, places) != expected:
+        raise ValueError(f"{label} changed from {expected} to {value}")
+    print(f"{label:<56} {value:.{places}f}{unit}")
+
+
+def selection():
+    for name, count, expected in (("grids", 72, 6.9), ("grids_validation", 60, 14.5)):
+        groups = defaultdict(dict)
+        for row in study.read(name):
+            key = row["sample"], row["field"], row["bound"]
+            groups[key][row["codec"]] = row
+        if len(groups) != count:
+            raise ValueError(f"unexpected case count for {name}")
+        stats = study.compare(groups)
+        report(name+" saving vs best passing control", stats["saved"], expected, 1)
+        if name == "grids":
+            exhaustive = sum(min(study.size(r["hier2-"+layout]) for layout in ("stack", "slices"))
+                             for r in groups.values())
+            report("Sampled selection overhead vs exhaustive", 100*(stats["nbytes"]/exhaustive-1), .46)
+
+
+def frozen():
+    groups = study.collect()
+    auto, stack = study.compare(groups), study.compare(groups, "stack")
+    if (auto["wins"], auto["cases"]) != (36, 48):
+        raise ValueError("unexpected frozen counts")
+    report("Frozen auto saving vs best passing control", auto["saved"], 7.59)
+    report("Stack saving vs auto", 100*(1-stack["nbytes"]/auto["nbytes"]), .05)
+    mean, omitted, _ = study.sensitivity(groups)
+    report("Equal weight per source", mean, 9.36)
+    report("Minimum saving after omitting one source", min(omitted.values()), 6.47)
+    report("Maximum saving after omitting one source", max(omitted.values()), 9.81)
+    speed = {r[0]: r[5] for r in study.performance() if r[1] == 1}
+    report("Serial SZ3 throughput / hier2 auto", speed["sz3"]/speed["hier2-auto"], 5.54, unit="x")
+
+
+def parallel():
+    rows = study.read("split")
+    for extra, growth, speedup in ((False, 3.58, 3.60), (True, 7.05, 3.58)):
+        def total(mode, workers, key):
+            return sum(float(r[key]) for r in rows if r["layout"] == mode and int(r["threads"]) == workers
+                       and (r["source"] in ("roms", "f3")) == extra)
+
+        name = "ROMS and F3" if extra else "16 fields"
+        ratio = total("split4", 4, "nbytes")/total("auto", 8, "nbytes")
+        report(name+" four-group storage overhead", 100*(ratio-1), growth)
+        rate = total("auto", 8, "decode_ns")/total("split4", 4, "decode_ns")
+        report(name+" four-group throughput / auto", rate, speedup, unit="x")
+    groups = list(study.group_comparison())
+    if sum(r["wins"] for r in groups) != 48:
+        raise ValueError("unexpected matched group wins")
+    size = {m: sum(r["sizes"][m] for r in groups) for m in ("hier2", "sz3")}
+    report("Four-group saving vs grouped SZ3", 100*(1-size["hier2"]/size["sz3"]), 20.41)
+    ratios = [r["rates"]["sz3"]/r["rates"]["hier2"] for r in groups]
+    report("Lowest grouped SZ3 throughput / hier2", min(ratios), 6.0, 1, "x")
+    report("Highest grouped SZ3 throughput / hier2", max(ratios), 8.2, 1, "x")
+
+
+def secondary():
+    controls = defaultdict(list)
+    for r in study.read("nyx_relative"):
+        if r["passed"] == "1" and not r["codec"].startswith("hier2-"):
+            controls[r["field"], r["relative_limit"]].append(study.size(r))
+    rows = [r for r in study.read("relative") if r["source"] == "nyx"]
+    if len(rows) != 6 or any(float(r["max_relative"]) > float(r["rtol"]) for r in rows):
+        raise ValueError("Nyx relative checks failed")
+    best = sum(min(controls[r["field"], r["rtol"]]) for r in rows)
+    report("Nyx relative saving with wrapper", 100*(1-sum(map(study.size, rows))/best), 5.35)
+    hybrid = [r for r in study.read("ccsds") if r["task"] == "absolute" and r["coder"] == "hybrid"
+              and r["bits"] == "16" and r["bands"] == "3"]
+    auto = [r for r in study.read("spectra") if r["codec"] == "hier2-auto"]
+    if len(hybrid) != 9 or len(auto) != 9:
+        raise ValueError("expected nine spectral cases")
+    report("CCSDS hybrid saving vs auto", 100*(1-sum(map(study.size, hybrid))/sum(map(study.size, auto))),
+           13.6, 1)
+
+
+if __name__ == "__main__":
+    selection()
+    frozen()
+    parallel()
+    secondary()

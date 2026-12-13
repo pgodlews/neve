@@ -4,35 +4,27 @@
 
 ## Abstract
 
-A stack of spatial fields can be compressed jointly or as independent
-planes. Joint prediction can exploit persistent detail, but the same
-traversal can increase the cost of encoding rapidly evolving fields. We
-study this choice for hier2, a hierarchical predictive algorithm implemented
-in the Névé library. At each scale, hier2 combines spatial interpolation with
-an estimate of how a point changed relative to its neighbours. A binary
-range coder models the resulting residuals using local roughness and
-predictor disagreement. To select a layout, we compare trial encodings on
-a contiguous sample. Across 72 combinations of field, sample and absolute
-error tolerance from ocean reanalysis and fluid simulations, this procedure
-chose the smaller layout in 63 cases and used 0.46% more bytes in aggregate
-than an exhaustive choice. It used 6.9% fewer bytes in aggregate than
-selecting the smallest valid competitor for each case. A follow-up on
-60 cases from separate windows of the ocean and mixing data found a 14.5%
-aggregate reduction. On four new source families, a frozen evaluation
-including MGARD-X and CliZ v2 found 7.59% savings across 48 cases.
-A fixed joint layout was slightly smaller on that set. Removing continuity increased
-ocean bytes by 22.7% in that follow-up. Removing local roughness from
-the coding model increased mixing bytes by 18.7% with identical
-reconstructions. On four 16-bit imaging fields, hier2 lost all four
-comparisons at a one-unit error bound and won six of eight at looser
-bounds. On three imaging spectroscopy scenes it saved 8.5% overall
-against the smallest passing general-purpose controls, with a similar
-dependence on tolerance. A dedicated CCSDS 123 implementation with
-hybrid entropy coding used 13.6% fewer bytes than hier2 on those scenes.
-All hier2 reconstructions met their bounds. Serial
-decoding was slower than default SZ3. On a 24-field subset, eight
-CPU workers roughly doubled decode throughput with automatic selection
-and increased it 5.3–6.6 times with independent planes.
+Successive planes of a scientific grid can share spatial detail even
+when their values change. We study hier2, a hierarchical predictive
+compressor implemented in Névé. At each scale it blends spatial
+estimates with a prediction of the interpolation residual from an
+earlier plane. A range coder conditions on local roughness and predictor
+disagreement. Trial encodings of a small block determine whether to
+compress the planes jointly or independently.
+
+On 72 exploratory ocean and fluid simulation cases, sampled selection
+used 0.46% more bytes than exhaustive layout selection. We then froze
+the algorithm and tested 16 fields from four additional sources at
+three absolute error limits. The algorithm met all limits and used 7.59% fewer
+bytes in total than choosing the smallest passing competitor for each
+case. A fixed joint layout used 0.05% fewer bytes than sampled selection
+on these fields. At the middle limit, default SZ3 decoded 5.54 times
+faster with one worker. In a separate experiment, four independent
+groups of planes improved hier2 read throughput by 3.60 times for
+3.58% more bytes. A dedicated spectral codec outperformed hier2 on
+three imaging spectroscopy scenes. These results support using hier2
+for storage-sensitive grids with persistent spatial detail, particularly
+when parallel reads are available.
 
 ## 1. Research question
 
@@ -42,6 +34,15 @@ departure of a point from a local interpolant can persist across planes.
 In a simulation saved at long intervals that departure may become
 unpredictable. Can a compressor recognise when a third dimension is useful
 by inspecting a small block of the actual field?
+
+We ask three related questions. How much does continuity of interpolation
+residuals contribute to compression? How often does a local encoding
+trial recover the better layout? How much storage does it cost to decode
+several groups concurrently? Sections 3–6 describe exploratory and
+component studies. Section 7 reports the frozen comparison. Sections
+7.1–7.3 describe further experiments on the error metric, grouped
+reads and portability. The [reproduction guide](README.md) links the
+measurements to their inputs and analysis code.
 
 ### 1.1. Related prediction strategies
 
@@ -166,6 +167,11 @@ with any violation is ineligible for the size comparison.
 | Regridded GLORYS12 fields | 18 | 18 | 29.2% |
 | Turbulent radiative mixing | 36 | 34 | 11.4% |
 | Rayleigh–Bénard convection | 12 | 10 | 2.5% |
+| Total | 72 | 68 | 6.9% |
+
+The sampled selector chose the smaller hier2 layout in 63 of 72 cases.
+It used 0.46% more bytes than choosing the smaller complete output
+after encoding both layouts for every case.
 
 The reference for each case is the smallest passing stream among the
 tested SZ3, HPEZ, ZFP and SPERR configurations. Default SZ3 achieved about
@@ -191,7 +197,7 @@ levels, a separate year of the native ocean subset, and later frames from
 the same radiative mixing trajectories. These data were selected after the
 original evaluation. The 60 additional cases contain no convection fields.
 Full hier2 was smaller than the best valid competing output in 58 cases,
-using 6,124,839 bytes versus 7,159,743. Eleven SPERR outputs exceeded their
+using 6,124,839 bytes versus 7,159,743, a 14.5% saving. Eleven SPERR outputs exceeded their
 bounds and one HPEZ plane-wise run failed. Requiring every competitor to
 succeed leaves 47 wins in 48 cases.
 
@@ -240,7 +246,11 @@ the decoder's range rescaling to at most two bytes per bit. On 36 streams,
 including the imaging fields below, throughput increased by 5.4% on the M5
 and 1.4% on the i9. On 20 separate ocean and mixing windows the M5 gained
 3.0% and the i9 was effectively unchanged. This modest implementation
-gain leaves a substantial serial throughput gap to SZ3.
+gain leaves a substantial serial throughput gap to SZ3. In a further
+paired trial, changing how the decoder selected the range and updated
+probabilities improved development throughput by 2.90% on the M5.
+The change was only 0.14% on the 16 fields from section 7, so we
+retained the existing decoder.
 
 ### 5.1. A layout policy for parallel reads
 
@@ -389,6 +399,14 @@ all primary methods passed, it won 14 and saved 8.02%. Additional
 controls reserving a float32 rounding margin for CliZ and SPERR and
 changing the lossless stage in MGARD-X left every minimum unchanged.
 
+The primary saving is one minus the ratio of total hier2 bytes to
+the sum of the smallest passing control sizes. The two Athena snapshots
+contributed 69% of those control bytes. In a subsequent sensitivity
+analysis, omitting one source family at a time yielded savings between
+6.47% and 9.81%. Giving each family's saving equal weight yielded
+9.36%. These checks describe the influence of the sampled families.
+They cannot quantify uncertainty on a new simulation.
+
 The joint layout was smaller in all 48 cases. Auto selected it 47 times,
 using 0.05% more bytes than a fixed stack in total. Balanced selected it
 only 11 times. On a separate spacing experiment with eight atmospheric
@@ -422,11 +440,78 @@ relative limits of 1%, 0.1% and 0.01% after exponentiation and float32
 conversion. Auto saved 5.36% in total over the six comparisons. The
 choice of error metric was critical to the usefulness of the result.
 
+The [relative array mode](../results/relative.md) stores the transform,
+requested fraction $r$ and final plane digests. For positive input,
+an additive error of at most $\ln(1+r)$ in log space bounds the
+reconstructed-to-original ratio between $1/(1+r)$ and $1+r$ in exact
+arithmetic. We reserve room for casting and verify the actual float32
+output against $|y-x| \le r|x|$. With mixed signs we shift log magnitudes
+away from zero before applying the original signs, leaving a separate
+interval for exact zeros. The encoder refuses a stream if verification
+fails. This adds a full decode to encoding.
+
+With 155 additional bytes per Nyx volume, the saving against the
+earlier controls was 5.35%. No additional transform metadata was
+charged to those controls. All six velocity fields from Athena and
+both masked ROMS fields also met a 0.1% pointwise limit. We used these
+eight cases to check correctness only.
+
+### 7.2. Parallel reads within a volume
+
+Splitting a field into individual planes discards all cross-plane
+prediction. To retain part of that information, we partitioned $T$
+planes into consecutive groups of depth $\lceil T/K\rceil$, shortening
+the last group as needed. Each group has an independent model and
+can be decoded by one worker. We explored group sizes on the 16
+fields in section 7 and repeated the comparison on four ROMS and
+F3 volumes. These experiments followed the frozen evaluation.
+
+At 0.1% of range on Apple M5 Max, the [whole-array measurements](../results/split.md)
+gave the following results. Auto could use up to eight workers and
+chose a single stack on 15 of the 16 fields. The grouped runs used
+up to one worker per group. We timed warm in-memory calls including
+verification and output assembly.
+
+| Layout | Extra storage vs auto | Read MB/s | Middle-plane speedup |
+|---|---:|---:|---:|
+| Auto | — | 202.8 | 1.00× |
+| Up to two groups | 1.12% | 385.8 | 1.96× |
+| Up to four groups | 3.58% | 731.0 | 3.78× |
+| Up to eight groups | 8.23% | 1,258.4 | 7.39× |
+| Individual planes, eight workers | 50.03% | 1,279.8 | 53.65× |
+
+![Full reads with four groups reached 3.60 times the auto rate on 16 fields and 3.58 times on the four other volumes.](grouped-reads.svg)
+
+Four groups increased throughput by 3.60 times on the first set and
+3.58 times on the four additional volumes. The latter required 7.05%
+more storage. With a single worker on the first set, four groups
+reduced throughput from 200.1 to 194.3 MB/s.
+
+A separate [matched comparison](../results/split.md#identical-partitions-with-default-sz3)
+assigned one group per process to both hier2 and default 3-D SZ3.
+Across the 16 fields and three limits, hier2 was smaller in all 48
+pairs and used 20.41% fewer bytes in total. SZ3 decoded the payloads
+6.0–8.2 times faster. These batch timings exclude setup, array assembly
+and transfer between processes. The 20.41% saving compares against a
+single grouped control. Using the full set of original per-case minima
+as the denominator, grouped hier2 saved 5.06%.
+
+### 7.3. Portability of reconstructed values
+
+The [reader verification](../results/array_portability.md) covered
+100 absolute and 14 relative cases encoded on arm64 macOS. One auto
+decision repeated a forced layout, yielding 113 distinct streams.
+Both Rust and Numba on the original machine and on x86-64 Linux
+reproduced all float32 bytes. Indexed reads of the middle and last
+planes agreed with the corresponding full decodes. Both machines
+used NumPy 2.5.5 for the inverse relative transform. A different
+math library could cause a digest failure.
+
 ## 8. Interpretation and limits
 
 On the original samples the automatic layout saved 8.5% against always
-using a stack and 1.7% against always using independent planes. Its worst individual selection
-cost was 20.4%. In this sample, the practical value of selection is that a
+using a stack and 1.7% against always using independent planes. Its
+worst individual selection cost was 20.4%. In this sample, the practical value of selection is that a
 single configuration handled both persistent ocean fields and rapidly
 changing fluid simulations. The advantage over the better fixed layout
 in the aggregate was modest.
@@ -437,8 +522,10 @@ seasons and simulation families, measure variability by independent
 trajectory, and compare with domain-specific compressors on identical
 chunks. The component experiments test which choices help within
 hier2. Testing the same coding model with unrelated predictors would
-clarify whether these benefits transfer. The independent evaluation matched CPU budgets for in-memory
-calls and measured peak process memory, plane reads and speed magnitude
+clarify whether these benefits transfer.
+
+The independent evaluation matched CPU budgets for in-memory calls
+and measured peak process memory, plane reads and speed magnitude
 error. Cold range reads, kinetic energy budgets and threshold exceedances
 remain open. The new families use few windows per source and share
 tolerances on the same values. The 3D turbulence samples are from one
