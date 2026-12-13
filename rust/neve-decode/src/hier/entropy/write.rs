@@ -50,6 +50,8 @@ enum Mode {
     Range,
     Rans,
     Limit,
+    // Try rANS, then replay only if its complete envelope exceeds the budget.
+    PreferRans(usize),
 }
 
 fn encode<E: Events>(prefix: &[u8], frames: &[Frame], mode: Mode) -> (Vec<u8>, usize) {
@@ -79,11 +81,18 @@ fn encode<E: Events>(prefix: &[u8], frames: &[Frame], mode: Mode) -> (Vec<u8>, u
     let size = |parts: &[Vec<u8>]| {
         16 + frames.len() * (4 + 50 + 16) + parts.iter().map(Vec::len).sum::<usize>()
     };
-    let mut ans = mode == Mode::Rans;
+    let mut ans = false;
     let mut payloads = range;
-    if ans || (mode == Mode::Limit && 8 * size(&payloads) >= elements) {
+    if let Mode::PreferRans(cap) = mode {
+        payloads = traces.iter().map(rans).collect();
+        ans = size(&payloads) <= cap;
+        if !ans {
+            drop(payloads);
+            payloads = traces.iter().map(replay).collect();
+        }
+    } else if mode == Mode::Rans || (mode == Mode::Limit && 8 * size(&payloads) >= elements) {
         let trial: Vec<_> = traces.iter().map(|e| rans(e)).collect();
-        if ans || 100 * size(&trial) <= 103 * size(&payloads) {
+        if mode == Mode::Rans || 100 * size(&trial) <= 103 * size(&payloads) {
             ans = true;
             payloads = trial;
         }

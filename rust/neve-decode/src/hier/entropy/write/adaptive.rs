@@ -302,6 +302,10 @@ fn adaptive_writes() {
         write!(out, ",decode_ns_{i}").unwrap();
     }
     writeln!(out).unwrap();
+    for_inputs(&root, |key, x| bench(&root, key, x, &mut out, &mut writes));
+}
+
+fn for_inputs(root: &Path, mut visit: impl FnMut(&str, &Input)) {
     for line in fs::read_to_string(root.join("cases.csv"))
         .unwrap()
         .lines()
@@ -323,6 +327,8 @@ fn adaptive_writes() {
             shape,
             bound: row[4].parse().unwrap(),
         };
-        bench(&root, &key, &x, &mut out, &mut writes);
+        visit(&key, &x);
     }
 }
+
+mod selection;

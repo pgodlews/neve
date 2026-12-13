@@ -29,14 +29,14 @@ def fields(cache):
         yield sample, name, x
 
 
-def prepare(cache, directory):
+def prepare(cache, directory, source=fields):
     import grid_bench as grid
     from neve import array, rust_encode
     import numpy as np
 
     directory.mkdir(exist_ok=True, parents=True)
     cases = []
-    for i, (sample, name, x) in enumerate(fields(cache)):
+    for i, (sample, name, x) in enumerate(source(cache)):
         print(i, sample, name, flush=True)
         x = np.ascontiguousarray(x, dtype="<f4")
         if not np.isfinite(x).all():
