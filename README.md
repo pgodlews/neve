@@ -140,6 +140,11 @@ down to one of 2–255 levels. Apply any calibration before computing the
 map and compressing. See the [derivation and three-scene test](results/spectral_angles.md)
 for angular and average errors, map sizes and limitations.
 
+A small angular error can still [change a classification](results/spectral_labels.md).
+A [separate experiment](results/decision_repair.md) restored selected
+bands to preserve two fixed classifiers. The public API enforces the
+requested intensity tolerances only.
+
 ### Adaptive precision for volumes
 
 For a scalar volume shaped `(Z, Y, X)`, use `layout="stack"` to predict

@@ -360,6 +360,20 @@ angular margin above 2° retained their nearest direction under the 1°
 constraint, as expected by the triangle inequality. These within-scene
 tests illustrate how aggregate accuracy can conceal disagreements.
 
+### 6.7. Restoring individual decisions
+
+A [follow-up](../results/decision_repair.md) froze one pair of models
+per scene using the first training split. We restored selected original
+band values at pixels where either model disagreed with its original
+decision. At each step we chose the band giving the largest improvement
+in the original winner's margin over its current rival, prioritising
+the linear discriminant when both disagreed. On the conservative map,
+7,692 restored samples and their locations took 20,670 additional bytes
+(2.09%). Both decisions matched on all 39,906 pixels, including training
+and unlabelled pixels. All angular and absolute limits held. The same
+approach worked with CCSDS streams. The encoder needs the fixed models,
+and the result makes no prediction about agreement for other models.
+
 ## 7. Interpretation and limits
 
 On the original samples the automatic layout saved 8.5% against always

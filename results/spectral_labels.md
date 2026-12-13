@@ -43,6 +43,9 @@ Most of the storage saving came from Pavia University. Most changed
 predictions came from Indian Pines. A single angle threshold does not set
 a common risk of disagreement across scenes.
 
+A [follow-up experiment](decision_repair.md) used selected original
+band values to preserve decisions for two frozen classifiers.
+
 ## A check on the cosine decisions
 
 For a fixed class direction, changing the input direction by at most
