@@ -86,3 +86,33 @@ architecture. The Linux run used reduced scheduling priority.
 
 For the additional windows, add `--validation` to the preparation command
 and specify a different directory for both preparation and timing.
+
+## Follow-up on range and probability updates
+
+A second experiment on Apple M5 Max tested explicit conditional selection
+for the range, code and two probability updates. All 72 streams decoded
+identically across both builds and all repetitions. The development
+improvement was concentrated in imaging (+3.68%). The follow-up windows
+and independent fields showed little gain, with a small decrease on
+Athena (−0.33%). We kept the decoder at `b0685f0` unchanged.
+
+| Corpus | Streams | Existing MB/s | Candidate MB/s | Change |
+|---|---:|---:|---:|---:|
+| Development including imaging | 36 | 126.83 | 130.51 | +2.90% |
+| Additional ocean and mixing windows | 20 | 223.96 | 225.37 | +0.63% |
+| OISST, NCEP, WRF and Athena | 16 | 201.06 | 201.33 | +0.14% |
+
+Each rate divides total decoded bytes by the sum of the per-stream
+median times. These are separate sessions from the earlier CPU study.
+Treat sub-percent differences as inconclusive. The candidate was
+selected after exploratory trials on development data.
+
+For reproduction, build the existing extension at `b0685f0` as above.
+In a separate source copy apply the [candidate patch](../exp/rc_select.patch)
+with `git apply` and rebuild using identical flags. Run the current
+[paired driver](../exp/serial_decode.py) with `--repeats 8` for each
+corpus. Prepare the three directories using the default, `--validation`
+and `--independent` respectively. The last corpus uses 0.1% of each
+field's range. [All 576 paired measurements](rc_select.csv) include
+input and output SHA-256 digests. Each pair alternates call order after
+one warm-up, with digest comparisons outside the timer.

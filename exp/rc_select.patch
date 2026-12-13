@@ -1,0 +1,35 @@
+--- a/rust/neve-decode/src/rc.rs
++++ b/rust/neve-decode/src/rc.rs
+@@ -62,13 +62,8 @@
+         q = q.clamp(48, ONE - 48);
+         let bound = (self.range >> PB) * q;
+-        let bit;
+-        if self.code < bound {
+-            self.range = bound;
+-            bit = 0;
+-        } else {
+-            self.code -= bound;
+-            self.range -= bound;
+-            bit = 1;
+-        }
++        let one = self.code >= bound;
++        self.range = if one { self.range - bound } else { bound };
++        self.code -= if one { bound } else { 0 };
++        let bit = one as u32;
+         // At entry range >= 2^24. With q clamped, each subrange
+         // is >= 512 * 48, so at most two bytes are needed.
+@@ -84,11 +79,7 @@
+             self.pos += n;
+         }
+-        if bit == 0 {
+-            p.f += ((ONE - p.f as u32) >> 4) as u16;
+-            p.s += ((ONE - p.s as u32) >> 7) as u16;
+-        } else {
+-            p.f -= p.f >> 4;
+-            p.s -= p.s >> 7;
+-        }
++        let (f, s) = (u32::from(p.f), u32::from(p.s));
++        p.f = (if one { f - (f >> 4) } else { f + ((ONE - f) >> 4) }) as u16;
++        p.s = (if one { s - (s >> 7) } else { s + ((ONE - s) >> 7) }) as u16;
+         bit
+     }

@@ -22,9 +22,14 @@ def extension(name, path):
     return module
 
 
-def cases(cache, validation):
+def cases(cache, validation, independent=False):
     import grid_bench
 
+    if independent:
+        from independent import fields
+        for source, sample, field, x in fields(cache):
+            yield source, sample, field, x, (float(x.max())-float(x.min()))*.001
+        return
     if validation:
         for sample, field, x, bounds in grid_bench.validation(cache):
             yield "validation", sample, field, x, bounds[1]
@@ -36,12 +41,12 @@ def cases(cache, validation):
                 yield source.__name__, sample, field, x, eb
 
 
-def prepare(cache, directory, validation=False):
+def prepare(cache, directory, validation=False, independent=False):
     directory.mkdir(parents=True, exist_ok=True)
     with (directory / "cases.csv").open("w", newline="") as f:
         writer = csv.writer(f, lineterminator="\n")
         writer.writerow(["source", "sample", "field", "bound", "raw_bytes", "stream_sha256"])
-        for i, (source, sample, field, x, eb) in enumerate(cases(cache, validation)):
+        for i, (source, sample, field, x, eb) in enumerate(cases(cache, validation, independent)):
             blob = neve.compress_array(x, eb, encoder="rust")
             (directory / f"{i}.nva").write_bytes(blob)
             writer.writerow([source, sample, field, eb, x.nbytes, hashlib.sha256(blob).hexdigest()])
@@ -101,17 +106,19 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=pathlib.Path)
     parser.add_argument("--prepare-from", type=pathlib.Path, metavar="CACHE")
-    parser.add_argument("--validation", action="store_true", help="prepare separate ocean and mixing windows")
+    inputs = parser.add_mutually_exclusive_group()
+    inputs.add_argument("--independent", action="store_true", help="prepare 16 fields at 0.1% of range")
+    inputs.add_argument("--validation", action="store_true", help="prepare separate ocean and mixing windows")
     parser.add_argument("--original", type=pathlib.Path)
     parser.add_argument("--candidate", type=pathlib.Path)
     parser.add_argument("--output", type=pathlib.Path)
     parser.add_argument("--repeats", type=int, default=10)
     args = parser.parse_args()
     if args.prepare_from:
-        prepare(args.prepare_from, args.directory, args.validation)
+        prepare(args.prepare_from, args.directory, args.validation, args.independent)
         sys.exit(0)
-    if args.validation:
-        parser.error("--validation applies only to --prepare-from")
+    if args.validation or args.independent:
+        parser.error("dataset selection applies only to --prepare-from")
     if not (args.original and args.candidate and args.output):
         parser.error("provide --original, --candidate and --output to time both decoders")
     if args.repeats < 2 or args.repeats % 2:
