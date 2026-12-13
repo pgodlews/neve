@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"exp"))
+import adaptive_summary as adaptive
 import entropy_scaling
 import entropy_trial as entropy
 import independent_summary as study
@@ -100,6 +101,28 @@ def scaling():
         report(f"{chip} tight four-group rANS / joint range", rate, tight, 2, "x")
 
 
+def adaptive_choices():
+    results = adaptive.reports()
+    rows = results["m5"]
+    capped = adaptive.metrics(rows, "bounded")
+    report("Capped storage growth", capped["extra"], 1.97)
+    report("Capped maximum growth", capped["worst"], 7.85)
+    for profile, expected in (("bounded", 0), ("quick", 21), ("fixed8", 25)):
+        report(profile+" cases exceeding 8%", adaptive.metrics(rows, profile)["over"], expected, 0, "")
+    report("Capped encoding attempts", sum(r["attempts"] for r in rows), 161, 0, "")
+    for chip, ratio, gain, fraction, reads in (("m5", 3.98, 18.9, 96.5, 2.10),
+                                             ("i9", 3.47, 20.9, 95.6, 1.83),
+                                             ("ryzen", 3.75, 16.8, 96.8, 1.71)):
+        rows = results[chip]
+        cap = adaptive.metrics(rows, "bounded")
+        baseline = adaptive.metrics(rows, "range_cap")
+        best = adaptive.metrics(rows, "oracle")
+        report(f"{chip} capped read speedup", cap["speed"], ratio, 2, "x")
+        report(f"{chip} gain over capped range search", 100*(cap["read"]/baseline["read"]-1), gain, 1)
+        report(f"{chip} fraction of best eligible throughput", 100*cap["read"]/best["read"], fraction, 1)
+        report(f"{chip} break-even reads", cap["payback"], reads, 2, "")
+
+
 def secondary():
     controls = defaultdict(list)
     for r in study.read("nyx_relative"):
@@ -125,4 +148,5 @@ if __name__ == "__main__":
     parallel()
     residual_coding()
     scaling()
+    adaptive_choices()
     secondary()

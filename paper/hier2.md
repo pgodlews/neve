@@ -334,6 +334,41 @@ matters when choosing the residual coder. These tests use shared
 machines and warm in-memory data. They do not measure cold reads,
 GPU throughput or parallel encoding.
 
+### 5.4. Joint selection of partitions and residual coder
+
+We tested two [selection policies](../results/adaptive.md) on 20 finite
+fields from mixing, convection, imaging, cosmology, seismic and volume
+datasets, distinct from the 16 fields in the preceding parallel study.
+Each field used absolute tolerances of 1%, 0.1% and 0.01% of its range.
+The same eight configurations were timed on each CPU. They combined
+targets of one, two, four or eight groups with range coding or rANS.
+
+The first policy sampled 4,096 spatial midpoint errors before writing.
+If at least a quarter of them exceeded the tolerance, it chose rANS with up
+to eight groups. Otherwise it chose range coding with up to four
+groups. This gave 5.51–6.87 times the joint range throughput, but
+21 of 60 arrays grew by more than 8%. Always requesting eight groups
+with rANS read faster on all three CPUs and exceeded 8% on 25 arrays.
+
+The second policy imposed an 8% limit on each array relative to its
+joint range stream. It tried larger group counts first, testing
+rANS before range only when the reference occupied at least 1.5 bits
+per value. Both policies required at least 65,536 values per group on
+average for a split. The capped search stopped at the first eligible
+stream. Total storage grew by 1.97% and the worst increase was 7.85%.
+
+![Per-case storage growth and aggregate read throughput](adaptive.svg)
+
+The capped search improved throughput by factors of 3.98, 3.47 and
+3.75 on Apple, Intel and AMD respectively. At the same cap it improved
+on range-only partition search by 16.8–20.9%. The policy achieved
+95.6–96.8% of the aggregate throughput obtained by picking the fastest
+eligible median for each case in hindsight. It required 161 encodings
+for 60 arrays, increasing verified write time by 58–71%. Timed writes
+reused prepared headers and included a serial verification decode.
+The additional write time was recovered after two to three full reads
+in this in-memory experiment.
+
 ## 6. Transfer to integer imaging data
 
 We tested the unchanged method on a brain volume, two fluorescence

@@ -6,21 +6,23 @@ The later grouped and relative experiments answer separate questions.
 
 ## Check the reported numbers offline
 
-From the checkout root, use Python 3.11 or newer. All three commands
+From the checkout root, use Python 3.11 or newer. All four commands
 use the standard library and the committed CSV files.
 
 ```sh
 python paper/check.py
 python exp/independent_summary.py
 python exp/entropy_scaling.py
+python exp/adaptive_summary.py
 ```
 
-The [first script](check.py) checks 36 rounded results, including the
+The [first script](check.py) checks 54 rounded results, including the
 exploratory and frozen savings, source weighting, throughput ratios, residual coding,
 relative precision and the dedicated spectral control. A mismatch
 raises an error. The second prints per-source totals, failures and
 timings. The third checks cross-platform hashes and reports memory
-and throughput on Apple, Intel and AMD. Reproducing
+and throughput on Apple, Intel and AMD. The fourth checks adaptive
+choices, byte caps and matched timings. Reproducing
 the codec runs requires the original input data and software described below.
 
 Run `python paper/figure.py` to regenerate the
@@ -28,13 +30,17 @@ Run `python paper/figure.py` to regenerate the
 [per-field records](../results/split.csv). It uses the ratio of sums
 of median call times and the ratio of total stored bytes.
 
+Run `python paper/adaptive_figure.py` to regenerate the
+[adaptive policy comparison](adaptive.svg) from the
+[three-CPU measurements](../results/adaptive.md).
+
 ## Experiments and scope
 
 | Draft section | Question | Sources, methods and measurements |
 |---|---|---|
 | 2 | How are predictions and errors represented? | [Format](../FORMAT.md) and [array interface](../src/neve/array.py) |
 | 3–4 | Which components help on ocean and simulation data? | [Original 72 cases](../results/grids.md) and [ablation and follow-up](../results/hier2_ablation.md) |
-| 5 | What changes throughput? | [Parallel scaling](../results/grid_speed.md), [layout policy](../results/layout.md), [paired serial trials](../results/serial_decode.md), [residual coding](../results/entropy.md) and [three-CPU replication](../results/entropy_scaling.md) |
+| 5 | What changes throughput? | [Parallel scaling](../results/grid_speed.md), [layout policy](../results/layout.md), [paired serial trials](../results/serial_decode.md), [residual coding](../results/entropy.md), [three-CPU replication](../results/entropy_scaling.md) and [adaptive choices](../results/adaptive.md) |
 | 6 | Does the method transfer to imaging? | [Integer volumes](../results/imaging.md), [26 neighbours](../results/cube.md), [neural prediction](../results/tiny.md), [spectral cubes](../results/spectra.md) and [CCSDS control](../results/ccsds.md) |
 | 7 | How does frozen hier2 perform on new sources? | [Protocol](../results/independent_protocol.md), [build and run](../results/independent_reproduction.md) and [48 paired cases](../results/independent.md) |
 | 7.1 | What happens on volumes with a wide dynamic range? | [Secondary protocol](../results/transfer_protocol.md), [absolute and log trials](../results/transfer.md) and [relative API](../results/relative.md) |

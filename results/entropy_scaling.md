@@ -12,6 +12,9 @@ The machines were shared and the Linux jobs ran at reduced priority.
 Small differences can reflect scheduling. Compare methods within each
 machine before comparing absolute rates between CPUs.
 
+A [subsequent study](adaptive.md) selects the coder and group count
+together and measures the write cost of limiting storage growth.
+
 ## Event storage and peak resident memory
 
 The [original rANS experiment](entropy.md) buffered a context index
