@@ -137,7 +137,7 @@ fn benchmark_case(root: &Path, key: &str, x: &Input, pool: &ThreadPool, csv: &mu
     let write = |parallel| {
         let start = Instant::now();
         let (c, b, stats) = if parallel {
-            select_with(x, &layouts, 2, 8, LIMIT, |layout, mode| {
+            select_with::<true>(x, &layouts, 2, 8, LIMIT, |layout, mode| {
                 pooled_encode(pool, layout, mode)
             })
         } else {
@@ -286,6 +286,7 @@ fn uneven_groups_share_workers_and_replay_in_order() {
     let range = serial(Mode::Range);
     let reference = read(&range);
     assert_eq!(reference.len(), input.len());
+    let mut scratch = fast::Workspace::default();
     for n in [1, 2, 4] {
         let threads = pool(n);
         for (mode, expected) in [
@@ -296,6 +297,7 @@ fn uneven_groups_share_workers_and_replay_in_order() {
         ] {
             let data = pooled_encode(&threads, &layout, mode);
             assert_eq!(&data, expected);
+            assert_eq!(scratch.decode(&threads, &data), reference);
             assert_eq!(pooled_read(&threads, &data, false), reference);
             assert_eq!(pooled_read(&threads, &data, true), reference);
         }
@@ -313,6 +315,11 @@ fn uneven_groups_share_workers_and_replay_in_order() {
             )))
             .is_err()
         );
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+            || scratch.decode(&threads, &broken)
+        ))
+        .is_err());
+        assert_eq!(scratch.decode(&threads, &ans), reference);
         assert_eq!(pooled_read(&threads, &ans, true), reference);
     }
 }
@@ -338,15 +345,16 @@ fn peak_write() {
                 }
                 "pool" => {
                     let pool = pool(LIMIT);
-                    let (c, b, _) =
-                        select_with(x, &layouts, 2, 8, LIMIT, |l, m| pooled_encode(&pool, l, m));
+                    let (c, b, _) = select_with::<true>(x, &layouts, 2, 8, LIMIT, |l, m| {
+                        pooled_encode(&pool, l, m)
+                    });
                     let y = pooled_read(&pool, &b, true);
                     (c, b, y)
                 }
                 mode @ ("slab" | "pipe") => {
                     let pool = pool(LIMIT);
                     let mut scratch = fast::Workspace::default();
-                    let (c, b, _) = scratch.write(&pool, x, &layouts, mode == "pipe");
+                    let (c, b, _) = scratch.write::<true>(&pool, x, &layouts, mode == "pipe");
                     let y = scratch.decode(&pool, &b);
                     (c, b, y)
                 }

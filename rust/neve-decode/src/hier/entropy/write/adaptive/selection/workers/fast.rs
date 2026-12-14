@@ -119,7 +119,7 @@ impl Workspace {
         self.values.resize(n, 0.);
         self.mask.resize(n, false);
     }
-    pub(super) fn write(
+    pub(super) fn write<const ALLOW_RANS: bool>(
         &mut self,
         pool: &ThreadPool,
         x: &Input,
@@ -127,7 +127,7 @@ impl Workspace {
         pipe: bool,
     ) -> (Choice, Vec<u8>, Stats) {
         self.resize(x.values.len());
-        select_with(x, layouts, 2, 8, LIMIT, |l, m| {
+        select_with::<ALLOW_RANS>(x, layouts, 2, 8, LIMIT, |l, m| {
             if l.parts.len() == 1 {
                 let g = group(&l.parts[0], &mut self.values, &self.mask, m, pipe);
                 return finish_groups(l, m, vec![g]);
@@ -247,9 +247,9 @@ fn fast_io() {
                 let i = (round + j) % 3;
                 let start = Instant::now();
                 let (c, b, s) = if i == 0 {
-                    select_with(x, &layouts, 2, 8, LIMIT, |l, m| pooled_encode(&pool, l, m))
+                    select_with::<true>(x, &layouts, 2, 8, LIMIT, |l, m| pooled_encode(&pool, l, m))
                 } else {
-                    work.write(&pool, x, &layouts, i == 2)
+                    work.write::<true>(&pool, x, &layouts, i == 2)
                 };
                 let enc = start.elapsed().as_nanos();
                 let y = if i == 0 {
@@ -316,3 +316,5 @@ fn fast_io() {
         }
     });
 }
+
+mod plain;

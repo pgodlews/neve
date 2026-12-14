@@ -57,12 +57,12 @@ fn select(
     percent: u8,
     max_workers: usize,
 ) -> (Choice, Vec<u8>, Stats) {
-    select_with(x, layouts, margin, percent, max_workers, |l, mode| {
+    select_with::<true>(x, layouts, margin, percent, max_workers, |l, mode| {
         encode::<Compact>(l.prefix, &l.parts, mode).0
     })
 }
 
-fn select_with(
+fn select_with<const ALLOW_RANS: bool>(
     x: &Input,
     layouts: &[Layout],
     margin: usize,
@@ -77,7 +77,7 @@ fn select_with(
     };
     let slack = (joint.len() as u128 * u128::from(percent) / 100) as usize;
     let cap = joint.len() + slack;
-    let try_ans = 16 * joint.len() >= 3 * x.values.len();
+    let try_ans = ALLOW_RANS && 16 * joint.len() >= 3 * x.values.len();
     let reset = if margin > 0 {
         stats.gain = continuity(x);
         reset_bytes(x, joint.len(), stats.gain)
