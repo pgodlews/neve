@@ -113,7 +113,8 @@ def paired(records, rows, expected):
         if r["stream_sha256"] != stream:
             raise ValueError("timed different stream")
         ref = expected[key]
-        m = result.setdefault(key, dict(raw=4*ref["t"]*ref["y"]*ref["x"],
+        m = result.setdefault(key, dict(sample=key[0], field=key[1].split("-")[0],
+                                        raw=4*ref["t"]*ref["y"]*ref["x"],
                                         ans=ref["codec"] == "rans"))
         m[mode+"_verified"] = timings(r, "verified", 4)
         m[mode+"_read"] = timings(r, "read", 6)
@@ -157,6 +158,9 @@ if __name__ == "__main__":
         if args.collect:
             write(args.output, rows)
         for chip, data in results.items():
+            ci = pool.intervals(data, pairs=(("range_read", "mixed_read"),))
+            lo, hi = ci["mixed_read"]
+            print(chip, f"read gain interval {100*(lo-1):.2f}% to {100*(hi-1):.2f}%")
             for group in (data, [r for r in data if r["ans"]]):
                 print(chip, len(group), "MB/s", *(f"{m}={pool.rate(group, m):.2f}" for m in
                       ("range_verified", "mixed_verified", "range_read", "mixed_read")))

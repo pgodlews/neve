@@ -8,6 +8,8 @@ import adaptive_summary as adaptive
 import entropy_scaling
 import entropy_trial as entropy
 import independent_summary as study
+import fast_trial
+import plain_trial
 import pool_trial
 import selection_summary as selection_costs
 
@@ -162,6 +164,44 @@ def pooled_io():
             report(f"{chip} peak memory ({mode})", peaks[chip][mode], expected, 2, " MiB")
 
 
+def pipeline():
+    hosts, peaks = fast_trial.reports()
+    common = fast_trial.common(hosts)
+    if len(common) != 180:
+        raise ValueError("matched control failed a tolerance")
+    streams = fast_trial.trial.read(plain_trial.ROOT/"results/plain.csv")
+    total = plain_trial.audit(streams)
+    raw = plain_trial.reports(streams)
+    for chip, encode, verified, rss, read, subset in (
+            ("m5", 11.38, 9.58, 25.84, 19.27, 81.85),
+            ("i9", 21.95, 18.81, 10.99, 19.81, 72.52),
+            ("ryzen", 16.88, 14.80, 12.71, 18.63, 67.85)):
+        rows = list(hosts[chip].values())
+        for op, expected in (("encode", encode), ("verified", verified)):
+            speed = pool_trial.speed(rows, "pool_"+op, "pipe_"+op)
+            report(f"{chip} pipeline {op} gain", 100*(speed-1), expected)
+        report(f"{chip} pipeline peak reduction",
+               100*(1-peaks[chip]["pipe"]/peaks[chip]["pool"]), rss)
+        ans = [r for r in raw[chip] if r["ans"]]
+        if len(ans) != 69 or not all(r["mixed_read"] < r["range_read"] for r in ans):
+            raise ValueError("changed rANS subset or read wins")
+        for group, expected in ((raw[chip], read), (ans, subset)):
+            speed = pool_trial.speed(group, "range_read", "mixed_read")
+            report(f"{chip} mixed read gain ({len(group)} cases)", 100*(speed-1), expected)
+    rows = list(hosts["m5"].values())
+    mixed = sum(r["nbytes"] for r in rows)
+    report("Mixed byte overhead vs range only", 100*(mixed/total-1), .77)
+    for name, expected in (("sz3", 11.56), ("zfp", 68.18)):
+        if any(host[k][name+"_bytes"] != hosts["m5"][k][name+"_bytes"]
+               for host in hosts.values() for k in common):
+            raise ValueError("changed control sizes")
+        report(f"Saving vs matched {name}",
+               100*(1-mixed/sum(r[name+"_bytes"] for r in rows)), expected)
+    for mode, expected in (("slab", 646), ("sz3", 3930), ("zfp", 3167)):
+        report(f"Apple matched read ({mode})", pool_trial.rate(rows, mode+"_read"),
+               expected, 0, " MB/s")
+
+
 def secondary():
     controls = defaultdict(list)
     for r in study.read("nyx_relative"):
@@ -190,4 +230,5 @@ if __name__ == "__main__":
     adaptive_choices()
     selection_work()
     pooled_io()
+    pipeline()
     secondary()

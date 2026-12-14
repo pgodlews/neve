@@ -122,20 +122,23 @@ def speed(rows, control, mode):
     return sum(r[control] for r in rows)/sum(r[mode] for r in rows)
 
 
-def intervals(rows, draws=4000):
+def intervals(rows, draws=4000, pairs=PAIRS):
     """Resample fields within sets, always keeping their three bounds together."""
+    fields = tuple(dict.fromkeys(name for pair in pairs for name in pair))
+    if len({mode for _, mode in pairs}) != len(pairs):
+        raise ValueError("each measured mode needs a unique denominator")
     rng = Random(6401)
     by_set = {g: {} for g in SETS}
     for r in rows:
-        totals = by_set[r["sample"]].setdefault(r["field"], [0.] * len(READ+WRITE))
-        for i, p in enumerate(READ+WRITE):
+        totals = by_set[r["sample"]].setdefault(r["field"], [0.] * len(fields))
+        for i, p in enumerate(fields):
             totals[i] += r[p]
     strata = [list(group.values()) for group in by_set.values()]
-    estimates = {mode: [] for _, mode in PAIRS}
+    estimates = {mode: [] for _, mode in pairs}
     for _ in range(draws):
         picked = [x for values in strata for x in rng.choices(values, k=len(values))]
-        sums = dict(zip(READ+WRITE, map(sum, zip(*picked)), strict=True))
-        for control, mode in PAIRS:
+        sums = dict(zip(fields, map(sum, zip(*picked)), strict=True))
+        for control, mode in pairs:
             estimates[mode].append(sums[control]/sums[mode])
     for ratios in estimates.values():
         ratios.sort()

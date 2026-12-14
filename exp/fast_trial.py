@@ -68,7 +68,7 @@ def audit(rows, rivals, reference):
                 raise ValueError("unexpected or duplicate case")
             seen.add((key, name))
             ref = reference[key]
-            m = metrics.setdefault(key, dict(raw=4*ref["t"]*ref["y"]*ref["x"], **ref))
+            m = metrics.setdefault(key, dict(field=key[1].split("-")[0], raw=4*ref["t"]*ref["y"]*ref["x"], **ref))
             error = float(r["max_error"])
             if not isfinite(error) or error < 0 or int(r["nbytes"]) < 1:
                 raise ValueError("bad reconstruction or size")
@@ -138,11 +138,19 @@ def show(runs, peaks):
         for name in WRITERS:
             print(name, *(f"{op}={pool.rate(rows, name+'_'+op):.2f}" for op in
                           ("encode", "verified", "read") if name != "pipe" or op != "read"))
+        ci = pool.intervals(rows, pairs=(("pool_encode", "pipe_encode"),
+                                         ("pool_verified", "pipe_verified")))
+        for op, (lo, hi) in ci.items():
+            print(op, f"gain interval {100*(lo-1):.2f}% to {100*(hi-1):.2f}%")
         for name in NATIVE:
             failed = [key for key, r in host.items() if r[name+"_error"] > float(r["bound"])]
             print(name, len(failed), "bound failures", failed[:5])
         paired = [host[k] for k in valid]
         print(len(paired), "common cases")
+        if len(paired) == len(rows):
+            for name, (lo, hi) in pool.intervals(rows, pairs=[
+                    ("nbytes", m+"_bytes") for m in NATIVE]).items():
+                print(name, f"saving interval {100*(1-hi):.2f}% to {100*(1-lo):.2f}%")
         if paired:
             for name in ("pipe", *NATIVE):
                 size = "nbytes" if name == "pipe" else name+"_bytes"

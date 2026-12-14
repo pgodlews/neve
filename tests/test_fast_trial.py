@@ -62,3 +62,11 @@ def test_pairing(reference):
     keys = fast.common(runs)
     assert (rivals[0]["sample"], rivals[0]["case"]) not in keys
     assert len(keys) == len(reference)-1
+
+
+def test_resample_fields_as_units():
+    rows = [dict(sample=g, field="same", a=a, b=b)
+            for g in fast.pool.SETS for a, b in [(2, 1), (4, 5), (6, 2)]]
+    assert fast.pool.intervals(rows, 100, pairs=[("a", "b")]) == {"b": (1.5, 1.5)}
+    with pytest.raises(ValueError, match="unique"):
+        fast.pool.intervals(rows, 100, pairs=[("a", "b"), ("b", "b")])

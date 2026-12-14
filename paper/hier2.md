@@ -418,6 +418,46 @@ final slice. Timings exclude pool startup. On one 128³ CT crop the
 median process peak for a verified write increased by 12–19 MiB
 across hosts, including pool startup.
 
+### 5.7. Reusing memory and overlapping reference coding
+
+In a [paired trial](../results/fast.md) on the same 180 cases we
+reused the prediction and mask buffers across layouts and verification.
+We also overlapped prediction with range coding in the reference pass,
+retaining a single probability state across batches of 8,192 events.
+Every selected stream remained byte-identical to the previous writer.
+
+| CPU | Encoding gain | Verified write gain | Peak RSS reduction on one 128³ CT crop |
+|---|---:|---:|---:|
+| Apple | 11.38% | 9.58% | 25.84% |
+| Intel | 21.95% | 18.81% | 10.99% |
+| AMD | 16.88% | 14.80% | 12.71% |
+
+At the same first-axis boundaries and eight-worker limit, hier2 used
+11.56% fewer bytes in aggregate than SZ3 and 68.18% fewer than ZFP.
+All 180 cases passed the error check for all three codecs. Both
+controls ran substantially faster. On Apple, for example, reads reached
+646 MB/s for hier2, 3,930 MB/s for SZ3 and 3,167 MB/s for ZFP.
+Hier2 paid for partition selection when writing and checked digests
+when reading. The controls used separate buffers with native headers
+and received the chosen boundaries directly. This experiment measures
+a fixed partition policy on previously studied fields. Section 7
+reports the separate frozen evaluation.
+
+### 5.8. Raw-input encoding and reader compatibility
+
+We then [generated headers directly from the source fields](../results/plain.md),
+including the per-group allowance for float32 rounding. We compared
+a range-only option with the adaptive range and rANS option. Their
+layouts and decoded values agreed on all 180 cases. The existing
+reader decoded every range-only array and its final plane separately.
+
+The adaptive writer chose rANS on 69 arrays. It used 0.77% more
+bytes in aggregate and raised read throughput by 19.27% on Apple,
+19.81% on Intel and 18.63% on AMD. Within the 69 cases that used
+rANS, the gains were 81.85%, 72.52% and 67.85%, respectively. The
+rANS payload remains experimental. Only the range-only path guarantees
+an existing NVA1 representation for every selected layout.
+
 ## 6. Transfer to integer imaging data
 
 We tested the unchanged method on a brain volume, two fluorescence
