@@ -32,6 +32,10 @@ and its readers.
 - Ingest from the ECMWF ARCO Zarr store, EODC and CDS GRIB, with accumulated variables
   turned into hourly values, and a job dispatcher (HTTP and SQLite) with an uploader to
   Hugging Face.
+- A CDS GRIB month is checked to be complete and in hourly order before it is
+  de-accumulated, and a pack is refused unless it holds exactly the hours of its month.
+  The ingest command decodes one CDS variable at a time and uploads packs that are already
+  on disk but missing on the Hub without downloading the source again.
 - Manifests list each file by its path in the repository, size and SHA-256; a builder's
   local path is never written to them.
 - Dispatcher: workers authenticate with a bearer token, a unit name from a request is

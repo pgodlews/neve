@@ -171,7 +171,23 @@ def _compute_correction(x: np.ndarray, y_inner: np.ndarray, wet: np.ndarray, eb:
         return np.float32(0.0)
     deficit = float(x[wet].astype(np.float64).sum() - y_tmp[wet].astype(np.float64).sum())
     floor = float(x[s].min())
-    return _c32(max(deficit / int(s.sum()), floor), x[s], eb)
+    c = _c32(max(deficit / int(s.sum()), floor), x[s], eb)
+    # float64 sources only: _c32's last resort, float32(min), can round away from a
+    # float64 value. 0.0 always qualifies (these cells decoded to 0 within eb). A
+    # float32 minimum is exact, so for float32 sources this never changes c.
+    if not np.all(np.abs(np.float64(c) - x[s].astype(np.float64)) <= eb):
+        c = np.float32(0.0)
+    return c
+
+
+def _source(x) -> np.ndarray:
+    """The array the bound is promised against: float64 input stays float64 (rounding it
+    to float32 first would add up to half a float32 spacing to the error, unchecked);
+    everything else becomes float32, as before."""
+    x = np.asarray(x)
+    if x.dtype.kind == "f" and x.dtype.itemsize == 8:
+        return x.astype(np.float64, copy=False)
+    return np.asarray(x, np.float32)
 
 
 def _verify_ewd2(x: np.ndarray, y: np.ndarray, nan_mask: np.ndarray, eb: float) -> None:
@@ -203,8 +219,12 @@ def compress_v2(
     non-negativity everywhere, and optional per-chunk mass conservation (`mass_correct=True`).
     Uses context-coded wet/dry masks (`mask_coder="ctx"`) by default, cutting sparse
     flux packs (e.g. `tp`) by ~27-40% and halving progressive preview size.
+
+    float64 input is encoded and verified as float64 (by the Python encoder: the Rust
+    one takes float32), so `eb` holds against the values passed in; other dtypes are
+    converted to float32 first. The decoded array is float32 either way.
     """
-    x = np.asarray(x, np.float32)
+    x = _source(x)
     nan_mask = np.isnan(x)
     valid = ~nan_mask
     if valid.any() and float(x[valid].min()) < -eb:
@@ -213,7 +233,7 @@ def compress_v2(
     if not 0.0 <= dry_below <= float(eb):
         raise ValueError("wetdry v2: dry_below must be within [0, eb]")
     wet = valid & (x.astype(np.float64) > dry_below)
-    xm = np.where(wet, x, np.nan).astype(np.float32)
+    xm = np.where(wet, x, np.nan).astype(x.dtype, copy=False)
     if encode_fn is None:
         blob, y_inner = safe.compress(xm, eb, "hier2", 0.0, np.inf, return_decoded=True, mask_coder=mask_coder)
     else:
@@ -237,8 +257,9 @@ def compress_progressive_v2(
     mask_coder: str = "ctx",
     return_decoded: bool = False,
 ):
-    """NaN-aware exact-zero / wet-dry progressive compression (`EWD2` around `NVB1` + `NVD1`)."""
-    x = np.asarray(x, np.float32)
+    """NaN-aware exact-zero / wet-dry progressive compression (`EWD2` around `NVB1` + `NVD1`).
+    float64 input is handled as in `compress_v2`: `eb` holds against the values passed in."""
+    x = _source(x)
     nan_mask = np.isnan(x)
     valid = ~nan_mask
     if valid.any() and float(x[valid].min()) < -eb:
@@ -247,7 +268,7 @@ def compress_progressive_v2(
     if not 0.0 <= dry_below <= float(eb):
         raise ValueError("wetdry v2: dry_below must be within [0, eb]")
     wet = valid & (x.astype(np.float64) > dry_below)
-    xm = np.where(wet, x, np.nan).astype(np.float32)
+    xm = np.where(wet, x, np.nan).astype(x.dtype, copy=False)
     if encode_prog_fn is None:
         base_b, det_b, yc_inner, yf_inner = _prog.compress_progressive(
             xm, eb, coarse_stride=coarse_stride, lo=0.0, hi=np.inf, return_decoded=True, mask_coder=mask_coder

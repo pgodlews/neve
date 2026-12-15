@@ -120,6 +120,10 @@ CDS_LONG_NAMES: dict[str, str] = {
     "lai_lv": "leaf_area_index_low_vegetation",
 }
 
+# GRIB `shortName` (as eccodes reports it) -> catalogue short name, for the four variables
+# where the two differ. Every other catalogue name is its GRIB shortName.
+GRIB_SHORT_NAMES: dict[str, str] = {"2t": "t2m", "2d": "d2m", "10u": "u10", "10v": "v10"}
+
 
 def default_source_for(var: str, *, prefer_eodc: bool = False) -> str:
     """Return the recommended lossless full-globe source (`arco`, `eodc`, or `cds`) for `var`."""
@@ -215,6 +219,46 @@ def month_hours(year: int, month: int) -> tuple[datetime, datetime, int]:
     t0 = datetime(year, month, 1, 0, 0, tzinfo=timezone.utc)
     t1 = datetime(year, month, n_days, 23, 0, tzinfo=timezone.utc)
     return t0, t1, n_days * 24
+
+
+def _valid_int(t: datetime) -> int:
+    """A validity time as the `YYYYMMDDHHMM` integer the GRIB index uses."""
+    return int(t.strftime("%Y%m%d%H%M"))
+
+
+def _valid_str(v: int) -> str:
+    s = f"{int(v):012d}"
+    return f"{s[:4]}-{s[4:6]}-{s[6:8]} {s[8:10]}:{s[10:12]} UTC"
+
+
+def check_month_entries(var: str, entries: list[tuple[int, int, int]], year: int, month: int) -> None:
+    """Raise `ValueError` unless `entries` are exactly the hours of the month, in order.
+
+    `entries` is one variable's list from `CDSGribSource._index_grib_offsets`:
+    `(valid_dt_int, step_h, byte_offset)`. De-accumulation takes the hour of day from the
+    position in this list, so a missing, extra or misplaced message would shift every later
+    hour without any error. A complete month is `n_days * 24` messages whose validity times
+    are `YYYY-MM-01 00:00 UTC + k hours`.
+    """
+    t0, t1, n_hours = month_hours(year, month)
+    expected = [_valid_int(t0 + timedelta(hours=k)) for k in range(n_hours)]
+    found = [int(e[0]) for e in entries]
+    if found == expected:
+        return
+    found_set, expected_set = set(found), set(expected)
+    missing = [v for v in expected if v not in found_set]
+    extra = [v for v in found if v not in expected_set]
+    if missing:
+        detail = f"first gap at {_valid_str(missing[0])} ({len(missing)} hours missing)"
+    elif extra:
+        detail = f"first message outside the month at {_valid_str(extra[0])} ({len(extra)} such messages)"
+    else:
+        detail = "the messages are not in hourly order"
+    raise ValueError(
+        f"CDS GRIB for {var} {year:04d}-{month:02d} is not a complete, contiguous month: "
+        f"expected {n_hours} hourly messages ({_valid_str(expected[0])} to {_valid_str(_valid_int(t1))}), "
+        f"found {len(found)}; {detail}"
+    )
 
 
 def iter_months(start_ym: str, end_ym: str) -> list[tuple[int, int]]:
@@ -496,8 +540,10 @@ class CDSGribSource:
     def _index_grib_offsets(path: pathlib.Path) -> dict[str, list[tuple[int, int, int]]]:
         """Fast seek-only GRIB1/GRIB2 header indexer (~0.7 s on a 50 GB GRIB, <2 MB disk I/O).
 
-        Returns `{shortName: [(valid_dt_int, step_h, byte_offset), ...]}` sorted
+        Returns `{short: [(valid_dt_int, step_h, byte_offset), ...]}` sorted
         chronologically by validity timestamp (preferring step 24 over step 0 on ties).
+        `short` is the catalogue name: GRIB's `2t`, `2d`, `10u`, `10v` are returned as
+        `t2m`, `d2m`, `u10`, `v10` (`GRIB_SHORT_NAMES`).
         """
         import eccodes
 
@@ -578,7 +624,7 @@ class CDSGribSource:
                         sn = str(eccodes.codes_get(gid, "shortName"))
                     finally:
                         eccodes.codes_release(gid)
-                by_var.setdefault(sn, []).extend(entries)
+                by_var.setdefault(GRIB_SHORT_NAMES.get(sn, sn), []).extend(entries)
 
         for sn, entries in by_var.items():
             entries.sort(key=lambda x: (x[0], x[1]))
@@ -648,7 +694,12 @@ class CDSGribSource:
 
         Uses direct `eccodes` header-only offset indexing + per-variable seek decode
         so peak RAM stays strictly ~19 GB (zero cfgrib/xarray 4-D blowup) and a 50 GB
-        multi-variable GRIB decodes in minutes instead of hours.
+        multi-variable GRIB decodes in minutes instead of hours. That holds only while the
+        caller drops each array before asking for the next one (`del arr` in the loop body).
+
+        Before anything is decoded, every requested variable must be present with exactly
+        the month's hours in order (`check_month_entries`), and every accumulated variable
+        must have its seed valid at 23:00 UTC of the previous day; otherwise this raises.
         """
         import gc
 
@@ -698,10 +749,17 @@ class CDSGribSource:
                     spart.replace(grib_seed)
                 grib_seed_u = self._unwrap_grib(grib_seed)
                 seed_idx = self._index_grib_offsets(grib_seed_u)
+                seed_valid = _valid_int(datetime(prev_day.year, prev_day.month, prev_day.day, 23, 0))
                 for s in acc_shorts:
                     if s not in seed_idx:
                         raise KeyError(f"seed variable {s!r} missing in {grib_seed_u}; found {sorted(seed_idx)}")
-                    seeds[s] = self._read_grib_var_by_offsets(grib_seed_u, seed_idx[s])[0]
+                    seed_entries = [e for e in seed_idx[s] if e[0] == seed_valid]
+                    if not seed_entries:
+                        raise ValueError(
+                            f"CDS seed GRIB for {s} has no message valid at {_valid_str(seed_valid)}; "
+                            f"found {[_valid_str(e[0]) for e in seed_idx[s][:4]]}"
+                        )
+                    seeds[s] = self._read_grib_var_by_offsets(grib_seed_u, seed_entries)[0]
 
             t_idx0 = time.perf_counter()
             main_idx = self._index_grib_offsets(grib_main_u)
@@ -710,9 +768,13 @@ class CDSGribSource:
                 f"in {time.perf_counter() - t_idx0:.2f}s",
                 flush=True,
             )
-            for idx_v, s in enumerate(shorts, 1):
+            # Fail before decoding anything: de-accumulation reads the hour of day from the
+            # position in the month, so the month must be whole and in order.
+            for s in shorts:
                 if s not in main_idx:
                     raise KeyError(f"variable {s!r} missing in {grib_main_u}; found {sorted(main_idx)}")
+                check_month_entries(s, main_idx[s], year, month)
+            for idx_v, s in enumerate(shorts, 1):
                 spec = era5land.VARIABLES[s]
                 t_v0 = time.perf_counter()
                 arr = self._read_grib_var_by_offsets(grib_main_u, main_idx[s])
@@ -743,10 +805,6 @@ class CDSGribSource:
             for p in (grib_main, grib_main_u, grib_seed, grib_seed_u):
                 if p is not None and p.exists():
                     p.unlink(missing_ok=True)
-
-    def load_month_bundle(self, vars_list: list[str], year: int, month: int) -> dict[str, np.ndarray]:
-        """Download and decode a multi-variable month bundle from CDS native GRIB."""
-        return dict(self.iter_month_bundle(vars_list, year, month))
 
     def load_static_lai_year(self, leap_year: int = 2020) -> dict[str, np.ndarray]:
         """Download daily 12:00 UTC `lai_hv` & `lai_lv` across one leap year (366 days) in ONE CDS request."""
@@ -918,6 +976,61 @@ def manifest_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [{k: v for k, v in row.items() if k != "path"} for row in rows]
 
 
+def _month_rel_path(short: str, prof: str, year: int, month: int) -> str:
+    return f"{prof}/{short}/{short}_{year:04d}-{month:02d}.nvpk"
+
+
+def _existing_pack_row(dest: pathlib.Path, short: str, prof: str, year: int, month: int) -> dict[str, Any]:
+    """The row of a month pack that is already on disk (status `skipped_exists`).
+
+    Opens the pack header to refuse one that does not hold the month's hours (it would
+    otherwise be uploaded and listed as a full month), and hashes the file.
+    """
+    n_hours = month_hours(year, month)[2]
+    with cloudpack.CloudPack(dest, backend="rust") as pk:
+        shape = tuple(pk.shape)
+        base_bytes = None
+        if pk.progressive_stride is not None and "base_length" in (pk.index.dtype.names or ()):
+            base_bytes = int(pk.index["base_length"].sum())
+    if len(shape) != 3 or shape[0] != n_hours:
+        raise ValueError(
+            f"existing pack {dest.name} ({prof}) has shape {shape}, expected {n_hours} hours for "
+            f"{year:04d}-{month:02d}; delete it or rebuild with overwrite"
+        )
+    row: dict[str, Any] = {
+        "var": short,
+        "profile": prof,
+        "rel_path": _month_rel_path(short, prof, year, month),
+        "path": str(dest),
+        "status": "skipped_exists",
+        "bytes": int(dest.stat().st_size),
+        "sha256": _sha256_file(dest),
+    }
+    if base_bytes is not None:
+        row["base_bytes"] = base_bytes
+    return row
+
+
+def local_month_rows(
+    var: str,
+    year: int,
+    month: int,
+    out_dir: pathlib.Path,
+    profiles: list[str],
+) -> list[dict[str, Any]] | None:
+    """Rows for a variable-month whose packs are all in `out_dir` already, else `None`.
+
+    The rows are the ones `pack_month_array` would return without building anything
+    (status `skipped_exists`), so a month that is packed but not yet uploaded can be
+    uploaded, with a manifest of all its tiers, without downloading the source again.
+    """
+    short, _ = era5land.resolve_var(var)
+    dests = [pathlib.Path(out_dir) / _month_rel_path(short, prof, year, month) for prof in profiles]
+    if not dests or not all(d.is_file() for d in dests):
+        return None
+    return [_existing_pack_row(d, short, prof, year, month) for d, prof in zip(dests, profiles)]
+
+
 def pack_month_array(
     arr: np.ndarray,
     var: str,
@@ -931,8 +1044,21 @@ def pack_month_array(
     verify: bool = True,
     overwrite: bool = False,
 ) -> list[dict[str, Any]]:
-    """Pack one canonical hourly `(T, 1801, 3600)` array into all requested tiers in ONE pass."""
+    """Pack one canonical hourly `(T, 1801, 3600)` array into all requested tiers in ONE pass.
+
+    `T` must be the number of hours in `year`-`month`: a shorter or longer array is refused,
+    so a truncated month is never written under a full month's name. A tier whose pack is
+    already in `out_dir` is not rebuilt (unless `overwrite`); its row has status
+    `skipped_exists` and the same `rel_path`, `path`, `bytes` and `sha256` as a built one.
+    """
     short, _ = era5land.resolve_var(var)
+    n_hours = month_hours(year, month)[2]
+    shape = np.shape(arr)
+    if len(shape) != 3 or shape[0] != n_hours:
+        raise ValueError(
+            f"{short} {year:04d}-{month:02d}: expected an hourly (T, Y, X) array with T={n_hours} "
+            f"(the hours in that month), got shape {tuple(shape)}"
+        )
     written: list[dict[str, Any]] = []
     _backend.set_encoder("rust")
 
@@ -940,7 +1066,7 @@ def pack_month_array(
         dest = pathlib.Path(out_dir) / prof / short / f"{short}_{year:04d}-{month:02d}.nvpk"
         dest.parent.mkdir(parents=True, exist_ok=True)
         if dest.exists() and not overwrite:
-            written.append({"var": short, "profile": prof, "path": str(dest), "status": "skipped_exists"})
+            written.append(_existing_pack_row(dest, short, prof, year, month))
             continue
 
         tmp = dest.with_suffix(".nvpk.tmp")
@@ -972,7 +1098,7 @@ def pack_month_array(
         written.append({
             "var": short,
             "profile": prof,
-            "rel_path": f"{prof}/{short}/{short}_{year:04d}-{month:02d}.nvpk",
+            "rel_path": _month_rel_path(short, prof, year, month),
             "path": str(dest),
             "status": "built",
             "bytes": int(dest.stat().st_size),
@@ -1014,7 +1140,7 @@ def build_plan(
     }
 
 
-def main():
+def main(argv: list[str] | None = None):
     p = argparse.ArgumentParser(description="ERA5-Land unified ingest & one-pass multi-tier NVPK builder")
     p.add_argument("--vars", nargs="+", default=list(era5land.TIER1_VARS + era5land.TIER2_VARS))
     p.add_argument("--start", required=True, help="Start month YYYY-MM (e.g. 1979-01)")
@@ -1031,7 +1157,7 @@ def main():
     p.add_argument("--delete-after-upload", action="store_true", help="Delete local .nvpk after confirmed HF commit")
     p.add_argument("--static-lai", action="store_true", help="Also build 366-day static lai_hv/lai_lv tables")
     p.add_argument("--plan", action="store_true", help="Print dry-run ingest plan and exit")
-    args = p.parse_args()
+    args = p.parse_args(argv)
 
     if args.plan:
         print(json.dumps(build_plan(args.vars, args.start, args.end, profiles=args.profiles, prefer_eodc=args.prefer_eodc), indent=2))
@@ -1056,21 +1182,23 @@ def main():
         print("Static LAI:", lai_res, flush=True)
 
     def _is_done(v: str, year: int, month: int, profs: list[str]) -> bool:
+        """Nothing is owed for this variable-month: with an uploader, the Hub has every
+        pack; without one, the output directory has."""
         if args.overwrite:
             return False
-        rels = [f"{prof}/{v}/{v}_{year:04d}-{month:02d}.nvpk" for prof in profs]
-        if uploader is not None and uploader.has_all(rels):
-            return True
-        if uploader is None and all((args.out / r).exists() for r in rels):
-            return True
-        return False
+        rels = [_month_rel_path(v, prof, year, month) for prof in profs]
+        if uploader is not None:
+            return uploader.has_all(rels)
+        return all((args.out / r).exists() for r in rels)
 
     def _upload_batch(v: str, year: int, month: int, res: list[dict[str, Any]], source_name: str) -> None:
+        """Upload every pack of `res` that was built in this run or that the Hub lacks,
+        with a manifest listing all of `res` (every tier of the variable-month)."""
         if uploader is None:
             return
         to_up: list[tuple[pathlib.Path, str]] = []
         for item in res:
-            if item["status"] == "built":
+            if item["status"] == "built" or item["rel_path"] not in uploader.existing:
                 to_up.append((pathlib.Path(item["path"]), item["rel_path"]))
         if not to_up:
             return
@@ -1089,6 +1217,21 @@ def main():
         )
         print(f"  uploaded {v} {year:04d}-{month:02d} -> HF commit {oid[:10]}", flush=True)
 
+    def _upload_owed(v: str, year: int, month: int, profs: list[str], source_name: str) -> bool:
+        """If every pack of this variable-month is already in the output directory and only
+        the upload is owed, upload them (no download) and return True."""
+        if uploader is None or args.overwrite:
+            return False
+        rows = local_month_rows(v, year, month, args.out, profs)
+        if rows is None:
+            return False
+        # The packs say where they came from, which may not be today's routing.
+        with cloudpack.CloudPack(rows[0]["path"], backend="rust") as pk:
+            source_name = str(pk.attrs.get("source_provider", source_name))
+        print(f"[{year:04d}-{month:02d}] {v}: packed locally, upload owed (no download)", flush=True)
+        _upload_batch(v, year, month, rows, source_name)
+        return True
+
     for year, month in months:
         t0_utc, _, n_hours = month_hours(year, month)
         # Group variables by resolved source for this month
@@ -1101,13 +1244,19 @@ def main():
             by_src[src].append(short)
 
         # 1. Bundled CDS GRIB variables (one multi-var request per month!)
-        cds_todo = [v for v in by_src["cds"] if not _is_done(v, year, month, profiles_for_var(v, args.profiles))]
+        cds_todo: list[str] = []
+        for v in by_src["cds"]:
+            profs = profiles_for_var(v, args.profiles)
+            if _is_done(v, year, month, profs) or _upload_owed(v, year, month, profs, "cds-grib"):
+                continue
+            cds_todo.append(v)
         if cds_todo:
             if cds_src is None:
                 cds_src = CDSGribSource()
             print(f"[{year:04d}-{month:02d}] CDS GRIB bundle ({len(cds_todo)} vars): {cds_todo}", flush=True)
-            bundle = cds_src.load_month_bundle(cds_todo, year, month)
-            for v, arr in bundle.items():
+            # One variable in memory at a time: the iterator decodes the next variable only
+            # after this loop body has dropped the previous array.
+            for v, arr in cds_src.iter_month_bundle(cds_todo, year, month):
                 res = pack_month_array(
                     arr, v, year, month, args.out,
                     profiles=profiles_for_var(v, args.profiles),
@@ -1115,6 +1264,7 @@ def main():
                     threads=args.threads,
                     overwrite=args.overwrite,
                 )
+                del arr
                 print(f"  packed {v}: {[(r['profile'], r['status'], r.get('bytes')) for r in res]}", flush=True)
                 _upload_batch(v, year, month, res, "cds-grib")
 
@@ -1122,8 +1272,11 @@ def main():
         for src_key in ("eodc", "arco"):
             for v in by_src[src_key]:
                 profs = profiles_for_var(v, args.profiles)
+                src_label = f"ecmwf-{src_key}" if src_key == "arco" else "eodc-icechunk"
                 if _is_done(v, year, month, profs):
                     print(f"[{year:04d}-{month:02d}] {v} ({src_key}): already complete, skipping", flush=True)
+                    continue
+                if _upload_owed(v, year, month, profs, src_label):
                     continue
                 t_dl = time.perf_counter()
                 if src_key == "arco":
@@ -1135,7 +1288,6 @@ def main():
                         eodc_src = EODCSource(dl_threads=args.dl_threads)
                     arr = eodc_src.load_hours(v, t0_utc, n_hours)
                 dl_s = time.perf_counter() - t_dl
-                src_label = f"ecmwf-{src_key}" if src_key == "arco" else "eodc-icechunk"
                 res = pack_month_array(
                     arr, v, year, month, args.out,
                     profiles=profs,

@@ -694,3 +694,237 @@ def test_progressive_split_base_order_1get_day_preview_and_spatial_zoom(tmp_path
         full_nb = pk_nb[:]
         assert np.array_equal(full_rs, full_nb)
         assert np.max(np.abs(full_rs.astype(float) - arr.astype(float))) <= 0.05
+
+
+# ---------------------------------------------------------------- review 2026-12-15
+
+def _reseal(raw, header=None, index=None, hl=None, il=None, drop=()):
+    """A copy of pack bytes `raw` with header keys replaced, another index, or other
+    preamble lengths; the preamble SHA-256 is recomputed so the reader gets past it."""
+    import hashlib
+    _, _, hl0, il0, _ = cloudpack.PREAMBLE.unpack_from(raw, 0)
+    h = json.loads(raw[46:46 + hl0])
+    h.update(header or {})
+    for k in drop:
+        h.pop(k)
+    hb = json.dumps(h, separators=(",", ":"), sort_keys=True).encode()
+    ib = raw[46 + hl0:46 + hl0 + il0] if index is None else index
+    pre = cloudpack.PREAMBLE.pack(
+        b"NVPK", 1, len(hb) if hl is None else hl, len(ib) if il is None else il,
+        hashlib.sha256(hb + ib).digest(),
+    )
+    return pre + hb + ib + raw[46 + hl0 + il0:]
+
+
+def _index_with(raw, **fields):
+    _, _, hl0, il0, _ = cloudpack.PREAMBLE.unpack_from(raw, 0)
+    idx = np.frombuffer(raw[46 + hl0:46 + hl0 + il0], cloudpack.INDEX_DTYPE).copy()
+    for k, v in fields.items():
+        idx[k][0] = v
+    return idx.tobytes()
+
+
+def test_relative_pack_refused_by_native_reader_read_by_python(tmp_path):
+    """neve_rs.CloudPack decoded a relative-bound pack as if it held plain values and
+    returned the stored logarithms (4.08 for 59.25) without an error. It now refuses the
+    pack; neve.cloudpack.CloudPack never hands such a pack to it and applies the inverse
+    transform itself, on every backend."""
+    neve_rs = pytest.importorskip("neve_rs")
+    rng = np.random.default_rng(11)
+    arr = np.exp(rng.normal(0.0, 2.0, (8, 32, 32))).astype(np.float32)
+    arr[0, 0, :2] = np.nan
+    valid = ~np.isnan(arr)
+    for progressive in (None, 4):
+        p = tmp_path / f"rel_{progressive}.nvpk"
+        neve.write_pack(p, arr, rtol=0.01, chunks=(8, 16, 16), progressive=progressive)
+        with pytest.raises(ValueError, match="relative-bound"):
+            neve_rs.CloudPack(str(p))
+        outs = []
+        for backend in (None, "rust", "numba"):
+            with neve.open_pack(p, backend=backend) as pk:
+                assert pk.bound["mode"] == "rel"
+                assert pk._rs is None
+                out = pk[:]
+                assert np.array_equal(np.isnan(out), ~valid)
+                err = np.abs(out[valid].astype(float) - arr[valid].astype(float))
+                assert np.all(err <= 0.01 * np.abs(arr[valid].astype(float)))
+                assert np.array_equal(pk[2:5, 3:20, 10:31], out[2:5, 3:20, 10:31], equal_nan=True)
+                if progressive:
+                    prev = pk.read_preview()
+                    assert np.array_equal(prev, out[::4, ::4, ::4], equal_nan=True)
+                outs.append(out)
+        assert np.array_equal(outs[0], outs[1], equal_nan=True)
+        assert np.array_equal(outs[0], outs[2], equal_nan=True)
+
+
+@pytest.mark.parametrize("header,drop,match", [
+    ({"bound": {"mode": "log2", "eb": 0.05}}, (), "bound.mode"),
+    ({"bound": {"eb": 0.05}}, (), "bound.mode"),
+    ({"dtype": "float64"}, (), "dtype"),
+    ({"dtype": "int16"}, (), "dtype"),
+    ({}, ("dtype",), "dtype"),
+])
+def test_unknown_bound_mode_or_dtype_is_refused(tmp_path, header, drop, match):
+    """A reader that does not know a bound mode or dtype cannot tell what the chunks
+    hold (a relative-bound pack stores logarithms): both readers refuse instead of
+    decoding it as an absolute-bound float32 pack."""
+    p = tmp_path / "ok.nvpk"
+    neve.write_pack(p, _smooth_3d((4, 16, 16), seed=2), eb=0.05, chunks=(4, 8, 8))
+    bad = tmp_path / "bad.nvpk"
+    bad.write_bytes(_reseal(p.read_bytes(), header=header, drop=drop))
+    with pytest.raises(ValueError, match=match):
+        neve.open_pack(bad, backend="numba")
+    neve_rs = pytest.importorskip("neve_rs")
+    with pytest.raises(ValueError, match=match):
+        neve_rs.CloudPack(str(bad))
+
+
+@pytest.mark.parametrize("progressive", [None, 4])
+def test_exact_zero_float64_source_keeps_bound(tmp_path, progressive):
+    """exact_zero=True rounded float64 input to float32 before encoding and verified
+    against the rounded copy: with eb within a few float32 spacings of the data the
+    error against the array passed in reached 1.2 eb (the plain path never did)."""
+    rng = np.random.default_rng(3)
+    arr = 3000.0 + rng.uniform(0.0, 1.0, (8, 32, 32))
+    arr[rng.random(arr.shape) < 0.3] = 0.0
+    arr[:, :5, :7] = np.nan
+    eb = 3e-4
+    p = tmp_path / "ez64.nvpk"
+    for encoder in ("numba", "rust"):
+        neve.write_pack(p, arr, eb=eb, exact_zero=True, chunks=(8, 16, 16), progressive=progressive, encoder=encoder)
+        outs = []
+        for backend in ("rust", "numba"):
+            with neve.open_pack(p, backend=backend) as pk:
+                out = pk[:]
+                outs.append(out)
+                valid = ~np.isnan(arr)
+                assert np.array_equal(np.isnan(out), ~valid)
+                assert np.max(np.abs(out[valid].astype(np.float64) - arr[valid])) <= eb
+                assert np.all(out[valid & (arr == 0.0)] == 0.0)
+                if progressive:
+                    prev = pk.read_preview()
+                    coarse = arr[::progressive, ::progressive, ::progressive]
+                    vc = ~np.isnan(coarse)
+                    assert np.array_equal(np.isnan(prev), ~vc)
+                    assert np.max(np.abs(prev[vc].astype(np.float64) - coarse[vc])) <= eb
+        assert np.array_equal(outs[0], outs[1], equal_nan=True)
+
+
+def test_exact_zero_refuses_hi_and_keeps_float32_bytes(tmp_path):
+    """`hi` was written to the header of an exact_zero pack but never applied to the
+    values (the EWD2 wrapper has no upper limit): it is refused now. The bytes of a
+    float32 exact_zero pack are those the writer at commit 4db814b produced."""
+    import hashlib
+    rng = np.random.default_rng(3)
+    shape = (24, 45, 90)
+    arr = rng.gamma(0.3, 2e-4, shape).astype("f4")
+    arr[rng.random(shape) < 0.4] = 0
+    arr[:, :10] = rng.uniform(0, 5e-5, (shape[0], 10, shape[2]))
+    arr[:, 30:, :20] = np.nan
+    arr[5, 20, 40:44] = np.nan
+    p = tmp_path / "ez32.nvpk"
+    with pytest.raises(ValueError, match="hi"):
+        neve.write_pack(p, arr, eb=1e-4, exact_zero=True, hi=0.004, chunks=(24, 16, 32))
+    assert not p.exists()
+    recorded = {
+        None: "75cc142a87e081f186cf0f6d33e9a41839cbc35f1738e50245f83ee73240a7ab",
+        4: "6d525c7a1991fae09abaae52be5ab2843e5d95c2db992b6b73891598cdf7bd4a",
+    }
+    for progressive, sha in recorded.items():
+        for encoder in ("numba", "rust"):
+            neve.write_pack(p, arr, eb=1e-4, exact_zero=True, dry_below=1e-8, chunks=(24, 16, 32),
+                            progressive=progressive, encoder=encoder)
+            assert hashlib.sha256(p.read_bytes()).hexdigest() == sha, (progressive, encoder)
+            with neve.open_pack(p) as pk:
+                assert pk.bound["hi"] is None and pk.bound["lo"] == 0.0
+
+
+_BIG = (1 << 63) + 5
+CRAFTED = {
+    "chunks with 0": lambda raw: _reseal(raw, header={"chunks": [4, 0, 8]}),
+    "chunks all 0": lambda raw: _reseal(raw, header={"chunks": [0, 0, 0], "grid": [0, 0, 0]}),
+    "shape with 0": lambda raw: _reseal(raw, header={"shape": [4, 0, 16]}),
+    "negative chunk": lambda raw: _reseal(raw, header={"chunks": [4, -8, 8]}),
+    "float chunk": lambda raw: _reseal(raw, header={"chunks": [4, 8.5, 8]}),
+    "chunks not a list": lambda raw: _reseal(raw, header={"chunks": "4,8,8"}),
+    "shape missing": lambda raw: _reseal(raw, drop=("shape",)),
+    "rank missing": lambda raw: _reseal(raw, drop=("rank",)),
+    "bound missing": lambda raw: _reseal(raw, drop=("bound",)),
+    "order a number": lambda raw: _reseal(raw, header={"order": 7}),
+    "progressive a number": lambda raw: _reseal(raw, header={"progressive": 4}),
+    "huge shape": lambda raw: _reseal(
+        raw, header={"shape": [2**32 - 1] * 3, "chunks": [1, 1, 1], "grid": [2**32 - 1] * 3}),
+    "dimension above u32": lambda raw: _reseal(raw, header={"shape": [4, 16, 2**40], "grid": [1, 2, 2**37]}),
+    "misaligned progressive chunks": lambda raw: _reseal(
+        raw, header={"progressive": {"stride": 4}, "chunks": [4, 6, 8], "grid": [1, 3, 2]}, index=bytes(6 * 48)),
+    "index length 2^63+5": lambda raw: _reseal(raw, index=_index_with(raw, length=_BIG)),
+    "index length 2^40": lambda raw: _reseal(raw, index=_index_with(raw, length=1 << 40)),
+    "index offset 2^64-8": lambda raw: _reseal(raw, index=_index_with(raw, offset=(1 << 64) - 8)),
+    "index offset and length 2^64-1": lambda raw: _reseal(
+        raw, index=_index_with(raw, offset=(1 << 64) - 1, length=(1 << 64) - 1)),
+    "preamble lengths 4 GiB": lambda raw: _reseal(raw, hl=2**32 - 1, il=2**32 - 1),
+    "preamble index length 200 MiB": lambda raw: _reseal(raw, il=200 << 20),
+    "preamble above the limit": lambda raw: _reseal(raw, hl=200 << 20, il=200 << 20),
+}
+
+
+@pytest.mark.parametrize("case", sorted(CRAFTED))
+def test_crafted_header_or_index_is_valueerror_not_a_crash(tmp_path, case):
+    """Malformed header content (a SHA-256 over a hostile header still matches) raised
+    ZeroDivisionError, TypeError, KeyError or OverflowError in Python and panicked in
+    Rust (PanicException is not an Exception); preamble lengths, which no checksum
+    covers, could ask for 8 GiB. All of it is ValueError now, before any large read."""
+    arr = _smooth_3d((4, 16, 16), seed=5)
+    p = tmp_path / "ok.nvpk"
+    neve.write_pack(p, arr, eb=0.05, chunks=(4, 8, 8))
+    bad = tmp_path / "bad.nvpk"
+    bad.write_bytes(CRAFTED[case](p.read_bytes()))
+
+    def read_python(src, backend):
+        with neve.open_pack(src, backend=backend) as pk:
+            pk.verify()
+            return pk[:]
+
+    for src in (bad, bad.as_uri()):               # plain path, and through fsspec
+        for backend in ("numba", "rust"):
+            with pytest.raises(ValueError):
+                read_python(src, backend)
+
+    neve_rs = pytest.importorskip("neve_rs")
+
+    def read_native():
+        pk = neve_rs.CloudPack(str(bad))
+        pk.verify()
+        return pk.read_slice((0, 4), (0, 16), (0, 16))
+
+    with pytest.raises(Exception) as info:        # a Rust panic is a BaseException: not caught here
+        read_native()
+    assert isinstance(info.value, (ValueError, OSError)), type(info.value)
+
+
+def test_preamble_limit_is_checked_before_reading(tmp_path):
+    """header_len + index_len above the limit is refused from the first read alone."""
+    from neve import pack as e5pack
+    arr = _smooth_3d((4, 16, 16), seed=5)
+    p = tmp_path / "ok.nvpk"
+    neve.write_pack(p, arr, eb=0.05, chunks=(4, 8, 8))
+    raw = p.read_bytes()
+    bad = tmp_path / "bad.nvpk"
+    bad.write_bytes(_reseal(raw, hl=cloudpack.MAX_HEAD_INDEX, il=1))
+    reads = []
+
+    def note(kind, **info):
+        if kind == "read":
+            reads.append(info["bytes"])
+
+    e5pack.add_observer(note)
+    try:
+        with pytest.raises(ValueError, match="limit"):
+            neve.open_pack(bad, backend="numba")
+    finally:
+        e5pack.remove_observer(note)
+    assert reads == [len(raw)]                    # the one HEAD_READ, nothing after it
+    # at the limit the lengths are accepted, and then found to exceed the file
+    bad.write_bytes(_reseal(raw, hl=cloudpack.MAX_HEAD_INDEX - 1, il=1))
+    with pytest.raises(ValueError, match="truncated"):
+        neve.open_pack(bad, backend="numba")

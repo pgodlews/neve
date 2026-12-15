@@ -16,7 +16,11 @@ Binary layout (little-endian):
     46        L      header: canonical UTF-8 JSON (sort_keys, compact)
     46+L      B      index: (u64 offset, u64 length, i64 digest) per chunk
                      in logical row-major (it, iy, ix) order; 24 bytes/entry
-    46+L+B    ...    E5C1 chunk blobs laid out contiguously in `header["order"]`
+    46+L+B    ...    chunk blobs (E5C1, or EWD2 / NVB1 / NVD1: see CLOUD_PACK.md) laid
+                     out contiguously in `header["order"]`
+
+Readers refuse header_len + index_len above MAX_HEAD_INDEX (256 MiB), an unknown
+`bound.mode` or `dtype`, and chunk byte ranges that leave the file.
 
 There is no trailing whole-file CRC: every chunk carries its own E5C1 CRC32 and
 decoded-value digest, and the index binds each chunk to its exact (it, iy, ix)
@@ -57,6 +61,13 @@ MAX_REQUEST = _e5pack.MAX_REQUEST
 ORDERS = ("spatial-major", "axis0-major", "morton")
 _MAX_CHUNK_DIM = 65535
 _MAX_CHUNK_VALUES = 1 << 28
+# Readers refuse a preamble whose header_len + index_len exceeds this (CLOUD_PACK.md,
+# section 1): the two lengths are not covered by any checksum, so a damaged or hostile
+# preamble could otherwise ask for up to 8 GiB before the SHA-256 is checked.
+MAX_HEAD_INDEX = 256 << 20
+BOUND_MODES = ("abs", "adaptive", "rel")
+DTYPES = ("float32",)
+_MAX_DIM = 0xFFFFFFFF  # shape, chunk and grid values are u32 in the chunk digest tag
 
 
 def _morton3(z: int, y: int, x: int) -> int:
@@ -331,6 +342,10 @@ def write_pack(
                 raise ValueError("exact_zero cannot be combined with rules or ebmap")
             if float(lo) > 0.0:
                 raise ValueError("exact_zero requires lo <= 0.0")
+            if np.isfinite(hi):
+                # the EWD2 wrapper has no upper limit: a finite hi would be recorded in
+                # the header but never applied to the values
+                raise ValueError("exact_zero cannot be combined with hi")
             lo = 0.0
             exact_zero_params = (float(dry_below), bool(mass_correct))
         else:
@@ -624,7 +639,16 @@ class CloudPack:
         fs, path = _e5pack.url_to_fs(src)
         self.f = fs.open(path, "rb", cache_type="none")
         self._ranged = None if self.local else getattr(self.f, "_fetch_range", None)
+        size = getattr(self.f, "size", None)
+        self._size: int | None = int(size) if isinstance(size, (int, np.integer)) and size >= 0 else None
+        try:
+            self._open()
+        except BaseException:
+            self.close()
+            raise
 
+    def _open(self):
+        src = self.src
         t0 = time.perf_counter()
         with self._lock:
             self.f.seek(0)
@@ -639,6 +663,11 @@ class CloudPack:
         if ver != VERSION:
             raise ValueError(f"{src}: unsupported NVPK version {ver}")
 
+        if hl + il > MAX_HEAD_INDEX:
+            raise ValueError(
+                f"{src}: NVPK header_len + index_len is {hl + il} bytes, above the "
+                f"{MAX_HEAD_INDEX}-byte limit (corrupt preamble?)"
+            )
         head_end = PREAMBLE.size + hl
         idx_end = head_end + il
         if len(first) >= idx_end:
@@ -654,32 +683,64 @@ class CloudPack:
         if hashlib.sha256(hb + ib).digest() != expected_sha:
             raise ValueError(f"{src}: header/index SHA-256 mismatch")
 
-        self.header: dict[str, Any] = json.loads(hb)
-        if self.header.get("format") != FORMAT or self.header.get("version") != VERSION:
+        self.data0 = idx_end
+        self._base_cache: dict[tuple[int, int, int], bytes] = {}
+        self._rs_pack = None
+        # Everything below reads the header JSON, which a damaged or hostile file
+        # controls: any failure is reported as one kind of error.
+        try:
+            self._parse_header(hb, ib)
+        except ValueError as e:  # includes json.JSONDecodeError and UnicodeDecodeError
+            if str(e).startswith(f"{src}: "):
+                raise
+            raise ValueError(f"{src}: malformed NVPK header ({e})") from e
+        except (KeyError, TypeError, IndexError, AttributeError, ArithmeticError, RecursionError) as e:
+            raise ValueError(f"{src}: malformed NVPK header ({type(e).__name__}: {e})") from e
+
+    def _parse_header(self, hb: bytes, ib: bytes):
+        src = self.src
+
+        def dims(key: str, n: int) -> tuple[int, ...]:
+            v = header[key]
+            if not isinstance(v, list) or len(v) != n or not all(type(d) is int and 1 <= d <= _MAX_DIM for d in v):
+                raise ValueError(f"{src}: header {key!r} must be {n} integers in 1..2^32-1, got {repr(v)[:80]}")
+            return tuple(v)
+
+        header = json.loads(hb)
+        if not isinstance(header, dict):
+            raise ValueError(f"{src}: NVPK header is not a JSON object")
+        self.header: dict[str, Any] = header
+        if header.get("format") != FORMAT or header.get("version") != VERSION:
             raise ValueError(f"{src}: invalid NVPK header metadata")
-        self.rank = int(self.header["rank"])
-        if self.rank not in (2, 3):
-            raise ValueError(f"{src}: unsupported rank {self.rank}")
-        self.shape = tuple(int(d) for d in self.header["shape"])
-        self._shape3 = (1, *self.shape) if self.rank == 2 else self.shape
-        raw_chunks = tuple(int(c) for c in self.header["chunks"])
-        self.chunks = raw_chunks
-        self._chunks3 = (1, *raw_chunks) if self.rank == 2 else raw_chunks
-        self.grid = tuple(int(g) for g in self.header["grid"])
-        self.order = str(self.header["order"])
+        rank = header["rank"]
+        if type(rank) is not int or rank not in (2, 3):
+            raise ValueError(f"{src}: unsupported rank {rank!r}")
+        self.rank = rank
+        dtype = header.get("dtype")
+        if dtype not in DTYPES:
+            raise ValueError(f"{src}: unsupported dtype {dtype!r} (this reader knows {DTYPES})")
+        self.shape = dims("shape", rank)
+        self._shape3 = (1, *self.shape) if rank == 2 else self.shape
+        self.chunks = dims("chunks", rank)
+        self._chunks3 = (1, *self.chunks) if rank == 2 else self.chunks
+        self.grid = dims("grid", 3)
+        self.order = header["order"]
         if self.order not in ORDERS:
             raise ValueError(f"{src}: unknown storage order {self.order!r}")
         expected_grid = tuple((d + c - 1) // c for d, c in zip(self._shape3, self._chunks3))
         if self.grid != expected_grid:
             raise ValueError(f"{src}: grid {self.grid} does not match shape/chunks {expected_grid}")
         n_chunks = math.prod(self.grid)
-        prog_meta = self.header.get("progressive")
+        prog_meta = header.get("progressive")
         if prog_meta is not None:
-            stride = int(prog_meta["stride"])
-            if stride not in (2, 4, 8):
-                raise ValueError(f"{src}: unsupported progressive stride {stride}")
+            stride = prog_meta["stride"]
+            if type(stride) is not int or stride not in (2, 4, 8):
+                raise ValueError(f"{src}: unsupported progressive stride {stride!r}")
+            for d, c in zip(self._shape3, self._chunks3):
+                if c < d and c % stride:
+                    raise ValueError(f"{src}: chunk dimension {c} is not a multiple of the progressive stride {stride}")
             self.progressive_stride: int | None = stride
-            self.base_order: str = str(prog_meta.get("base_order", self.order))
+            self.base_order: str = prog_meta.get("base_order", self.order)
             if self.base_order not in ORDERS:
                 raise ValueError(f"{src}: unknown progressive base_order {self.base_order!r}")
             idx_dtype = PROG_INDEX_DTYPE
@@ -688,22 +749,30 @@ class CloudPack:
             self.base_order = self.order
             idx_dtype = INDEX_DTYPE
 
-        if il != n_chunks * idx_dtype.itemsize:
-            raise ValueError(f"{src}: index length {il} != {n_chunks * idx_dtype.itemsize}")
+        if len(ib) != n_chunks * idx_dtype.itemsize:
+            raise ValueError(f"{src}: index length {len(ib)} != {n_chunks * idx_dtype.itemsize}")
 
-        self.axes = tuple(self.header.get("axes", ("y", "x") if self.rank == 2 else ("t", "y", "x")))
-        self.bound = dict(self.header["bound"])
-        self.attrs = dict(self.header.get("attrs", {}))
+        axes = header.get("axes", ["y", "x"] if rank == 2 else ["t", "y", "x"])
+        if not isinstance(axes, list) or len(axes) != rank or not all(isinstance(a, str) for a in axes):
+            raise ValueError(f"{src}: header 'axes' must be {rank} strings")
+        self.axes = tuple(axes)
+        self.bound = dict(header["bound"])
+        mode = self.bound.get("mode")
+        if mode not in BOUND_MODES:
+            # an unknown mode may transform the stored values (as "rel" does): decoding
+            # it as an absolute bound would return wrong numbers without any error
+            raise ValueError(f"{src}: unknown bound.mode {mode!r} (this reader knows {BOUND_MODES})")
+        if mode == "rel":
+            if type(self.bound["signed"]) is not bool or not math.isfinite(float(self.bound["log_offset"])):
+                raise ValueError(f"{src}: invalid relative-bound parameters")
+        self.attrs = dict(header.get("attrs", {}))
         self.index = np.frombuffer(ib, dtype=idx_dtype).reshape(self.grid)
-        self.data0 = idx_end
-        self._base_cache: dict[tuple[int, int, int], bytes] = {}
-        self._rs_pack = None
 
     @property
     def _rs(self):
         """Native Rust `neve_rs.CloudPack` for local files when available."""
-        if self.backend != "rust" or self._rs_pack is False:
-            return None
+        if self.backend != "rust" or self._rs_pack is False or self.bound.get("mode") == "rel":
+            return None  # the native reader refuses relative-bound packs (no inverse transform)
         if self._rs_pack is None:
             path = _e5pack._local_file(self.src)
             cls = getattr(_backend.neve_rs(), "CloudPack", None) if path else None
@@ -731,14 +800,26 @@ class CloudPack:
     def __exit__(self, *exc):
         self.close()
 
+    def _check_range(self, start: int, end: int):
+        """Refuse a byte range the file cannot hold before reading or allocating for it."""
+        if start < 0 or end < start or (self._size is not None and end > self._size):
+            raise ValueError(
+                f"{self.src}: truncated or corrupt (bytes {start}..{end} are outside the "
+                f"{'?' if self._size is None else self._size}-byte file)"
+            )
+
     def _read(self, off: int, n: int) -> bytes:
         t0 = time.perf_counter()
-        if self._ranged is not None:
-            b = self._ranged(off, off + n)
-        else:
-            with self._lock:
-                self.f.seek(off)
-                b = self.f.read(n)
+        self._check_range(off, off + n)
+        try:
+            if self._ranged is not None:
+                b = self._ranged(off, off + n)
+            else:
+                with self._lock:
+                    self.f.seek(off)
+                    b = self.f.read(n)
+        except (OverflowError, MemoryError) as e:  # a length no file has, size unknown
+            raise ValueError(f"{self.src}: cannot read {n} bytes at {off} ({type(e).__name__})") from e
         _e5pack._note("read", bytes=len(b), requests=1, seconds=time.perf_counter() - t0, local=self.local)
         if len(b) != n:
             raise ValueError(f"{self.src}: truncated (wanted {n} bytes at {off}, got {len(b)})")
@@ -753,6 +834,8 @@ class CloudPack:
     ) -> list[memoryview]:
         if not ranges:
             return []
+        for a, b in ranges:
+            self._check_range(a, b)
         reqs = _e5pack.merge_ranges(ranges, gap=merge_gap, max_request=max_request)
         if len(reqs) > 1 and self._ranged is not None:
             got = list(_e5pack._fetch_pool().map(lambda r: self._read(r[0], r[1] - r[0]), reqs))
@@ -986,6 +1069,9 @@ class CloudPack:
             t0, t1 = _chunk_bounds(self._shape3[0], self._chunks3[0], it)
             y0, y1 = _chunk_bounds(self._shape3[1], self._chunks3[1], iy)
             x0, x1 = _chunk_bounds(self._shape3[2], self._chunks3[2], ix)
+            expected_shape = tuple(-(-(b - a) // stride) for a, b in ((t0, t1), (y0, y1), (x0, x1)))
+            if arr.shape != expected_shape:
+                raise ValueError(f"{self.src}: base chunk {coord} decoded shape {arr.shape} != {expected_shape}")
             ct0 = 0 if self.rank == 2 else t0 // stride
             ct1 = 1 if self.rank == 2 else ct0 + arr.shape[0]
             cy0 = y0 // stride
@@ -1019,7 +1105,7 @@ class CloudPack:
             return self._finalize_shape(np.empty(out_shape3, dtype=np.float32), squeezed)
 
         rs = self._rs
-        if rs is not None and self.bound.get("mode") != "rel":
+        if rs is not None:
             t0 = time.perf_counter()
             out3 = rs.read_slice(
                 (slices3[0].start, slices3[0].stop),
