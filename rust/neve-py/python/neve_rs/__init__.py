@@ -17,19 +17,24 @@ import json
 
 import numpy as np
 
-from ._neve_rs import (NX, NY, IntegrityError, Pack as _Pack, __version__, decode_blobs,
-                       decode_into, default_threads, tiles)
+from ._neve_rs import (HAS_VOXEL_BOUNDS, NX, NY, CloudPack, IntegrityError, Pack as _Pack, __version__,
+                       decode_blobs, decode_into, decode_progressive_bases, decode_progressive_full,
+                       default_threads, tiles)
 
 try:                                    # the encoder (neve-encode), in builds that have it
-    from ._neve_rs import encode_day, encode_safe, encode_wetdry, zstd_compress19, zstd_version
+    from ._neve_rs import (encode_day, encode_progressive, encode_safe, encode_wetdry,
+                           zstd_compress19, zstd_version)
     HAS_ENCODER = True
 except ImportError:
     HAS_ENCODER = False
 
-__all__ = ["Pack", "decode_into", "decode_blobs", "default_threads", "tiles", "IntegrityError",
-           "LAT", "LON", "lat_rows", "lon_cols", "NY", "NX", "__version__", "HAS_ENCODER"]
+__all__ = ["Pack", "CloudPack", "decode_into", "decode_blobs", "decode_progressive_bases",
+           "decode_progressive_full", "default_threads", "tiles", "IntegrityError",
+           "HAS_VOXEL_BOUNDS", "LAT", "LON", "lat_rows", "lon_cols", "NY", "NX", "__version__",
+           "HAS_ENCODER"]
 if HAS_ENCODER:
-    __all__ += ["encode_safe", "encode_wetdry", "encode_day", "zstd_version", "zstd_compress19"]
+    __all__ += ["encode_safe", "encode_progressive", "encode_wetdry", "encode_day",
+                "zstd_version", "zstd_compress19"]
 
 LAT = np.linspace(90.0, -90.0, NY)
 LON = np.arange(NX) * 0.25

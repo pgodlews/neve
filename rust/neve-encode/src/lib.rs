@@ -18,6 +18,7 @@
 
 pub mod ctxmask;
 pub mod day;
+pub mod progressive;
 pub mod safe;
 pub mod wetdry;
 pub mod zstd19;

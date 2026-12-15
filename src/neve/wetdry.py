@@ -33,9 +33,12 @@ import struct
 
 import numpy as np
 
+from . import progressive as _prog
 from . import safe
 
 MAGIC = b"EWD1"
+MAGIC_V2 = b"EWD2"
+_EWD2_HEAD = struct.Struct("<4sffBI")  # magic, c, dry_below, nan_mode, nan_len
 
 
 def _c32(c, xs, eb):
@@ -118,10 +121,200 @@ def peek(blob):
     return dict(safe.peek(blob[12:]), wetdry=dict(c=float(c), dry_below=float(dry_below)))
 
 
+def _encode_nan_mask(nan_mask: np.ndarray, mask_coder: str = "zstd") -> tuple[int, bytes]:
+    if not nan_mask.any():
+        return 0, b""
+    if nan_mask.shape[0] == 1 or bool(np.all(nan_mask == nan_mask[0:1])):
+        return 1, safe._mask_enc(nan_mask[0:1], mask_coder)
+    return 2, safe._mask_enc(nan_mask, mask_coder)
+
+
+def _parse_ewd2(blob: bytes) -> tuple[float, float, int, bytes, bytes]:
+    if len(blob) < _EWD2_HEAD.size or blob[:4] != MAGIC_V2:
+        raise ValueError("not a wetdry v2 blob (magic EWD2)")
+    _, c, dry_below, nan_mode, nan_len = _EWD2_HEAD.unpack_from(blob, 0)
+    if not np.isfinite(c) or np.signbit(np.float32(c)):
+        raise ValueError(f"wetdry v2 correction {c} is not a finite non-negative value")
+    if not np.isfinite(dry_below) or np.signbit(np.float32(dry_below)):
+        raise ValueError(f"wetdry v2 dry_below {dry_below} is not a finite non-negative value")
+    if nan_mode > 2:
+        raise ValueError(f"unsupported EWD2 nan_mode {nan_mode}")
+    if nan_mode == 0 and nan_len != 0:
+        raise ValueError("EWD2 nan_mode=0 must have nan_len=0")
+    end = _EWD2_HEAD.size + nan_len
+    if end > len(blob):
+        raise ValueError("EWD2 nan mask truncated")
+    return float(c), float(dry_below), int(nan_mode), blob[_EWD2_HEAD.size:end], blob[end:]
+
+
+def _apply_ewd2_post(y: np.ndarray, c: float, nan_mode: int, nan_bytes: bytes) -> np.ndarray:
+    wet = ~np.isnan(y)
+    out = np.where(wet, y, np.float32(0.0)).astype(np.float32)
+    out[wet & (out == 0.0)] = np.float32(c)
+    if nan_mode == 1:
+        m2 = safe._mask_dec(nan_bytes, (1, out.shape[1], out.shape[2]))
+        out[np.broadcast_to(m2, out.shape)] = np.nan
+    elif nan_mode == 2:
+        m3 = safe._mask_dec(nan_bytes, out.shape)
+        out[m3] = np.nan
+    elif nan_mode != 0:
+        raise ValueError(f"invalid EWD2 nan_mode {nan_mode}")
+    return out
+
+
+def _compute_correction(x: np.ndarray, y_inner: np.ndarray, wet: np.ndarray, eb: float, mass_correct: bool) -> np.float32:
+    if not mass_correct:
+        return np.float32(0.0)
+    y_tmp = np.where(wet, y_inner, np.float32(0.0))
+    s = wet & (y_tmp == 0.0)
+    if not s.any():
+        return np.float32(0.0)
+    deficit = float(x[wet].astype(np.float64).sum() - y_tmp[wet].astype(np.float64).sum())
+    floor = float(x[s].min())
+    return _c32(max(deficit / int(s.sum()), floor), x[s], eb)
+
+
+def _verify_ewd2(x: np.ndarray, y: np.ndarray, nan_mask: np.ndarray, eb: float) -> None:
+    if not np.array_equal(np.isnan(y), nan_mask):
+        raise RuntimeError("wetdry v2: NaN mask mismatch")
+    valid = ~nan_mask
+    if valid.any():
+        x64 = x[valid].astype(np.float64)
+        y64 = y[valid].astype(np.float64)
+        if (y64 < 0.0).any():
+            raise RuntimeError("wetdry v2: decoded negative value")
+        if not ((y64 == x64) | (np.abs(y64 - x64) <= eb)).all():
+            raise RuntimeError("wetdry v2: a decoded value is more than eb from the source")
+
+
+def compress_v2(
+    x,
+    eb: float,
+    *,
+    dry_below: float = 0.0,
+    mass_correct: bool = True,
+    encode_fn=None,
+    mask_coder: str = "ctx",
+    return_decoded: bool = False,
+):
+    """NaN-aware exact-zero / wet-dry compression (`EWD2` wrapping `E5C1`).
+
+    Preserves NaN ocean/missing cells, exact 0.0 on dry cells (`x <= dry_below`),
+    non-negativity everywhere, and optional per-chunk mass conservation (`mass_correct=True`).
+    Uses context-coded wet/dry masks (`mask_coder="ctx"`) by default, cutting sparse
+    flux packs (e.g. `tp`) by ~27-40% and halving progressive preview size.
+    """
+    x = np.asarray(x, np.float32)
+    nan_mask = np.isnan(x)
+    valid = ~nan_mask
+    if valid.any() and float(x[valid].min()) < -eb:
+        raise ValueError("wetdry v2: value below -eb in the source")
+    dry_below = float(dry_below)
+    if not 0.0 <= dry_below <= float(eb):
+        raise ValueError("wetdry v2: dry_below must be within [0, eb]")
+    wet = valid & (x.astype(np.float64) > dry_below)
+    xm = np.where(wet, x, np.nan).astype(np.float32)
+    if encode_fn is None:
+        blob, y_inner = safe.compress(xm, eb, "hier2", 0.0, np.inf, return_decoded=True, mask_coder=mask_coder)
+    else:
+        blob, y_inner = encode_fn(xm, eb, method="hier2", lo=0.0, hi=np.inf, return_decoded=True, mask_coder=mask_coder)
+    c = _compute_correction(x, y_inner, wet, float(eb), mass_correct)
+    nan_mode, nan_bytes = _encode_nan_mask(nan_mask, "zstd")
+    out = _EWD2_HEAD.pack(MAGIC_V2, float(c), dry_below, nan_mode, len(nan_bytes)) + nan_bytes + blob
+    y = _apply_ewd2_post(y_inner, float(c), nan_mode, nan_bytes)
+    _verify_ewd2(x, y, nan_mask, float(eb))
+    return (out, y) if return_decoded else out
+
+
+def compress_progressive_v2(
+    x,
+    eb: float,
+    *,
+    coarse_stride: int = 4,
+    dry_below: float = 0.0,
+    mass_correct: bool = True,
+    encode_prog_fn=None,
+    mask_coder: str = "ctx",
+    return_decoded: bool = False,
+):
+    """NaN-aware exact-zero / wet-dry progressive compression (`EWD2` around `NVB1` + `NVD1`)."""
+    x = np.asarray(x, np.float32)
+    nan_mask = np.isnan(x)
+    valid = ~nan_mask
+    if valid.any() and float(x[valid].min()) < -eb:
+        raise ValueError("wetdry v2: value below -eb in the source")
+    dry_below = float(dry_below)
+    if not 0.0 <= dry_below <= float(eb):
+        raise ValueError("wetdry v2: dry_below must be within [0, eb]")
+    wet = valid & (x.astype(np.float64) > dry_below)
+    xm = np.where(wet, x, np.nan).astype(np.float32)
+    if encode_prog_fn is None:
+        base_b, det_b, yc_inner, yf_inner = _prog.compress_progressive(
+            xm, eb, coarse_stride=coarse_stride, lo=0.0, hi=np.inf, return_decoded=True, mask_coder=mask_coder
+        )
+    else:
+        base_b, det_b, yc_inner, yf_inner = encode_prog_fn(
+            xm, eb, coarse_stride=coarse_stride, lo=0.0, hi=np.inf, return_decoded=True, mask_coder=mask_coder
+        )
+    s = coarse_stride
+    x_c = x[::s, ::s, ::s]
+    nan_c = nan_mask[::s, ::s, ::s]
+    wet_c = wet[::s, ::s, ::s]
+    c_base = _compute_correction(x_c, yc_inner, wet_c, float(eb), mass_correct)
+    c_full = _compute_correction(x, yf_inner, wet, float(eb), mass_correct)
+    nm_c, nb_c = _encode_nan_mask(nan_c, "zstd")
+    nm_f, nb_f = _encode_nan_mask(nan_mask, "zstd")
+    out_base = _EWD2_HEAD.pack(MAGIC_V2, float(c_base), dry_below, nm_c, len(nb_c)) + nb_c + base_b
+    out_det = _EWD2_HEAD.pack(MAGIC_V2, float(c_full), dry_below, nm_f, len(nb_f)) + nb_f + det_b
+    y_c = _apply_ewd2_post(yc_inner, float(c_base), nm_c, nb_c)
+    y_f = _apply_ewd2_post(yf_inner, float(c_full), nm_f, nb_f)
+    _verify_ewd2(x_c, y_c, nan_c, float(eb))
+    _verify_ewd2(x, y_f, nan_mask, float(eb))
+    if return_decoded:
+        return out_base, out_det, y_c, y_f
+    return out_base, out_det
+
+
+def decompress_v2(blob: bytes) -> np.ndarray:
+    c, _dry_below, nan_mode, nan_bytes, inner = _parse_ewd2(blob)
+    y = safe.decompress(inner)
+    return _apply_ewd2_post(y, c, nan_mode, nan_bytes)
+
+
+def decode_progressive_base(base_blob: bytes, *, check: bool = True) -> np.ndarray:
+    if base_blob[:4] == MAGIC_V2:
+        c, _dry_below, nan_mode, nan_bytes, inner = _parse_ewd2(base_blob)
+        y = _prog.decode_base(inner, check=check)
+        return _apply_ewd2_post(y, c, nan_mode, nan_bytes)
+    return _prog.decode_base(base_blob, check=check)
+
+
+def decode_progressive_full(base_blob: bytes, detail_blob: bytes, *, check: bool = True) -> np.ndarray:
+    base_ewd2 = base_blob[:4] == MAGIC_V2
+    det_ewd2 = detail_blob[:4] == MAGIC_V2
+    if base_ewd2 != det_ewd2:
+        raise ValueError("progressive base and detail must both use EWD2 or neither")
+    if base_ewd2:
+        _, _, _, _, inner_base = _parse_ewd2(base_blob)
+        c, _dry_below, nan_mode, nan_bytes, inner_det = _parse_ewd2(detail_blob)
+        y = _prog.decode_full(inner_base, inner_det, check=check)
+        return _apply_ewd2_post(y, c, nan_mode, nan_bytes)
+    return _prog.decode_full(base_blob, detail_blob, check=check)
+
+
 def decode_any(blob):
-    """Decode a tile blob of either kind (safe.py or wetdry), by its magic."""
-    return decompress(blob) if blob[:4] == MAGIC else safe.decompress(blob)
+    """Decode a tile blob of any kind (`E5C1`, `EWD1`, or `EWD2`), by its magic."""
+    if blob[:4] == MAGIC:
+        return decompress(blob)
+    if blob[:4] == MAGIC_V2:
+        return decompress_v2(blob)
+    return safe.decompress(blob)
 
 
 def peek_any(blob):
-    return peek(blob) if blob[:4] == MAGIC else safe.peek(blob)
+    if blob[:4] == MAGIC:
+        return peek(blob)
+    if blob[:4] == MAGIC_V2:
+        c, dry_below, nan_mode, _, inner = _parse_ewd2(blob)
+        return dict(safe.peek(inner), wetdry=dict(version=2, c=c, dry_below=dry_below, nan_mode=nan_mode))
+    return safe.peek(blob)

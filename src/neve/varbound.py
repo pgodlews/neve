@@ -195,7 +195,7 @@ def _run(x, mask, enc, buf, eb, lo, hi, per, S, rlo, rhi, reb, cnt, ebmap):
                     pr = x[t - S, y, xx]
                 else:
                     pr = lo if lo > -1e300 else 0.0
-                _code_point(x, mask, enc, st, buf, pf, ps, t, y, xx, pr, anc, ebmap[y, xx], lo, hi, rlo, rhi, reb, cnt)
+                _code_point(x, mask, enc, st, buf, pf, ps, t, y, xx, pr, anc, ebmap[t, y, xx], lo, hi, rlo, rhi, reb, cnt)
     s = S
     lvl = 0
     while s >= 2:
@@ -281,7 +281,7 @@ def _run(x, mask, enc, buf, eb, lo, hi, per, S, rlo, rhi, reb, cnt, ebmap):
                         if ntc == 3:
                             g = 0.5 * g + abs(tc - cub) / step
                         cc = li * NG + _gb(g)
-                        v = _code_point(x, mask, enc, st, buf, pf, ps, t, y, xx, pred, cc, ebmap[y, xx], lo, hi, rlo, rhi, reb, cnt)
+                        v = _code_point(x, mask, enc, st, buf, pf, ps, t, y, xx, pred, cc, ebmap[t, y, xx], lo, hi, rlo, rhi, reb, cnt)
                         if not mask[t, y, xx]:
                             E[li, 0] = 0.98 * E[li, 0] + 0.02 * abs(v - cub) + 1e-12
                             E[li, 1] = 0.98 * E[li, 1] + 0.02 * abs(v - lin) + 1e-12
@@ -312,14 +312,13 @@ def _rules(rules):
 
 
 def _ebmap(shape, eb, ebmap):
-    if ebmap is None:
-        return np.full(shape[1:], float(eb))
-    return np.ascontiguousarray(np.broadcast_to(np.minimum(ebmap, eb), shape[1:]), np.float64)
+    bounds = float(eb) if ebmap is None else np.minimum(np.asarray(ebmap, np.float64), eb)
+    return np.ascontiguousarray(np.broadcast_to(bounds, shape), np.float64)
 
 
 def encode(x, eb, lo=-np.inf, hi=np.inf, rules=(), ebmap=None):
     """Returns (bytes, reconstruction, number of refined points).
-    ebmap: optional (Y, X) bound per grid point (e.g. fine inside a region);
+    ebmap: optional (Y, X) or (T, Y, X) bound map (e.g. fine inside a region);
     the decoder must be given the same map (rebuild it from the region)."""
     m = np.isnan(x).astype(np.uint8)
     w = np.where(m, 0.0, x).astype(np.float64)
@@ -328,6 +327,198 @@ def encode(x, eb, lo=-np.inf, hi=np.inf, rules=(), ebmap=None):
     n = _run(w, m, True, buf, float(eb), float(max(lo, -1e308)), float(min(hi, 1e308)),
              _periodic(x.shape), _stride(x.shape), *_rules(rules), cnt, _ebmap(x.shape, eb, ebmap))
     return buf[:n].tobytes(), w, int(cnt[0])
+
+
+@njit(cache=True)
+def _run_levels(x, mask, enc, buf, eb, lo, hi, per, rlo, rhi, reb, cnt, ebmap,
+                pf, ps, E, s_start, s_stop, lvl_start, do_anchors, S):
+    """Progressive varbound traversal from s=s_start down to s>s_stop, preserving state."""
+    T, Y, X = x.shape
+    step = 2.0 * eb
+    st = np.zeros(5, np.int64)
+    st[1] = MASK32
+    if enc:
+        st[3] = 1
+    else:
+        for _ in range(5):
+            st[0] = ((st[0] << 8) | buf[st[2]]) & MASK32
+            st[2] += 1
+    if do_anchors:
+        anc = NC - 2
+        for t in range(0, T, S):
+            for y in range(0, Y, S):
+                for xx in range(0, X, S):
+                    if xx >= S:
+                        pr = x[t, y, xx - S]
+                    elif y >= S:
+                        pr = x[t, y - S, xx]
+                    elif t >= S:
+                        pr = x[t - S, y, xx]
+                    else:
+                        pr = lo if lo > -1e300 else 0.0
+                    _code_point(x, mask, enc, st, buf, pf, ps, t, y, xx, pr, anc, ebmap[t, y, xx], lo, hi, rlo, rhi, reb, cnt)
+    s = s_start
+    lvl = lvl_start
+    while s > s_stop:
+        h = s // 2
+        for ps_ in range(3):
+            li = min(lvl, NL - 1) * NP + ps_
+            if ps_ == 0:
+                t0, ts, y0, ys, x0, xs = h, s, 0, s, 0, s
+            elif ps_ == 1:
+                t0, ts, y0, ys, x0, xs = 0, h, h, s, 0, s
+            else:
+                t0, ts, y0, ys, x0, xs = 0, h, 0, h, h, s
+            for t in range(t0, T, ts):
+                for y in range(y0, Y, ys):
+                    for xx in range(x0, X, xs):
+                        if ps_ == 0:
+                            b = x[t - h, y, xx]
+                            has_c = t + h < T
+                            c = x[t + h, y, xx] if has_c else 0.0
+                            has_a = t - 3 * h >= 0
+                            a = x[t - 3 * h, y, xx] if has_a else 0.0
+                            has_d = t + 3 * h < T
+                            d = x[t + 3 * h, y, xx] if has_d else 0.0
+                        elif ps_ == 1:
+                            b = x[t, y - h, xx]
+                            has_c = y + h < Y
+                            c = x[t, y + h, xx] if has_c else 0.0
+                            has_a = y - 3 * h >= 0
+                            a = x[t, y - 3 * h, xx] if has_a else 0.0
+                            has_d = y + 3 * h < Y
+                            d = x[t, y + 3 * h, xx] if has_d else 0.0
+                        else:
+                            b = x[t, y, xx - h]
+                            if per:
+                                has_c = True
+                                c = x[t, y, (xx + h) % X]
+                                has_a = True
+                                a = x[t, y, (xx - 3 * h) % X]
+                                has_d = True
+                                d = x[t, y, (xx + 3 * h) % X]
+                            else:
+                                has_c = xx + h < X
+                                c = x[t, y, xx + h] if has_c else 0.0
+                                has_a = xx - 3 * h >= 0
+                                a = x[t, y, xx - 3 * h] if has_a else 0.0
+                                has_d = xx + 3 * h < X
+                                d = x[t, y, xx + 3 * h] if has_d else 0.0
+                        cub, lin = _interp(a, b, c, d, has_a, has_c, has_d)
+                        ntc = 2
+                        tc = 0.0
+                        if ps_ > 0 and t >= h:
+                            tp_ = t - h
+                            if ps_ == 1:
+                                b2 = x[tp_, y - h, xx]
+                                c2 = x[tp_, y + h, xx] if has_c else 0.0
+                                a2 = x[tp_, y - 3 * h, xx] if has_a else 0.0
+                                d2 = x[tp_, y + 3 * h, xx] if has_d else 0.0
+                            else:
+                                b2 = x[tp_, y, xx - h]
+                                if per:
+                                    c2 = x[tp_, y, (xx + h) % X]
+                                    a2 = x[tp_, y, (xx - 3 * h) % X]
+                                    d2 = x[tp_, y, (xx + 3 * h) % X]
+                                else:
+                                    c2 = x[tp_, y, xx + h] if has_c else 0.0
+                                    a2 = x[tp_, y, xx - 3 * h] if has_a else 0.0
+                                    d2 = x[tp_, y, xx + 3 * h] if has_d else 0.0
+                            cub2, lin2 = _interp(a2, b2, c2, d2, has_a, has_c, has_d)
+                            tc = x[tp_, y, xx] + (cub - cub2)
+                            ntc = 3
+                        w0 = 1.0 / (E[li, 0] * E[li, 0])
+                        w1 = 1.0 / (E[li, 1] * E[li, 1])
+                        pred = w0 * cub + w1 * lin
+                        ws = w0 + w1
+                        if ntc == 3:
+                            w2 = 1.0 / (E[li, 2] * E[li, 2])
+                            pred += w2 * tc
+                            ws += w2
+                        pred /= ws
+                        g = (abs(b - c) * 0.5 + abs(cub - lin) * 2.0) / step if has_c else abs(cub - lin) / step + 1.0
+                        if ntc == 3:
+                            g = 0.5 * g + abs(tc - cub) / step
+                        cc = li * NG + _gb(g)
+                        v = _code_point(x, mask, enc, st, buf, pf, ps, t, y, xx, pred, cc, ebmap[t, y, xx], lo, hi, rlo, rhi, reb, cnt)
+                        if not mask[t, y, xx]:
+                            E[li, 0] = 0.98 * E[li, 0] + 0.02 * abs(v - cub) + 1e-12
+                            E[li, 1] = 0.98 * E[li, 1] + 0.02 * abs(v - lin) + 1e-12
+                            if ntc == 3:
+                                E[li, 2] = 0.98 * E[li, 2] + 0.02 * abs(v - tc) + 1e-12
+        s = h
+        lvl += 1
+    if enc:
+        for _ in range(5):
+            _shift_low(st, buf)
+        return st[4]
+    return st[2]
+
+
+def _lvl_for_stride(S, coarse_stride):
+    if coarse_stride not in (2, 4, 8):
+        raise ValueError(f"coarse_stride must be 2, 4 or 8, got {coarse_stride}")
+    lvl, s = 0, S
+    while s > coarse_stride:
+        s //= 2
+        lvl += 1
+    return lvl
+
+
+def encode_progressive(x, eb, lo=-np.inf, hi=np.inf, rules=(), ebmap=None, coarse_stride=4):
+    """Progressive varbound encode: returns (base_bytes, detail_bytes, full_reconstruction)."""
+    S = _stride(x.shape)
+    lvl_split = _lvl_for_stride(S, coarse_stride)
+    m = np.isnan(x).astype(np.uint8)
+    w = np.where(m, 0.0, x).astype(np.float64)
+    pf = np.full(NPROB, ONE // 2, np.int64)
+    ps = np.full(NPROB, ONE // 2, np.int64)
+    E = np.full((NL * NP, 3), 1e-3, np.float64)
+    cnt = np.zeros(1, np.int64)
+    rlo, rhi, reb = _rules(rules)
+    em = _ebmap(x.shape, eb, ebmap)
+    lo_c, hi_c = float(max(lo, -1e308)), float(min(hi, 1e308))
+    per = _periodic(x.shape)
+
+    buf_b = np.zeros(x.size * 9 + 1024, np.uint8)
+    nb = _run_levels(w, m, True, buf_b, float(eb), lo_c, hi_c, per, rlo, rhi, reb, cnt, em,
+                     pf, ps, E, S, coarse_stride, 0, True, S)
+    buf_d = np.zeros(x.size * 9 + 1024, np.uint8)
+    nd = _run_levels(w, m, True, buf_d, float(eb), lo_c, hi_c, per, rlo, rhi, reb, cnt, em,
+                     pf, ps, E, coarse_stride, 1, lvl_split, False, S)
+    return buf_b[:nb].tobytes(), buf_d[:nd].tobytes(), w
+
+
+def decode_progressive_base(base_data, shape, mask, eb, lo=-np.inf, hi=np.inf, rules=(), ebmap=None, coarse_stride=4):
+    """Decode progressive varbound base layer; returns warm state for preview or detail resume."""
+    S = _stride(shape)
+    _lvl_for_stride(S, coarse_stride)
+    w = np.zeros(shape, np.float64)
+    pf = np.full(NPROB, ONE // 2, np.int64)
+    ps = np.full(NPROB, ONE // 2, np.int64)
+    E = np.full((NL * NP, 3), 1e-3, np.float64)
+    cnt = np.zeros(1, np.int64)
+    rlo, rhi, reb = _rules(rules)
+    em = _ebmap(shape, eb, ebmap)
+    mu = np.ascontiguousarray(mask, np.uint8)
+    _run_levels(w, mu, False, np.frombuffer(base_data, np.uint8).copy(), float(eb),
+                float(max(lo, -1e308)), float(min(hi, 1e308)), _periodic(shape),
+                rlo, rhi, reb, cnt, em, pf, ps, E, S, coarse_stride, 0, True, S)
+    return w, pf, ps, E, rlo, rhi, reb, em
+
+
+def decode_progressive_detail(detail_data, state, mask, eb, lo=-np.inf, hi=np.inf, coarse_stride=4):
+    """Resume progressive varbound from `decode_progressive_base` state to full resolution."""
+    w, pf, ps, E, rlo, rhi, reb, em = state
+    w, pf, ps, E = w.copy(), pf.copy(), ps.copy(), E.copy()
+    cnt = np.zeros(1, np.int64)
+    S = _stride(w.shape)
+    lvl_split = _lvl_for_stride(S, coarse_stride)
+    mu = np.ascontiguousarray(mask, np.uint8)
+    _run_levels(w, mu, False, np.frombuffer(detail_data, np.uint8).copy(), float(eb),
+                float(max(lo, -1e308)), float(min(hi, 1e308)), _periodic(w.shape),
+                rlo, rhi, reb, cnt, em, pf, ps, E, coarse_stride, 1, lvl_split, False, S)
+    return w
 
 
 def decode(data, shape, mask, eb, lo=-np.inf, hi=np.inf, rules=(), ebmap=None):

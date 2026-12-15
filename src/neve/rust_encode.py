@@ -80,3 +80,21 @@ def wetdry_compress(x, eb, method="hier2", dry_below=0.0, return_decoded=False, 
         return (b, y) if return_decoded else b
     from . import wetdry
     return wetdry.compress(x, eb, method, dry_below, return_decoded, mask_coder)
+
+
+def compress_progressive(x, eb, *, coarse_stride=4, lo=-np.inf, hi=np.inf, rules=(), ebmap=None,
+                         strict=True, return_decoded=False, allow_const=True, mask_coder="zstd"):
+    """neve.progressive.compress_progressive in native Rust when plain float32, else Python/Numba."""
+    if _plain(x, rules, ebmap) and mask_coder in ("zstd", "ctx"):
+        enc = getattr(_rs(), "encode_progressive", None)
+        if enc is not None:
+            bb, db, yc, yf = enc(
+                np.ascontiguousarray(x), float(eb), int(coarse_stride),
+                float(lo), float(hi), strict, allow_const, mask_coder, _verify(),
+            )
+            return (bb, db, yc, yf) if return_decoded else (bb, db)
+    from . import progressive
+    return progressive.compress_progressive(
+        x, eb, coarse_stride=coarse_stride, lo=lo, hi=hi, rules=rules, ebmap=ebmap,
+        strict=strict, return_decoded=return_decoded, allow_const=allow_const, mask_coder=mask_coder,
+    )

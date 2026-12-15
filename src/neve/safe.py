@@ -34,6 +34,7 @@ import pyzstd
 
 MAGIC = b"E5C1"
 VERSION = 3
+VOXEL_VERSION = 4
 LIM = 2.0 ** 40
 
 
@@ -50,7 +51,8 @@ def _pack(h, dig, sections):
     head = _HEAD.pack(METHODS.index(h["m"]), *h["s"], h["eb"], h["lo"], h["hi"], len(h["r"]))
     head += np.asarray(h["r"], "<f8").reshape(-1).tobytes() + dig
     body = head + b"".join(struct.pack("<I", len(x)) + x for x in sections)
-    return MAGIC + struct.pack("<HI", VERSION, zlib.crc32(body)) + body
+    ver = VOXEL_VERSION if len(sections) > 3 and sections[3].startswith(b"\x00\x00") else VERSION
+    return MAGIC + struct.pack("<HI", ver, zlib.crc32(body)) + body
 
 
 def _unpack(blob):
@@ -59,7 +61,7 @@ def _unpack(blob):
     if blob[:4] != MAGIC or len(blob) < 10:
         raise ValueError("not an neve blob")
     ver, crc = struct.unpack("<HI", blob[4:10])
-    if ver != VERSION:
+    if ver not in (VERSION, VOXEL_VERSION):
         raise ValueError(f"unsupported blob version {ver}")
     body = blob[10:]
     if zlib.crc32(body) != crc:
@@ -86,6 +88,9 @@ def _unpack(blob):
         raise ValueError(f"unknown method index {mi}")
     if min(T, Y, X) == 0:
         raise ValueError(f"blob shape {(T, Y, X)} is empty")
+    if (ver == VOXEL_VERSION) != secs[3].startswith(b"\x00\x00") or (
+            ver == VOXEL_VERSION and METHODS[mi] != "varbound"):
+        raise ValueError("inconsistent voxel bound map and blob version")
     h = dict(m=METHODS[mi], s=[T, Y, X], eb=eb, lo=lo, hi=hi, r=rules)
     return h, dig, secs
 
@@ -148,25 +153,40 @@ def _ebmap_enc(e):
     vals, idx = np.unique(e, return_inverse=True)
     if len(vals) > 255:
         raise ValueError("bound map may hold at most 255 distinct bounds")
-    return (struct.pack("<HH", *e.shape) + struct.pack("<B", len(vals)) + vals.astype("<f8").tobytes()
+    prefix = struct.pack("<HHH", 0, e.shape[0], e.shape[1]) + struct.pack("<H", e.shape[2]) if e.ndim == 3 else struct.pack("<HH", *e.shape)
+    return (prefix + struct.pack("<B", len(vals)) + vals.astype("<f8").tobytes()
             + pyzstd.compress(idx.astype(np.uint8).tobytes(), 19))
 
 
 def _ebmap_dec(b, grid=None):
     if not b:
         return None
-    if len(b) < 5:
+    volume = b.startswith(b"\x00\x00")
+    head = 9 if volume else 5
+    if len(b) < head:
         raise ValueError("ebmap truncated")
-    Y, X = struct.unpack("<HH", b[:4]); n = b[4]
-    if grid is not None and (Y, X) != tuple(grid):
-        raise ValueError(f"bound map shape {(Y, X)} != grid {tuple(grid)}")
-    if len(b) < 5 + 8 * n:
+    if volume:
+        _, T, Y, X = struct.unpack("<HHHH", b[:8])
+        n = b[8]
+        shape = (T, Y, X)
+    else:
+        Y, X = struct.unpack("<HH", b[:4])
+        n = b[4]
+        shape = (Y, X)
+    if grid is not None:
+        expected = tuple(grid) if volume else tuple(grid[-2:])
+        if shape != expected:
+            raise ValueError(f"bound map shape {shape} != grid {expected}")
+    if len(b) < head + 8 * n:
         raise ValueError("ebmap values truncated")
-    vals = np.frombuffer(b[5:5 + 8 * n], "<f8")
-    idx = np.frombuffer(_zstd_dec(b[5 + 8 * n:], Y * X, "ebmap"), np.uint8)
-    if len(idx) != Y * X or (len(idx) and idx.max() >= n):
+    vals = np.frombuffer(b[head:head + 8 * n], "<f8")
+    if volume and (not np.isfinite(vals).all() or (vals <= 0).any()):
+        raise ValueError("invalid voxel bounds")
+    count = int(np.prod(shape))
+    idx = np.frombuffer(_zstd_dec(b[head + 8 * n:], count, "ebmap"), np.uint8)
+    if len(idx) != count or (len(idx) and idx.max() >= n):
         raise ValueError("ebmap indexes do not match its shape and bounds")
-    return vals[idx].reshape(Y, X)
+    return vals[idx].reshape(shape)
 
 
 def _limits32(lo, hi):
@@ -187,11 +207,12 @@ def _limits32(lo, hi):
 
 def local_bounds(x, eb, rules=(), ebmap=None):
     """The bound every point of x is promised: the default bound, tightened by the
-    bound map at its grid cell and by every rule whose closed interval holds its
+    bound map at its grid cell or voxel and by every rule whose closed interval holds its
     ORIGINAL value. Used by compress() to verify itself and by tests as the oracle."""
     b = np.full(x.shape, float(eb))
     if ebmap is not None:
-        b = np.minimum(b, np.asarray(ebmap, np.float64)[None])
+        m = np.asarray(ebmap, np.float64)
+        b = np.minimum(b, m if m.ndim == 3 else m[None])
     for a, c, e in rules:
         b = np.where((x >= a) & (x <= c), np.minimum(b, e), b)
     return b
@@ -213,8 +234,8 @@ def _validate(x, eb, rules, ebmap):
             raise ValueError(f"rule bound must be finite and positive, got {e}")
     if ebmap is not None:
         ebmap = np.asarray(ebmap, np.float64)
-        if ebmap.shape != x.shape[1:]:
-            raise ValueError(f"bound map shape {ebmap.shape} != grid {x.shape[1:]}")
+        if ebmap.shape not in (x.shape[1:], x.shape):
+            raise ValueError(f"bound map shape {ebmap.shape} != grid {x.shape[1:]} or volume {x.shape}")
         if not (np.isfinite(ebmap).all() and (ebmap > 0).all()):
             raise ValueError("bound map must be finite and positive everywhere")
     return eb, rules, ebmap
@@ -316,10 +337,15 @@ def compress(x, eb, method="hier2", lo=-np.inf, hi=np.inf, rules=(), ebmap=None,
             parts = [ctx.encode_ints(q[i:i + 1], mu[i:i + 1]) for i in range(q.shape[0])]
             payload = b"".join(struct.pack("<I", len(p)) + p for p in parts)
     elif method == "varbound":
+        if ebm_e is not None and ebm_e.ndim == 3:
+            ebm_e = np.ascontiguousarray(ebm_e)
+            xc = np.ascontiguousarray(xc)
         payload = varbound.encode(xc, eb_e, lo_e, hi_e, rules_e, ebm_e)[0]
     else:
         payload = {"ctx3": ctx3, "hier": hier, "hier2": hier2}[method].encode(xc, eb_e, lo_e, hi_e)[0]
     hdr = dict(m=method, s=list(x.shape), eb=eb_e, lo=lo_e, hi=hi_e, r=rules_e)
+    if method == "const" and ebm_e is not None and ebm_e.ndim == 3:
+        ebm_e = None  # const already satisfies the tightest bound
     mask_b, ebm_b = _mask_enc(m_all, mask_coder), _ebmap_enc(ebm_e)
 
     def seal(oi):
@@ -332,12 +358,14 @@ def compress(x, eb, method="hier2", lo=-np.inf, hi=np.inf, rules=(), ebmap=None,
     oi = np.flatnonzero(out)
     blob, y = seal(oi)
     if strict:
-        ok = np.abs(y.astype(np.float64) - x) <= bound         # NaN compares False
+        with np.errstate(invalid="ignore"):
+            ok = np.abs(y.astype(np.float64) - x) <= bound         # NaN compares False
         bad = valid & ~ok
         if bad.any():                                           # rare: patch exactly
             oi = np.union1d(oi, np.flatnonzero(bad))
             blob, y = seal(oi)
-            if not (np.abs(y.astype(np.float64) - x) <= bound)[valid | fo].all():
+            check = valid | fo
+            if not (np.abs(y[check].astype(np.float64) - x[check]) <= bound[check]).all():
                 raise RuntimeError("bound still broken after patching; please report")
     return (blob, y) if return_decoded else blob
 
@@ -348,7 +376,8 @@ def _decode_unchecked(blob):
     installed), else decompress(). Both give the same float32 bits, so the blob (and
     its digest) does not depend on the choice; Rust is 1.3-1.6x faster here."""
     from . import backend
-    if backend.resolve() == "rust":
+    if backend.resolve() == "rust" and (
+            blob[4] != VOXEL_VERSION or getattr(backend.neve_rs(), "HAS_VOXEL_BOUNDS", False)):
         return backend.neve_rs().decode_blobs(blob, [(0, len(blob))], threads=1, check_digest=False)[0]
     return decompress(blob, check=False)
 
@@ -386,7 +415,7 @@ def decompress(blob, check=True):
         y = np.concatenate(frames) * (2 * eb_e)
     elif method == "varbound":
         y = varbound.decode(payload, shape, mu, eb_e, lo, hi, [tuple(r) for r in h["r"]],
-                            _ebmap_dec(eb_b, shape[1:]))
+                            _ebmap_dec(eb_b, shape))
     else:
         y = {"ctx3": ctx3, "hier": hier, "hier2": hier2}[method].decode(payload, shape, mu, eb_e, lo, hi)
     y = y.astype(np.float32)

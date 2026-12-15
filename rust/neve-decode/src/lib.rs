@@ -12,12 +12,14 @@
 //! of its decoded float32 values, and [`blob::decode`] checks it by default.
 
 pub mod blob;
+pub mod cloudpack;
 pub mod ctx;
 pub mod ctxmask;
 pub mod hash;
 pub mod hier;
 pub mod npy;
 pub mod pack;
+pub mod progressive;
 pub mod rc;
 
 use std::fmt;
