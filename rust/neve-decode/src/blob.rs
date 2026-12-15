@@ -7,7 +7,9 @@ use crate::{ctx, ctxmask, Error, Result};
 
 pub const MAGIC: &[u8; 4] = b"E5C1";
 pub const VERSION: u16 = 3;
+pub const VOXEL_VERSION: u16 = 4;
 pub const WETDRY_MAGIC: &[u8; 4] = b"EWD1";
+pub const WETDRY2_MAGIC: &[u8; 4] = b"EWD2";
 
 /// Payload methods, indexed by the header's method byte.
 pub const METHODS: [&str; 8] = [
@@ -96,7 +98,7 @@ pub fn parse(blob: &[u8]) -> Result<(Header, Sections<'_>)> {
         return Err(Error::Format("not a neve blob (magic E5C1)".into()));
     }
     let ver = rd_u16(blob, 4);
-    if ver != VERSION {
+    if ver != VERSION && ver != VOXEL_VERSION {
         return Err(Error::Format(format!("unsupported blob version {ver}")));
     }
     let crc = rd_u32(blob, 6);
@@ -161,6 +163,13 @@ pub fn parse(blob: &[u8]) -> Result<(Header, Sections<'_>)> {
     if shape.0 == 0 || shape.1 == 0 || shape.2 == 0 {
         return Err(Error::Format(format!("blob shape {shape:?} is empty")));
     }
+    if (ver == VOXEL_VERSION) != secs[3].starts_with(&[0, 0])
+        || (ver == VOXEL_VERSION && METHODS[method as usize] != "varbound")
+    {
+        return Err(Error::Format(
+            "inconsistent voxel map and blob version".into(),
+        ));
+    }
     let h = Header {
         method,
         shape,
@@ -189,7 +198,7 @@ fn too_big(cap: usize) -> Error {
 /// at most `cap` bytes of output: a frame that would expand further is an error, found
 /// without producing more than `cap + 1` bytes.
 #[cfg(feature = "zstd-c")]
-fn zstd_dec(b: &[u8], cap: usize) -> Result<Vec<u8>> {
+pub(crate) fn zstd_dec(b: &[u8], cap: usize) -> Result<Vec<u8>> {
     use std::io::Read;
     let mut d = zstd::stream::read::Decoder::with_buffer(b)
         .map_err(|e| Error::Format(format!("zstd: {e}")))?;
@@ -209,7 +218,7 @@ fn zstd_dec(b: &[u8], cap: usize) -> Result<Vec<u8>> {
 /// At most `cap` bytes of output, checked block by block (a block is at most 128 KiB),
 /// and no window larger than `cap` (at least 1 MiB) is allocated.
 #[cfg(all(feature = "zstd-pure", not(feature = "zstd-c")))]
-fn zstd_dec(b: &[u8], cap: usize) -> Result<Vec<u8>> {
+pub(crate) fn zstd_dec(b: &[u8], cap: usize) -> Result<Vec<u8>> {
     use ruzstd::decoding::errors::{FrameDecoderError, ReadFrameHeaderError};
     use ruzstd::decoding::{BlockDecodingStrategy, FrameDecoder};
     let fmt = |e: &dyn std::fmt::Display| Error::Format(format!("zstd: {e}"));
@@ -308,42 +317,52 @@ pub fn decode_mask(b: &[u8], shape: (usize, usize, usize)) -> Result<Vec<bool>> 
     Ok(m)
 }
 
-/// Per-grid-point bound map: <u16 Y, u16 X, u8 n, n x f64 values, zstd(u8 indexes)>.
+/// Per-grid-point (v3) or per-voxel (v4, prefixed with u16 0, u16 T) bound map.
 pub fn decode_ebmap(b: &[u8]) -> Result<Option<(usize, usize, Vec<f64>)>> {
     decode_ebmap_for(b, None)
 }
 
-/// [`decode_ebmap`], refusing a map whose shape is not `grid` before decompressing it.
-fn decode_ebmap_for(
+/// [`decode_ebmap`], refusing a map whose shape does not match `grid` before decompressing it.
+pub(crate) fn decode_ebmap_for(
     b: &[u8],
-    grid: Option<(usize, usize)>,
+    grid: Option<(usize, usize, usize)>,
 ) -> Result<Option<(usize, usize, Vec<f64>)>> {
     if b.is_empty() {
         return Ok(None);
     }
-    if b.len() < 5 {
+    let volume = b.starts_with(&[0, 0]);
+    let header = if volume { 9 } else { 5 };
+    if b.len() < header {
         return Err(Error::Format("ebmap truncated".into()));
     }
+    let (t, b) = if volume {
+        (rd_u16(b, 2) as usize, &b[4..])
+    } else {
+        (1, b)
+    };
     let y = rd_u16(b, 0) as usize;
     let x = rd_u16(b, 2) as usize;
-    if grid.is_some_and(|g| g != (y, x)) {
+    if grid.is_some_and(|g| (g.1, g.2) != (y, x) || (volume && g.0 != t)) {
         return Err(Error::Format("ebmap shape does not match the grid".into()));
     }
     let n = b[4] as usize;
     if b.len() < 5 + 8 * n {
         return Err(Error::Format("ebmap values truncated".into()));
     }
-    let yx = n_values((1, y, x))?;
+    let count = n_values((t, y, x))?;
     let vals: Vec<f64> = (0..n).map(|k| rd_f64(b, 5 + 8 * k)).collect();
-    let idx = zstd_dec(&b[5 + 8 * n..], yx)?;
-    if idx.len() != yx {
+    if volume && vals.iter().any(|v| !v.is_finite() || *v <= 0.0) {
+        return Err(Error::Format("invalid voxel bounds".into()));
+    }
+    let idx = zstd_dec(&b[5 + 8 * n..], count)?;
+    if idx.len() != count {
         return Err(Error::Format(
             "ebmap index length does not match its shape".into(),
         ));
     }
     let mut out: Vec<f64> = Vec::new();
-    out.try_reserve_exact(yx)
-        .map_err(|_| Error::Format(format!("cannot allocate {yx} values")))?;
+    out.try_reserve_exact(count)
+        .map_err(|_| Error::Format(format!("cannot allocate {count} values")))?;
     for &k in &idx {
         out.push(
             *vals
@@ -357,7 +376,7 @@ fn decode_ebmap_for(
 /// float32 limits as safe._limits32 computes them under NumPy >= 2: the "round inward"
 /// correction there compares float32 with a Python float, which NEP 50 does in
 /// float32, so it never fires; the limit is simply float32(lo) (nearest).
-fn limits32(lo: f64, hi: f64) -> (f32, f32) {
+pub(crate) fn limits32(lo: f64, hi: f64) -> (f32, f32) {
     let lo32 = if lo.is_finite() {
         lo as f32
     } else {
@@ -492,8 +511,8 @@ pub fn decode_shaped(
                         hi: h.rules.iter().map(|r| r[1]).collect(),
                         eb: h.rules.iter().map(|r| r[2]).collect(),
                     };
-                    // varbound._ebmap: min(map, eb) per (y, x), or eb everywhere
-                    let em: Vec<f64> = match decode_ebmap_for(s.ebmap, Some((yn, xn)))? {
+                    // varbound._ebmap: min(map, eb) per cell or voxel, or eb everywhere
+                    let em: Vec<f64> = match decode_ebmap_for(s.ebmap, Some(shape))? {
                         None => alloc(yn * xn, h.eb)?,
                         // np.minimum: NaN propagates
                         Some((_, _, v)) => v
@@ -603,6 +622,99 @@ fn decode_wetdry_shaped(
     Ok((h, y))
 }
 
+/// Parse an `EWD2` NaN-aware exact-zero / wet-dry wrapper around any inner blob
+/// (`E5C1`, `NVB1`, or `NVD1`). Returns `(c, dry_below, nan_mode, nan_bytes, inner)`.
+pub(crate) fn parse_ewd2(blob: &[u8]) -> Result<(f32, f32, u8, &[u8], &[u8])> {
+    if blob.len() < 17 || &blob[..4] != WETDRY2_MAGIC {
+        return Err(Error::Format("not a wetdry v2 blob (magic EWD2)".into()));
+    }
+    let c = f32::from_le_bytes([blob[4], blob[5], blob[6], blob[7]]);
+    if !c.is_finite() || c.is_sign_negative() {
+        return Err(Error::Format(format!(
+            "wetdry v2 correction {c} is not a finite non-negative value"
+        )));
+    }
+    let dry_below = f32::from_le_bytes([blob[8], blob[9], blob[10], blob[11]]);
+    if !dry_below.is_finite() || dry_below.is_sign_negative() {
+        return Err(Error::Format(format!(
+            "wetdry v2 dry_below {dry_below} is not a finite non-negative value"
+        )));
+    }
+    let nan_mode = blob[12];
+    if nan_mode > 2 {
+        return Err(Error::Format(format!(
+            "unsupported EWD2 nan_mode {nan_mode}"
+        )));
+    }
+    let nan_len = rd_u32(blob, 13) as usize;
+    if nan_mode == 0 && nan_len != 0 {
+        return Err(Error::Format(
+            "EWD2 nan_mode=0 must have nan_len=0".into(),
+        ));
+    }
+    let end = 17usize
+        .checked_add(nan_len)
+        .filter(|&e| e <= blob.len())
+        .ok_or_else(|| Error::Format("EWD2 nan mask truncated".into()))?;
+    Ok((c, dry_below, nan_mode, &blob[17..end], &blob[end..]))
+}
+
+/// Apply the `EWD2` post-pass in place: inner NaN (dry|ocean) -> exact 0.0,
+/// inner wet values that rounded to 0.0 -> `c`, then restore true ocean/missing NaNs.
+pub(crate) fn apply_ewd2_post(
+    y: &mut [f32],
+    shape: (usize, usize, usize),
+    c: f32,
+    nan_mode: u8,
+    nan_bytes: &[u8],
+) -> Result<()> {
+    for v in y.iter_mut() {
+        if v.is_nan() {
+            *v = 0.0;
+        } else if *v == 0.0 {
+            *v = c;
+        }
+    }
+    let nan = f32::from_bits(0x7FC0_0000);
+    match nan_mode {
+        0 => {}
+        1 => {
+            let (tn, yn, xn) = shape;
+            let plane = yn * xn;
+            let m2 = decode_mask(nan_bytes, (1, yn, xn))?;
+            for t in 0..tn {
+                let base = t * plane;
+                for i in 0..plane {
+                    if m2[i] {
+                        y[base + i] = nan;
+                    }
+                }
+            }
+        }
+        2 => {
+            let m3 = decode_mask(nan_bytes, shape)?;
+            for (v, &m) in y.iter_mut().zip(&m3) {
+                if m {
+                    *v = nan;
+                }
+            }
+        }
+        _ => return Err(Error::Format(format!("invalid EWD2 nan_mode {nan_mode}"))),
+    }
+    Ok(())
+}
+
+fn decode_wetdry2_shaped(
+    blob: &[u8],
+    opt: Options,
+    expect: Option<(usize, usize, usize)>,
+) -> Result<(Header, Vec<f32>)> {
+    let (c, _dry_below, nan_mode, nan_bytes, inner) = parse_ewd2(blob)?;
+    let (h, mut y) = decode_shaped(inner, opt, expect)?;
+    apply_ewd2_post(&mut y, h.shape, c, nan_mode, nan_bytes)?;
+    Ok((h, y))
+}
+
 /// Decode either kind of tile blob, by its magic.
 pub fn decode_any(blob: &[u8], opt: Options) -> Result<(Header, Vec<f32>)> {
     decode_any_shaped(blob, opt, None)
@@ -616,6 +728,8 @@ pub fn decode_any_shaped(
 ) -> Result<(Header, Vec<f32>)> {
     if blob.len() >= 4 && &blob[..4] == WETDRY_MAGIC {
         decode_wetdry_shaped(blob, opt, expect)
+    } else if blob.len() >= 4 && &blob[..4] == WETDRY2_MAGIC {
+        decode_wetdry2_shaped(blob, opt, expect)
     } else {
         decode_shaped(blob, opt, expect)
     }
@@ -625,6 +739,8 @@ pub fn decode_any_shaped(
 pub fn peek_any(blob: &[u8]) -> Result<Header> {
     let inner = if blob.len() >= 4 && &blob[..4] == WETDRY_MAGIC {
         blob.get(12..).unwrap_or(&[])
+    } else if blob.len() >= 4 && &blob[..4] == WETDRY2_MAGIC {
+        parse_ewd2(blob)?.4
     } else {
         blob
     };

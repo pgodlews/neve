@@ -1,6 +1,6 @@
 [project]
 name = "neve-mcp"
-version = "0.5.0"
+version = "0.6.0"
 description = "MCP server for hourly 0.25° global ERA5 weather and climate reanalysis (1979 onward) from Névé on Hugging Face"
 requires-python = ">=3.11"
 readme = "README.md"
@@ -15,7 +15,7 @@ classifiers = [
   "Intended Audience :: Developers",
 ]
 dependencies = [
-  "neve[mcp]>=0.5.0,<0.6",
+  "neve[mcp]>=0.6.0,<0.7",
 ]
 
 [project.scripts]

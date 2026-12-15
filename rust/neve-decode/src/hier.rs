@@ -245,7 +245,7 @@ pub fn decode<const MODE: u8>(
     .position())
 }
 
-/// `x` and `mask` hold T*Y*X values, `ebmap` (if any) Y*X.
+/// `x` and `mask` hold T*Y*X values, `ebmap` (if any) Y*X or T*Y*X.
 fn check_lengths(
     shape: (usize, usize, usize),
     mask: &[bool],
@@ -258,7 +258,7 @@ fn check_lengths(
     if n.is_none()
         || n != Some(x.len())
         || mask.len() != x.len()
-        || ebmap.is_some_and(|m| Some(m.len()) != yx)
+        || ebmap.is_some_and(|m| Some(m.len()) != yx && Some(m.len()) != n)
     {
         return Err(crate::Error::Format(format!(
             "shape {shape:?} does not match the buffers ({} values, {} mask, {:?} bounds)",
@@ -309,6 +309,322 @@ pub fn encode<const MODE: u8>(
     run::<MODE, _>(enc, shape, mask, eb, lo, hi, rules, ebmap, x).finish()
 }
 
+/// Warm intermediate state after decoding the coarse base layer of progressive `hier2` / `varbound`.
+pub struct ProgressiveState {
+    pub x: Vec<f64>,
+    p: Vec<Prob>,
+    st: Stats,
+    pub shape: (usize, usize, usize),
+    eb: f64,
+    lo: f64,
+    hi: f64,
+    rules: Rules,
+    ebmap: Option<Vec<f64>>,
+    pub coarse_stride: usize,
+    lvl_split: usize,
+    mode: u8,
+}
+
+fn lvl_for_stride(coarse_stride: usize) -> crate::Result<usize> {
+    if !matches!(coarse_stride, 2 | 4 | 8) {
+        return Err(crate::Error::Format(format!(
+            "unsupported progressive coarse_stride {coarse_stride}"
+        )));
+    }
+    let mut s = S;
+    let mut lvl = 0usize;
+    while s > coarse_stride {
+        s /= 2;
+        lvl += 1;
+    }
+    Ok(lvl)
+}
+
+/// Encode a `hier2` chunk progressively into `(base_payload, detail_payload)`.
+/// `x` holds values to code with missing points set to 0.0; on return `x` holds the
+/// full reconstruction before float32 rounding.
+pub fn encode_progressive(
+    shape: (usize, usize, usize),
+    mask: &[bool],
+    eb: f64,
+    lo: f64,
+    hi: f64,
+    coarse_stride: usize,
+    x: &mut [f64],
+) -> crate::Result<(Vec<u8>, Vec<u8>)> {
+    let lvl_split = lvl_for_stride(coarse_stride)?;
+    let (tn, yn, xn) = shape;
+    let yx = yn * xn;
+    let n = tn * yx;
+    assert_eq!(x.len(), n);
+    assert_eq!(mask.len(), n);
+
+    let lo_c = lo.max(-1e308);
+    let hi_c = hi.min(1e308);
+    let per = xn == 1440 && xn % S == 0;
+    let lay = layout(HIER2);
+    let rules = Rules::default();
+    let step = 2.0 * eb;
+    let idx = |t: usize, y: usize, xx: usize| -> usize { t * yx + y * xn + xx };
+    let g = Grid { tn, yn, xn, yx, per };
+    let mut st = Stats {
+        errc: [0.0; NL * NP],
+        errl: [0.0; NL * NP],
+        ee: [[1e-3; 3]; NL * NP],
+    };
+
+    // Stage 1: anchors + levels down to coarse_stride
+    let mut cx = Ctx {
+        d: Encoder::with_capacity(n / 8 + 1024),
+        p: rc::probs(lay.nprob),
+        lay,
+        mask,
+        lo: lo_c,
+        hi: hi_c,
+        rules: &rules,
+    };
+    let anc = cx.lay.nc - 1;
+    for t in (0..tn).step_by(S) {
+        for y in (0..yn).step_by(S) {
+            for xx in (0..xn).step_by(S) {
+                let pr = if xx >= S {
+                    x[idx(t, y, xx - S)]
+                } else if y >= S {
+                    x[idx(t, y - S, xx)]
+                } else if t >= S {
+                    x[idx(t - S, y, xx)]
+                } else if lo_c > -1e300 {
+                    lo_c
+                } else {
+                    0.0
+                };
+                let i = idx(t, y, xx);
+                cx.point(x, i, pr, anc, eb, step);
+            }
+        }
+    }
+    let mut s = S;
+    let mut lvl = 0usize;
+    while s > coarse_stride {
+        let h = s / 2;
+        let li0 = lvl.min(NL - 1) * NP;
+        level_pass::<HIER2, 0, _>(&mut cx, x, &g, h, s, li0, eb, step, None, &mut st);
+        level_pass::<HIER2, 1, _>(&mut cx, x, &g, h, s, li0 + 1, eb, step, None, &mut st);
+        level_pass::<HIER2, 2, _>(&mut cx, x, &g, h, s, li0 + 2, eb, step, None, &mut st);
+        s = h;
+        lvl += 1;
+    }
+    let p_warm = cx.p;
+    let base_payload = cx.d.finish();
+
+    // Stage 2: fresh range stream with warm probabilities + predictor weights
+    let mut cx2 = Ctx {
+        d: Encoder::with_capacity(n / 2 + 1024),
+        p: p_warm,
+        lay: layout(HIER2),
+        mask,
+        lo: lo_c,
+        hi: hi_c,
+        rules: &rules,
+    };
+    let mut s2 = coarse_stride;
+    let mut lvl2 = lvl_split;
+    while s2 > 1 {
+        let h = s2 / 2;
+        let li0 = lvl2.min(NL - 1) * NP;
+        level_pass::<HIER2, 0, _>(&mut cx2, x, &g, h, s2, li0, eb, step, None, &mut st);
+        level_pass::<HIER2, 1, _>(&mut cx2, x, &g, h, s2, li0 + 1, eb, step, None, &mut st);
+        level_pass::<HIER2, 2, _>(&mut cx2, x, &g, h, s2, li0 + 2, eb, step, None, &mut st);
+        s2 = h;
+        lvl2 += 1;
+    }
+    let detail_payload = cx2.d.finish();
+    Ok((base_payload, detail_payload))
+}
+
+/// Decode the coarse base layer (`anchors` down to `h >= coarse_stride`) of progressive
+/// `hier2` (`MODE = HIER2`) or `varbound` (`MODE = VARBOUND`).
+#[allow(clippy::too_many_arguments)]
+pub fn decode_progressive_base_mode<const MODE: u8>(
+    payload: &[u8],
+    shape: (usize, usize, usize),
+    mask: &[bool],
+    eb: f64,
+    lo: f64,
+    hi: f64,
+    rules: Rules,
+    ebmap: Option<Vec<f64>>,
+    coarse_stride: usize,
+) -> crate::Result<ProgressiveState> {
+    let lvl_split = lvl_for_stride(coarse_stride)?;
+    let (tn, yn, xn) = shape;
+    let yx = yn.checked_mul(xn);
+    let n = yx.and_then(|v| v.checked_mul(tn));
+    let n = n.ok_or_else(|| crate::Error::Format(format!("shape {shape:?} overflows")))?;
+    if mask.len() != n {
+        return Err(crate::Error::Format("mask length does not match shape".into()));
+    }
+    if let Some(ref m) = ebmap {
+        if Some(m.len()) != yx && m.len() != n {
+            return Err(crate::Error::Format("progressive ebmap length mismatch".into()));
+        }
+    }
+    let mut x = Vec::new();
+    x.try_reserve_exact(n)
+        .map_err(|_| crate::Error::Format(format!("cannot allocate {n} f64 values")))?;
+    x.resize(n, 0.0);
+
+    let lo_c = lo.max(-1e308);
+    let hi_c = hi.min(1e308);
+    let per = xn == 1440 && xn % S == 0;
+    let lay = layout(MODE);
+    let mut cx = Ctx {
+        d: Decoder::new(payload),
+        p: rc::probs(lay.nprob),
+        lay,
+        mask,
+        lo: lo_c,
+        hi: hi_c,
+        rules: &rules,
+    };
+    let yx = yn * xn;
+    let step = 2.0 * eb;
+    let idx = |t: usize, y: usize, xx: usize| -> usize { t * yx + y * xn + xx };
+    let anc = if MODE == VARBOUND { cx.lay.nc - 2 } else { cx.lay.nc - 1 };
+    let em_ref = ebmap.as_deref();
+    for t in (0..tn).step_by(S) {
+        for y in (0..yn).step_by(S) {
+            for xx in (0..xn).step_by(S) {
+                let pr = if xx >= S {
+                    x[idx(t, y, xx - S)]
+                } else if y >= S {
+                    x[idx(t, y - S, xx)]
+                } else if t >= S {
+                    x[idx(t - S, y, xx)]
+                } else if lo_c > -1e300 {
+                    lo_c
+                } else {
+                    0.0
+                };
+                let i = idx(t, y, xx);
+                if MODE == VARBOUND {
+                    cx.point_vb(&mut x, i, pr, anc, em_ref.map_or(eb, |m| m[i % m.len()]));
+                } else {
+                    cx.point(&mut x, i, pr, anc, eb, step);
+                }
+            }
+        }
+    }
+    let g = Grid { tn, yn, xn, yx, per };
+    let mut st = Stats {
+        errc: [0.0; NL * NP],
+        errl: [0.0; NL * NP],
+        ee: [[1e-3; 3]; NL * NP],
+    };
+    let mut s = S;
+    let mut lvl = 0usize;
+    while s > coarse_stride {
+        let h = s / 2;
+        let li0 = lvl.min(NL - 1) * NP;
+        level_pass::<MODE, 0, _>(&mut cx, &mut x, &g, h, s, li0, eb, step, em_ref, &mut st);
+        level_pass::<MODE, 1, _>(&mut cx, &mut x, &g, h, s, li0 + 1, eb, step, em_ref, &mut st);
+        level_pass::<MODE, 2, _>(&mut cx, &mut x, &g, h, s, li0 + 2, eb, step, em_ref, &mut st);
+        s = h;
+        lvl += 1;
+    }
+    let p_warm = cx.p;
+    Ok(ProgressiveState {
+        x,
+        p: p_warm,
+        st,
+        shape,
+        eb,
+        lo: lo_c,
+        hi: hi_c,
+        rules,
+        ebmap,
+        coarse_stride,
+        lvl_split,
+        mode: MODE,
+    })
+}
+
+/// Convenience wrapper for plain `HIER2` progressive base decode.
+pub fn decode_progressive_base(
+    payload: &[u8],
+    shape: (usize, usize, usize),
+    mask: &[bool],
+    eb: f64,
+    lo: f64,
+    hi: f64,
+    coarse_stride: usize,
+) -> crate::Result<ProgressiveState> {
+    decode_progressive_base_mode::<HIER2>(
+        payload,
+        shape,
+        mask,
+        eb,
+        lo,
+        hi,
+        Rules::default(),
+        None,
+        coarse_stride,
+    )
+}
+
+fn resume_detail<const MODE: u8>(
+    detail_payload: &[u8],
+    mask: &[bool],
+    state: &mut ProgressiveState,
+) -> crate::Result<()> {
+    let (tn, yn, xn) = state.shape;
+    let yx = yn * xn;
+    let per = xn == 1440 && xn % S == 0;
+    let lay = layout(MODE);
+    let p = std::mem::take(&mut state.p);
+    let em_ref = state.ebmap.as_deref();
+    let mut cx = Ctx {
+        d: Decoder::new(detail_payload),
+        p,
+        lay,
+        mask,
+        lo: state.lo,
+        hi: state.hi,
+        rules: &state.rules,
+    };
+    let g = Grid { tn, yn, xn, yx, per };
+    let step = 2.0 * state.eb;
+    let mut s = state.coarse_stride;
+    let mut lvl = state.lvl_split;
+    while s > 1 {
+        let h = s / 2;
+        let li0 = lvl.min(NL - 1) * NP;
+        level_pass::<MODE, 0, _>(&mut cx, &mut state.x, &g, h, s, li0, state.eb, step, em_ref, &mut state.st);
+        level_pass::<MODE, 1, _>(&mut cx, &mut state.x, &g, h, s, li0 + 1, state.eb, step, em_ref, &mut state.st);
+        level_pass::<MODE, 2, _>(&mut cx, &mut state.x, &g, h, s, li0 + 2, state.eb, step, em_ref, &mut state.st);
+        s = h;
+        lvl += 1;
+    }
+    state.p = cx.p;
+    Ok(())
+}
+
+/// Resume from [`decode_progressive_base`] / [`decode_progressive_base_mode`] down to full resolution.
+pub fn decode_progressive_detail(
+    detail_payload: &[u8],
+    mask: &[bool],
+    state: &mut ProgressiveState,
+) -> crate::Result<()> {
+    if mask.len() != state.x.len() {
+        return Err(crate::Error::Format("mask length does not match state".into()));
+    }
+    if state.mode == VARBOUND {
+        resume_detail::<VARBOUND>(detail_payload, mask, state)
+    } else {
+        resume_detail::<HIER2>(detail_payload, mask, state)
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run<const MODE: u8, C: Coder>(
     coder: C,
@@ -342,12 +658,6 @@ fn run<const MODE: u8, C: Coder>(
         rules,
     };
     let step = 2.0 * eb;
-    let ebpt = |y: usize, xx: usize| -> f64 {
-        match ebmap {
-            Some(m) => m[y * xn + xx],
-            None => eb,
-        }
-    };
     let idx = |t: usize, y: usize, xx: usize| -> usize { t * yx + y * xn + xx };
 
     // anchors: raster order on the coarse grid, previous anchor as prediction
@@ -372,7 +682,7 @@ fn run<const MODE: u8, C: Coder>(
                 };
                 let i = idx(t, y, xx);
                 if MODE == VARBOUND {
-                    cx.point_vb(x, i, pr, anc, ebpt(y, xx));
+                    cx.point_vb(x, i, pr, anc, ebmap.map_or(eb, |m| m[i % m.len()]));
                 } else {
                     cx.point(x, i, pr, anc, eb, step);
                 }
@@ -543,7 +853,7 @@ fn level_pass<const MODE: u8, const PASS: usize, C: Coder>(
                     let cc = li * NG + gb(gg);
                     let v = if MODE == VARBOUND {
                         let ebp = match ebmap {
-                            Some(m) => m[y * xn + xx],
+                            Some(m) => m[i % m.len()],
                             None => eb,
                         };
                         cx.point_vb(x, i, pred, cc, ebp)

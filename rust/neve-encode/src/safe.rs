@@ -86,13 +86,13 @@ impl Default for Options {
 }
 
 /// np.spacing(np.float32(v)) for v >= 0 (inf past the largest float32).
-fn spacing32(v: f32) -> f32 {
+pub(crate) fn spacing32(v: f32) -> f32 {
     v.next_up() - v
 }
 
 /// `_const_value`: one value within e of every value in [vmin, vmax] that keeps the
 /// limits, or None.
-fn const_value(vmin: f64, vmax: f64, lo: f64, hi: f64, e: f64) -> Option<f64> {
+pub(crate) fn const_value(vmin: f64, vmax: f64, lo: f64, hi: f64, e: f64) -> Option<f64> {
     if lo.is_finite() && vmax <= lo + e {
         return Some(lo);
     }
@@ -107,7 +107,7 @@ fn const_value(vmin: f64, vmax: f64, lo: f64, hi: f64, e: f64) -> Option<f64> {
 
 /// `_mask_enc`: b"" none missing, b"\x01" all missing, zstd(packbits rows, each XOR
 /// the previous row), or with the ctx coder b"\x02" + ctxmask when that is shorter.
-fn mask_enc(m: &[bool], shape: (usize, usize, usize), coder: MaskCoder) -> Vec<u8> {
+pub(crate) fn mask_enc(m: &[bool], shape: (usize, usize, usize), coder: MaskCoder) -> Vec<u8> {
     let any = m.iter().any(|&v| v);
     if !any {
         return Vec::new();
@@ -181,7 +181,7 @@ fn pack(h: &Head, dig: &[u8; 8], secs: [&[u8]; 4]) -> Vec<u8> {
 }
 
 /// The exception list: zstd(int64 index deltas, then the float32 values).
-fn outliers(oi: &[usize], x: &[f32]) -> Vec<u8> {
+pub(crate) fn outliers(oi: &[usize], x: &[f32]) -> Vec<u8> {
     if oi.is_empty() {
         return Vec::new();
     }
@@ -198,7 +198,7 @@ fn outliers(oi: &[usize], x: &[f32]) -> Vec<u8> {
 }
 
 /// float32 limits as the decoder applies them (`_limits32` under NumPy 2).
-fn limits32(lo: f64, hi: f64) -> (f32, f32) {
+pub(crate) fn limits32(lo: f64, hi: f64) -> (f32, f32) {
     (
         if lo.is_finite() {
             lo as f32

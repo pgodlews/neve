@@ -17,7 +17,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use neve_decode::blob::{self, Options};
+use neve_decode::cloudpack::CloudPack as RCloudPack;
 use neve_decode::pack::{self, Pack as RPack, NTILES, NX, NY};
+use neve_decode::progressive;
 use neve_decode::Error;
 use numpy::ndarray::{Array, IxDyn};
 use numpy::{IntoPyArray, PyArrayDyn, PyReadonlyArray3, PyReadwriteArrayDyn, PyUntypedArrayMethods};
@@ -693,19 +695,230 @@ fn tiles() -> Vec<((usize, usize), (usize, usize))> {
     pack::tiles()
 }
 
+#[pyclass(name = "CloudPack", frozen)]
+struct CloudPack {
+    inner: Arc<RCloudPack>,
+}
+
+#[pymethods]
+impl CloudPack {
+    #[new]
+    fn new(path: PathBuf) -> PyResult<Self> {
+        Ok(Self {
+            inner: Arc::new(RCloudPack::open(path).map_err(err)?),
+        })
+    }
+
+    #[getter]
+    fn rank(&self) -> usize {
+        self.inner.rank
+    }
+
+    #[getter]
+    fn shape(&self) -> Vec<usize> {
+        if self.inner.rank == 2 {
+            vec![self.inner.shape3.1, self.inner.shape3.2]
+        } else {
+            vec![self.inner.shape3.0, self.inner.shape3.1, self.inner.shape3.2]
+        }
+    }
+
+    #[getter]
+    fn progressive_stride(&self) -> Option<usize> {
+        self.inner.progressive_stride()
+    }
+
+    fn verify(&self, py: Python<'_>) -> PyResult<usize> {
+        let p = self.inner.clone();
+        py.detach(move || p.verify()).map_err(err)
+    }
+
+    #[pyo3(signature = (t, y, x, threads=None))]
+    fn read_slice<'py>(
+        &self,
+        py: Python<'py>,
+        t: (usize, usize),
+        y: (usize, usize),
+        x: (usize, usize),
+        threads: Option<usize>,
+    ) -> PyResult<Bound<'py, PyArrayDyn<f32>>> {
+        let p = self.inner.clone();
+        let vals = py.detach(move || p.read_slice(t, y, x, threads)).map_err(err)?;
+        to_array(py, vals, &[t.1 - t.0, y.1 - y.0, x.1 - x.0])
+    }
+
+    #[pyo3(signature = (threads=None))]
+    fn read_preview<'py>(
+        &self,
+        py: Python<'py>,
+        threads: Option<usize>,
+    ) -> PyResult<Bound<'py, PyArrayDyn<f32>>> {
+        let p = self.inner.clone();
+        let rank = self.inner.rank;
+        let ((ct, cy, cx), vals) = py.detach(move || p.read_preview(threads)).map_err(err)?;
+        if rank == 2 {
+            to_array(py, vals, &[cy, cx])
+        } else {
+            to_array(py, vals, &[ct, cy, cx])
+        }
+    }
+}
+
+#[pyfunction]
+#[pyo3(signature = (blobs, threads=None))]
+fn decode_progressive_bases<'py>(
+    py: Python<'py>,
+    blobs: Vec<Vec<u8>>,
+    threads: Option<usize>,
+) -> PyResult<Vec<Bound<'py, PyArrayDyn<f32>>>> {
+    let n = blobs.len();
+    let nw = nthreads(threads).min(n.max(1));
+    let decoded: Vec<((usize, usize, usize), Vec<f32>)> = py
+        .detach(move || -> neve_decode::Result<Vec<_>> {
+            if nw <= 1 {
+                return blobs
+                    .iter()
+                    .map(|b| {
+                        let (h, v) = progressive::decode_base(b, Options::default())?;
+                        Ok((h.coarse_shape(), v))
+                    })
+                    .collect();
+            }
+            let next = std::sync::atomic::AtomicUsize::new(0);
+            let slots: Vec<std::sync::Mutex<Option<neve_decode::Result<_>>>> =
+                (0..n).map(|_| std::sync::Mutex::new(None)).collect();
+            std::thread::scope(|s| {
+                for _ in 0..nw {
+                    s.spawn(|| loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if i >= n {
+                            break;
+                        }
+                        let res = progressive::decode_base(&blobs[i], Options::default())
+                            .map(|(h, v)| (h.coarse_shape(), v));
+                        *slots[i].lock().unwrap() = Some(res);
+                    });
+                }
+            });
+            slots.into_iter().map(|m| m.into_inner().unwrap().unwrap()).collect()
+        })
+        .map_err(err)?;
+    decoded
+        .into_iter()
+        .map(|((ct, cy, cx), v)| to_array(py, v, &[ct, cy, cx]))
+        .collect()
+}
+
+#[pyfunction]
+#[pyo3(signature = (pairs, threads=None))]
+fn decode_progressive_full<'py>(
+    py: Python<'py>,
+    pairs: Vec<(Vec<u8>, Vec<u8>)>,
+    threads: Option<usize>,
+) -> PyResult<Vec<Bound<'py, PyArrayDyn<f32>>>> {
+    let n = pairs.len();
+    let nw = nthreads(threads).min(n.max(1));
+    let decoded: Vec<((usize, usize, usize), Vec<f32>)> = py
+        .detach(move || -> neve_decode::Result<Vec<_>> {
+            if nw <= 1 {
+                return pairs
+                    .iter()
+                    .map(|(b, d)| {
+                        let (h, v) = progressive::decode_full(b, d, Options::default())?;
+                        Ok((h.shape, v))
+                    })
+                    .collect();
+            }
+            let next = std::sync::atomic::AtomicUsize::new(0);
+            let slots: Vec<std::sync::Mutex<Option<neve_decode::Result<_>>>> =
+                (0..n).map(|_| std::sync::Mutex::new(None)).collect();
+            std::thread::scope(|s| {
+                for _ in 0..nw {
+                    s.spawn(|| loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if i >= n {
+                            break;
+                        }
+                        let res = progressive::decode_full(&pairs[i].0, &pairs[i].1, Options::default())
+                            .map(|(h, v)| (h.shape, v));
+                        *slots[i].lock().unwrap() = Some(res);
+                    });
+                }
+            });
+            slots.into_iter().map(|m| m.into_inner().unwrap().unwrap()).collect()
+        })
+        .map_err(err)?;
+    decoded
+        .into_iter()
+        .map(|((t, y, x), v)| to_array(py, v, &[t, y, x]))
+        .collect()
+}
+
+#[pyfunction]
+#[pyo3(signature = (x, eb, coarse_stride=4, lo=f64::NEG_INFINITY, hi=f64::INFINITY,
+                    strict=true, allow_const=true, mask_coder="zstd", verify=true))]
+#[allow(clippy::too_many_arguments)]
+fn encode_progressive<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray3<'py, f32>,
+    eb: f64,
+    coarse_stride: usize,
+    lo: f64,
+    hi: f64,
+    strict: bool,
+    allow_const: bool,
+    mask_coder: &str,
+    verify: bool,
+) -> PyResult<(
+    Bound<'py, PyBytes>,
+    Bound<'py, PyBytes>,
+    Bound<'py, PyArrayDyn<f32>>,
+    Bound<'py, PyArrayDyn<f32>>,
+)> {
+    let o = neve_encode::progressive::Options {
+        coarse_stride,
+        lo,
+        hi,
+        strict,
+        allow_const,
+        mask_coder: neve_encode::safe::MaskCoder::parse(mask_coder).map_err(enc_err)?,
+        verify,
+    };
+    let (v, shape) = input3(&x)?;
+    let (bb, db, yc, yf) = py
+        .detach(|| neve_encode::progressive::compress_progressive(&v, shape, eb, &o))
+        .map_err(enc_err)?;
+    let cshape = [
+        shape.0.div_ceil(coarse_stride),
+        shape.1.div_ceil(coarse_stride),
+        shape.2.div_ceil(coarse_stride),
+    ];
+    Ok((
+        PyBytes::new(py, &bb),
+        PyBytes::new(py, &db),
+        to_array(py, yc, &cshape)?,
+        to_array(py, yf, &[shape.0, shape.1, shape.2])?,
+    ))
+}
+
 #[pymodule]
 fn _neve_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Pack>()?;
+    m.add_class::<CloudPack>()?;
     m.add_function(wrap_pyfunction!(decode_into, m)?)?;
     m.add_function(wrap_pyfunction!(decode_blobs, m)?)?;
+    m.add_function(wrap_pyfunction!(decode_progressive_bases, m)?)?;
+    m.add_function(wrap_pyfunction!(decode_progressive_full, m)?)?;
     m.add_function(wrap_pyfunction!(default_threads, m)?)?;
     m.add_function(wrap_pyfunction!(tiles, m)?)?;
     m.add_function(wrap_pyfunction!(encode_safe, m)?)?;
+    m.add_function(wrap_pyfunction!(encode_progressive, m)?)?;
     m.add_function(wrap_pyfunction!(encode_wetdry, m)?)?;
     m.add_function(wrap_pyfunction!(encode_day, m)?)?;
     m.add_function(wrap_pyfunction!(zstd_version, m)?)?;
     m.add_function(wrap_pyfunction!(zstd_compress19, m)?)?;
     m.add("IntegrityError", m.py().get_type::<IntegrityError>())?;
+    m.add("HAS_VOXEL_BOUNDS", true)?;
     m.add("NY", NY)?;
     m.add("NX", NX)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;

@@ -3,6 +3,57 @@
 Decoded values of published data never change within a major version; see
 [DESIGN.md](DESIGN.md#dataset-versioning-adopted-2026-12-11).
 
+## neve 0.6.0, neve-rs 0.4.0, neve-mcp 0.6.0 (2026-12-15)
+
+Published ERA5 data (`pgodlews/neve-era5`) are unchanged, and so are the month-pack format
+and its readers.
+
+### NVPK cloud packs (`neve.cloudpack`, [CLOUD_PACK.md](CLOUD_PACK.md))
+- A generic container for one 2-D or 3-D array, read with HTTP range requests:
+  `neve.write_pack`, `neve.open_pack` (`CloudPack`), `neve.open_pack_xarray`. Chunks that are
+  all NaN take no bytes and no requests.
+- Progressive packs (`progressive=4`): a coarse base band, stored time-major, gives a whole
+  preview in one request; the detail band, stored space-major, completes a region to the
+  full bound without fetching the base again (`neve.progressive`, containers `NVB1` and
+  `NVD1`).
+- Bounds: one absolute bound, value-range rules, a 2-D or 3-D bound map (`neve.varbound`), a
+  relative bound (`rtol`), and exact zeros kept apart from NaN (`exact_zero`, the `EWD2`
+  wrapper in `neve.wetdry`).
+- `neve.profile_array` reports size and retrieval trade-offs for an array before packing;
+  `neve.precision` builds bound maps (tight where a field changes fast, coarse where it is
+  smooth); `neve.zarr_codec` is a Zarr v3 codec for hier2 chunks.
+- All of it imports and runs without numba (Intel Macs) on neve-rs alone: the numba coders
+  are loaded on first use.
+
+### ERA5-Land (`neve.era5land`, `neve.era5land_ingest`, `neve.era5land_dispatch`)
+- The 30 hourly variables and three profiles of the ERA5-Land dataset, the two 366-day LAI
+  tables, and helpers computed from them (`relative_humidity`, `vapor_pressure_deficit` in
+  Pa, `specific_humidity`, `wind_speed_dir`, `fao56_et0_hourly`, `nearest_valid_land`).
+- Ingest from the ECMWF ARCO Zarr store, EODC and CDS GRIB, with accumulated variables
+  turned into hourly values, and a job dispatcher (HTTP and SQLite) with an uploader to
+  Hugging Face.
+- A CDS GRIB month is checked to be complete and in hourly order before it is
+  de-accumulated, and a pack is refused unless it holds exactly the hours of its month.
+  The ingest command decodes one CDS variable at a time and uploads packs that are already
+  on disk but missing on the Hub without downloading the source again.
+- Manifests list each file by its path in the repository, size and SHA-256; a builder's
+  local path is never written to them.
+- Dispatcher: workers authenticate with a bearer token, a unit name from a request is
+  checked before it is used as a folder name, and `/fail`, `/release` and the uploader's
+  "uploaded" mark only act on a unit in the state they apply to.
+- `fao56_et0_hourly(t2m, d2m, u10, v10, sp, ssr, str_net)` takes net radiation (`ssr`,
+  `str`), not the downward `ssrd` and `strd`.
+
+### neve-rs 0.4.0
+- Reads NVPK packs (`neve_rs.CloudPack`), decodes and encodes progressive containers
+  (`decode_progressive_bases`, `decode_progressive_full`, `encode_progressive`), and decodes
+  `EWD2` and bound-map blobs (`HAS_VOXEL_BOUNDS`). `neve` 0.6.0 requires `neve-rs>=0.4,<0.5`
+  in its extras: neve-rs 0.3.0 cannot decode `exact_zero` packs.
+
+### Packaging
+- `neve-mcp` 0.6.0 follows `neve` 0.6.0; its tools are unchanged. The Claude plugin stays on
+  `neve[mcp]==0.5.0` until 0.6.0 is on PyPI.
+
 ## neve 0.5.0, neve-mcp 0.5.0 (2026-12-13)
 
 Published data are unchanged.

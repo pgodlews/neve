@@ -1,6 +1,6 @@
 [package]
 name = "neve-decode"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 description = "Independent decoder for the Neve compressed ERA5 format (E5CM month packs, E5C1 blobs, EWD1 rain blobs)"
 license = "MIT"

@@ -104,3 +104,76 @@ def test_production_threshold_bytes_unchanged():
     import hashlib
     b = wetdry.compress(rain(seed=3), 1e-4)
     assert hashlib.sha256(b).hexdigest() == WETDRY_SHA
+
+
+# ---------------------------------------------------------------- EWD2 (exact_zero), review 2026-12-15
+
+def coastal_rain(seed=3, shape=(24, 45, 90)):
+    x = rain(seed, shape)
+    x[:, 30:, :20] = np.nan                               # sea: the same cells every hour
+    x[5, 20, 40:44] = np.nan                               # and a few missing values
+    return x
+
+
+def _check_ewd2(x, y, eb, dry_below=0.0):
+    x = np.asarray(x, np.float64)
+    assert y.dtype == np.float32
+    assert np.array_equal(np.isnan(y), np.isnan(x))
+    v = ~np.isnan(x)
+    assert (np.abs(y[v].astype(np.float64) - x[v]) <= eb).all(), "bound against the source as given"
+    assert (y[v] >= 0).all()
+    assert (y[v & (x <= dry_below)] == 0).all(), "dry stays exactly dry"
+
+
+@pytest.mark.parametrize("scale,eb", [(3000.0, 3e-4), (100.0, 1e-5), (1000.0, 1e-4)])
+def test_ewd2_float64_source_keeps_bound(scale, eb):
+    """compress_v2 and compress_progressive_v2 converted float64 input to float32 and
+    checked the result against the converted copy, so the error against the values
+    passed in reached 1.2 eb where eb is within a few float32 spacings of the data
+    (3000 +- 3e-4: 233 of 8192 values). float64 now stays float64 to the end."""
+    rng = np.random.default_rng(3)
+    x = scale + rng.uniform(0, 1, (8, 32, 32))
+    x[rng.random(x.shape) < 0.3] = 0.0
+    x[:, :4, :4] = np.nan
+    x[0, 5, :3] = [eb * 0.999999999, 1e-300, -eb * 0.5]    # wet below the bound, tiny, packing offset
+    assert x.dtype == np.float64
+    b, y = wetdry.compress_v2(x, eb, return_decoded=True)
+    assert np.array_equal(wetdry.decompress_v2(b), y, equal_nan=True)
+    _check_ewd2(x, y, eb)
+    for stride in (2, 4):
+        bb, db, yc, yf = wetdry.compress_progressive_v2(x, eb, coarse_stride=stride, return_decoded=True)
+        assert np.array_equal(wetdry.decode_progressive_base(bb), yc, equal_nan=True)
+        assert np.array_equal(wetdry.decode_progressive_full(bb, db), yf, equal_nan=True)
+        _check_ewd2(x, yf, eb)
+        _check_ewd2(x[::stride, ::stride, ::stride], yc, eb)
+
+
+def test_ewd2_float64_equal_to_float32_values_gives_float32_result():
+    """A float64 array whose values are all float32 values decodes within the bound of
+    both; float16 and float32 input still go through float32 (same blob)."""
+    x32 = coastal_rain()
+    b32, y32 = wetdry.compress_v2(x32, 1e-4, dry_below=1e-8, return_decoded=True)
+    b64, y64 = wetdry.compress_v2(x32.astype(np.float64), 1e-4, dry_below=1e-8, return_decoded=True)
+    _check_ewd2(x32, y32, 1e-4, 1e-8)
+    _check_ewd2(x32, y64, 1e-4, 1e-8)
+    x16 = np.abs(x32 * 1e4).astype(np.float16)
+    assert wetdry.compress_v2(x16, 0.01) == wetdry.compress_v2(x16.astype(np.float32), 0.01)
+
+
+# sha256 of the blobs the encoder at commit 4db814b (before float64 sources were kept)
+# wrote for coastal_rain(): compress_v2, then compress_progressive_v2 base and detail
+EWD2_SHA = "e2621d339bf3390b917d5fca699e4c411039d1e0cc52b490244d5a99fe4406d8"
+EWD2_BASE_SHA = "d547fa163c990f9fc59f905b5c43a37e23b426395f1b26897bc9aff48e62c524"
+EWD2_DETAIL_SHA = "9c267dbb741da114827260793bb98af3a31a9f0ebd64f1c426e8a9e8fdf3ed0c"
+
+
+def test_ewd2_float32_bytes_unchanged():
+    """Published exact_zero packs are float32: their bytes must not move."""
+    import hashlib
+    x = coastal_rain()
+    b, y = wetdry.compress_v2(x, 1e-4, dry_below=1e-8, return_decoded=True)
+    _check_ewd2(x, y, 1e-4, 1e-8)
+    assert hashlib.sha256(b).hexdigest() == EWD2_SHA
+    bb, db = wetdry.compress_progressive_v2(x, 1e-4, coarse_stride=4, dry_below=1e-8)
+    assert hashlib.sha256(bb).hexdigest() == EWD2_BASE_SHA
+    assert hashlib.sha256(db).hexdigest() == EWD2_DETAIL_SHA
