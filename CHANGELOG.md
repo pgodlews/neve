@@ -51,8 +51,8 @@ and its readers.
   in its extras: neve-rs 0.3.0 cannot decode `exact_zero` packs.
 
 ### Packaging
-- `neve-mcp` 0.6.0 follows `neve` 0.6.0; its tools are unchanged. The Claude plugin stays on
-  `neve[mcp]==0.5.0` until 0.6.0 is on PyPI.
+- `neve-mcp` 0.6.0 follows `neve` 0.6.0; its tools are unchanged. The Claude plugin pins
+  `neve[mcp]==0.6.0`.
 
 ## neve 0.5.0, neve-mcp 0.5.0 (2026-12-13)
 

@@ -728,8 +728,8 @@ name = "importlib-metadata"
 version = "10.2.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "lazy-importer", marker = "python_full_version < '3.15'" },
-    { name = "zipp" },
+    { name = "lazy-importer", marker = "python_full_version < '3.12'" },
+    { name = "zipp", marker = "python_full_version < '3.12'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/a6/91/0ef39e4ef4407de276289a3759977ac3a8cc546f59c55d725750eae3f41b/importlib_metadata-10.2.0.tar.gz", hash = "sha256:9413a2029fd9ca5669d27f1386071bbfe3c7ebca0545692ec975088241fe1d79", size = 72457, upload-time = "2026-11-09T19:09:10.915Z" }
 wheels = [
@@ -1063,7 +1063,7 @@ wheels = [
 
 [[package]]
 name = "neve"
-version = "0.5.0"
+version = "0.6.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "dask" },
@@ -1078,9 +1078,9 @@ dependencies = [
     { name = "xarray", version = "2026.9.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "xarray", version = "2026.12.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/8d/3c/ca57cf9c3c8a200452914cec3fb45b41b5181810f38ca16ff37ddaa04964/neve-0.5.0.tar.gz", hash = "sha256:63636e9238f080d8d82df326bada725c15c82357b87df72030b785f36ccc0ad3", size = 245640, upload-time = "2026-12-13T22:15:32.975Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/0b/2e/5c53120f0789a2fae2d16208eb2b21cbd55c9f0f1734044fc3548e3171a3/neve-0.6.0.tar.gz", hash = "sha256:d186977283400ccbb6a9627869e541eb098ae3c09456936327980ba7e5aa4736", size = 341612, upload-time = "2026-12-15T08:59:07.868Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a3/a3/c79bdad4d5e1d04e8312134b6ae445bed3c82627de5c52fa4b571af2f9d6/neve-0.5.0-py3-none-any.whl", hash = "sha256:d22507f017eaac827703260fc80a72a959b482e88f40f701cfe93c39dab86c2c", size = 197406, upload-time = "2026-12-13T22:15:34.265Z" },
+    { url = "https://files.pythonhosted.org/packages/23/bf/ea6168171ba4f2bd6522ccabf2d69375a8cf14b6e2d5ed5d68ad21d9b38c/neve-0.6.0-py3-none-any.whl", hash = "sha256:143b6c13500934f843833c8dc0a3d83ed0ad34238a16cee9003e38a1c5c4c9fc", size = 273202, upload-time = "2026-12-15T08:59:06.726Z" },
 ]
 
 [package.optional-dependencies]
@@ -1093,33 +1093,33 @@ mcp = [
 
 [[package]]
 name = "neve-era5-plugin"
-version = "0.5.0"
+version = "0.6.0"
 source = { virtual = "." }
 dependencies = [
     { name = "neve", extra = ["mcp"] },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "neve", extras = ["mcp"], specifier = "==0.5.0" }]
+requires-dist = [{ name = "neve", extras = ["mcp"], specifier = "==0.6.0" }]
 
 [[package]]
 name = "neve-rs"
-version = "0.3.0"
+version = "0.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/54/36/e7e6c197d8fba81ce02eb3421a9c897e47be7fc36f81fd75ca32254118df/neve_rs-0.3.0.tar.gz", hash = "sha256:267fde00c22395a4a26b3250361af83423899ceffab557465a796769acf11407", size = 1017886, upload-time = "2026-12-13T16:46:30.81Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/3b/e6/dca0ba39093989d20adbb925d3571e871da8cf26b36f687ce88b52cefd93/neve_rs-0.4.0.tar.gz", hash = "sha256:8abcf11528f43d357f443d9eadf1703a18f8dd103339a45939a38cb59131b53d", size = 1038703, upload-time = "2026-12-15T08:57:21.43Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/b1/a2/5a38a663e4418fb4342cf576e1bc67e9368538b8e49046d0ea00f44fcc9c/neve_rs-0.3.0-cp311-abi3-macosx_10_12_x86_64.whl", hash = "sha256:78b85d4981a1270abe6fdd7983832f212fc0f43efac5cabdc98711d699691b84", size = 794325, upload-time = "2026-12-13T16:46:20.921Z" },
-    { url = "https://files.pythonhosted.org/packages/3a/ef/534c76f9af737f4c4c0f1ae7d046b13e5117bafb97ee40a99b4d0500d2b5/neve_rs-0.3.0-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:0649302e0f3c65bf7cae6ff28e57654cb40ffd8039e6aa41ccb346e52ae3128d", size = 710566, upload-time = "2026-12-13T16:46:22.178Z" },
-    { url = "https://files.pythonhosted.org/packages/cd/1d/c93f57eef8a397d1b17cd0fcf114d24d0fb78db51c6862f7a76e218e355b/neve_rs-0.3.0-cp311-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:28c44f683ba6e7d46fa0c7e0c0b3786699b03e758c6444a3f7b2111acee86c30", size = 1199614, upload-time = "2026-12-13T16:46:23.368Z" },
-    { url = "https://files.pythonhosted.org/packages/22/29/c2442ded1ed58c8c6f38e2e34837831f8881cb79d49c2d3a1300ddad07a9/neve_rs-0.3.0-cp311-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:9a62f5315e2e5f6cac42ed51afaf92c39ca903a0baaeabf46ba0e5423f14f1ef", size = 1287702, upload-time = "2026-12-13T16:46:24.54Z" },
-    { url = "https://files.pythonhosted.org/packages/5f/c8/2d118a44b44a0b0b1bd8695d6bb4b4c19802d7c64874d3097871f1245255/neve_rs-0.3.0-cp311-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:1bbfca08f15d9ee8482fc4b5eb72d1d3c65b56a89d5a67158651a8746834f8b1", size = 1376471, upload-time = "2026-12-13T16:46:25.743Z" },
-    { url = "https://files.pythonhosted.org/packages/60/bb/6e9a2139fb3fa96a4bbade17781b2605b0addd358ac5df8e19213f3192dd/neve_rs-0.3.0-cp311-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:b715e83b8b528c02d567cd75c18ed5ca44ffbd07c8463393920550b651cbbc20", size = 1448458, upload-time = "2026-12-13T16:46:26.905Z" },
-    { url = "https://files.pythonhosted.org/packages/7e/05/44db9aad43677ac0410ddbda634616c0963470391abbd2cca442f7fb07be/neve_rs-0.3.0-cp311-abi3-win_amd64.whl", hash = "sha256:f2b77f50531c50a0b44b7b9740ba25c2a5518db296eb683cdcfa595828cc18e2", size = 619931, upload-time = "2026-12-13T16:46:28.108Z" },
-    { url = "https://files.pythonhosted.org/packages/bf/df/83a4ecd5b0dd839fd5ea870c58419f266b134d62fa21d26a831ceb563b6f/neve_rs-0.3.0-cp311-abi3-win_arm64.whl", hash = "sha256:997f98da012ae3f788a302022ec94b7ffe3469c4f77637a15c135146ff63256b", size = 582614, upload-time = "2026-12-13T16:46:29.433Z" },
+    { url = "https://files.pythonhosted.org/packages/c5/3e/610cc87570b0540c22602eda03b03dc720fc9ec651514bbb779c08bc68ab/neve_rs-0.4.0-cp311-abi3-macosx_10_12_x86_64.whl", hash = "sha256:5cdfec5744ac8e4cda9e8ed47a573d68115af7599753d0b155a9a8e2a3e92687", size = 897732, upload-time = "2026-12-15T08:57:11.009Z" },
+    { url = "https://files.pythonhosted.org/packages/d5/a0/7ef4dde1ade0852dcbeb085e5b21f2a9db0266770eed0ef90057078da76a/neve_rs-0.4.0-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:00ef98dde80bc43e73a6c4e95693b4d390f58537df198b7d5eb586fb3cdbe8b1", size = 806437, upload-time = "2026-12-15T08:57:12.469Z" },
+    { url = "https://files.pythonhosted.org/packages/0d/bd/d44c4cff5a155d362e4556b5bba2e436e717b84d6127dbe0d12d693a600b/neve_rs-0.4.0-cp311-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:6c7bb1257effd0b27bbb7d16483de980fde4a34ff241633d6b815fe09cce08b9", size = 1296509, upload-time = "2026-12-15T08:57:13.659Z" },
+    { url = "https://files.pythonhosted.org/packages/89/a8/81e1f660721c4a50c54546d1bcab1604c86863010478f838c890c7e0d225/neve_rs-0.4.0-cp311-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:5c0d71f1808a43137958513694f9663bb3667978f1ee38dcbd8aff6fcc289866", size = 1393535, upload-time = "2026-12-15T08:57:15.006Z" },
+    { url = "https://files.pythonhosted.org/packages/d8/d4/43c6c709a1b3343c21f7f886e534615b470f131bec9973b57a25261ddec0/neve_rs-0.4.0-cp311-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:e76bed9f9eb3eae24c0a89015c72e23ecf42527b52faf5813f08668f11bfb141", size = 1469337, upload-time = "2026-12-15T08:57:16.283Z" },
+    { url = "https://files.pythonhosted.org/packages/6d/67/b74440e53cfa2c3733b54fee94047d4075d32b24780c02246811f2694bfa/neve_rs-0.4.0-cp311-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:b2248d6ac0f5d74ebcb90317b8990c07b8040af7e38230bbfb9c71a5ae15d686", size = 1554670, upload-time = "2026-12-15T08:57:17.667Z" },
+    { url = "https://files.pythonhosted.org/packages/11/3a/b18929f5a5f1947c76e63a1862be4397cde698e052f54a862fe3024787a8/neve_rs-0.4.0-cp311-abi3-win_amd64.whl", hash = "sha256:8dfddcc376ee6c65e384f30a897598bd0f68eefa5f61e22c9b717863a215f549", size = 727747, upload-time = "2026-12-15T08:57:18.912Z" },
+    { url = "https://files.pythonhosted.org/packages/e0/14/32b6d9d9a7d171522db8e13cfb062e38510f30fca0136a4c2bd41966f4dd/neve_rs-0.4.0-cp311-abi3-win_arm64.whl", hash = "sha256:80880df6ac44d88652cc8f131cd23f2b74810924c3b2a0151d8568cbb06159d7", size = 676401, upload-time = "2026-12-15T08:57:19.983Z" },
 ]
 
 [[package]]
