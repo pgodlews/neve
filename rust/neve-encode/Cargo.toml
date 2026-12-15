@@ -1,6 +1,6 @@
 [package]
 name = "neve-encode"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 description = "Rust encoder for the Neve compressed ERA5 format, byte-identical to the Python/numba reference encoder"
 license = "MIT"

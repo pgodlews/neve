@@ -85,3 +85,14 @@ def test_pack_month_array_atomic_and_resumable(tmp_path):
         profiles=profs, source_name="ecmwf-arco", threads=2,
     )
     assert [x["status"] for x in r2] == ["skipped_exists", "skipped_exists", "skipped_exists"]
+
+
+def test_manifest_rows_carry_no_local_path(tmp_path):
+    """Manifests are published: the builder's absolute path stays out of them."""
+    rows = [{"var": "t2m", "profile": "compact", "rel_path": "compact/t2m/t2m_2022-07.nvpk",
+             "path": str(tmp_path / "compact/t2m/t2m_2022-07.nvpk"), "status": "built",
+             "bytes": 1, "base_bytes": 1, "sha256": "0" * 64, "encode_s": 0.1}]
+    out = ingest.manifest_rows(rows)
+    assert "path" not in out[0] and str(tmp_path) not in repr(out)
+    assert out[0]["rel_path"] == rows[0]["rel_path"] and out[0]["sha256"] == rows[0]["sha256"]
+    assert "path" in rows[0]                      # the caller still needs it to upload the file

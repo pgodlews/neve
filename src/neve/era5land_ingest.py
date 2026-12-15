@@ -912,6 +912,12 @@ def profiles_for_var(var: str, requested: tuple[str, ...] | list[str]) -> list[s
     return [p for p in requested if p in era5land.PROFILES]
 
 
+def manifest_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Rows as they are published in a manifest: without `path`, the builder's local
+    absolute path, which is only needed to find the file for upload."""
+    return [{k: v for k, v in row.items() if k != "path"} for row in rows]
+
+
 def pack_month_array(
     arr: np.ndarray,
     var: str,
@@ -1074,7 +1080,7 @@ def main():
         man_local.write_text(json.dumps({
             "dataset": "era5-land", "var": v, "year": year, "month": month,
             "source_provider": source_name, "license": COPERNICUS_LICENSE,
-            "attribution": COPERNICUS_ATTRIBUTION, "files": res,
+            "attribution": COPERNICUS_ATTRIBUTION, "files": manifest_rows(res),
         }, indent=2) + "\n")
         to_up.append((man_local, man_rel))
         oid = uploader.upload_files(

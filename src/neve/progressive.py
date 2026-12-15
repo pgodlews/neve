@@ -18,7 +18,21 @@ import zlib
 import numpy as np
 import pyzstd
 
-from . import hier2, safe, varbound
+from . import safe
+
+
+def _hier2():
+    """The numba hier2 coder, imported on first use: importing this module (and wetdry,
+    cloudpack) must work without numba, e.g. on Intel Macs where the Rust codec is used."""
+    from . import hier2
+    return hier2
+
+
+def _varbound():
+    """The numba varbound coder, imported on first use (see _hier2)."""
+    from . import varbound
+    return varbound
+
 
 BASE_MAGIC = b"NVB1"
 DETAIL_MAGIC = b"NVD1"
@@ -237,13 +251,13 @@ def compress_progressive(
         if ebm_e is not None and ebm_e.ndim == 3:
             ebm_e = np.ascontiguousarray(ebm_e)
             xc = np.ascontiguousarray(xc)
-        base_pay, det_pay, _ = varbound.encode_progressive(
+        base_pay, det_pay, _ = _varbound().encode_progressive(
             xc, eb_e, lo_e, hi_e, rules_e, ebm_e, coarse_stride=coarse_stride
         )
         ebm_store, rules_store = ebm_e, rules_e
     else:
         method = "hier2"
-        base_pay, det_pay, _ = hier2.encode_progressive(xc, eb_e, lo_e, hi_e, coarse_stride=coarse_stride)
+        base_pay, det_pay, _ = _hier2().encode_progressive(xc, eb_e, lo_e, hi_e, coarse_stride=coarse_stride)
         ebm_store, rules_store = None, []
 
     mask_b = safe._mask_enc(m_all, mask_coder)
@@ -309,7 +323,7 @@ def decode_base(base_blob: bytes, *, check: bool = True, return_state: bool = Fa
         if len(base_pay) < 5:
             raise ValueError("NVB1 varbound range payload shorter than 5 priming bytes")
         ebm = safe._ebmap_dec(eb_b, shape)
-        st = varbound.decode_progressive_base(
+        st = _varbound().decode_progressive_base(
             base_pay, shape, m_all.astype(np.uint8), h["eb"], h["lo"], h["hi"],
             h["r"], ebm, coarse_stride=stride,
         )
@@ -318,7 +332,7 @@ def decode_base(base_blob: bytes, *, check: bool = True, return_state: bool = Fa
     else:
         if len(base_pay) < 5:
             raise ValueError("NVB1 range payload shorter than 5 priming bytes")
-        st = hier2.decode_progressive_base(
+        st = _hier2().decode_progressive_base(
             base_pay, shape, m_all.astype(np.uint8), h["eb"], h["lo"], h["hi"], coarse_stride=stride
         )
         y64_coarse = st[0][::stride, ::stride, ::stride]
@@ -340,13 +354,13 @@ def decode_full(base_blob: bytes, detail_blob: bytes, *, state=None, check: bool
     elif kind == "varbound":
         if len(det_pay) < 5:
             raise ValueError("NVD1 range payload shorter than 5 priming bytes")
-        y64 = varbound.decode_progressive_detail(
+        y64 = _varbound().decode_progressive_detail(
             det_pay, inner, m_all.astype(np.uint8), h["eb"], h["lo"], h["hi"], coarse_stride=h["stride"]
         )
     else:
         if len(det_pay) < 5:
             raise ValueError("NVD1 range payload shorter than 5 priming bytes")
-        y64 = hier2.decode_progressive_detail(
+        y64 = _hier2().decode_progressive_detail(
             det_pay, inner, m_all.astype(np.uint8), h["eb"], h["lo"], h["hi"], coarse_stride=h["stride"]
         )
     y_full = _finalize_f32(y64, h["lo"], h["hi"], m_all, outl_f)

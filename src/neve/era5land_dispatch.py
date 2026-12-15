@@ -158,6 +158,8 @@ class StateDB:
         return tok
 
     def staging_dir(self, unit: str) -> pathlib.Path:
+        if not UNIT_RE.match(unit):       # never join a name with "/" or ".." to the staging root
+            raise ValueError(f"invalid unit name {unit!r}")
         return self.state_dir / "staging" / unit
 
     def free_gb(self) -> float:
@@ -255,29 +257,43 @@ class StateDB:
             )
         return True, "ok"
 
-    def fail(self, unit: str, worker: str, error: str) -> None:
+    def fail(self, unit: str, worker: str, error: str) -> bool:
+        """Give up a unit this worker holds a lease on. A unit that is not leased to the
+        worker (already staged or uploaded, e.g. a late /fail after a /complete whose reply
+        was lost) is left alone, and so are its staged files."""
         now = time.time()
         with self._lock, self._conn() as con:
-            row = con.execute("SELECT attempts FROM units WHERE unit=? AND worker=?", (unit, worker)).fetchone()
+            row = con.execute(
+                "SELECT attempts FROM units WHERE unit=? AND worker=? AND status='leased'", (unit, worker)
+            ).fetchone()
             if row is None:
-                return
+                return False
             att = int(row["attempts"]) + 1
             new_status = "failed" if att >= MAX_ATTEMPTS else "pending"
-            con.execute(
-                "UPDATE units SET status=?, worker=NULL, lease_until=NULL, attempts=?, last_error=?, updated_at=? WHERE unit=?",
-                (new_status, att, error[:2000], now, unit),
+            cur = con.execute(
+                "UPDATE units SET status=?, worker=NULL, lease_until=NULL, attempts=?, last_error=?, updated_at=? "
+                "WHERE unit=? AND worker=? AND status='leased'",
+                (new_status, att, error[:2000], now, unit, worker),
             )
+            if cur.rowcount != 1:
+                return False
         shutil.rmtree(self.staging_dir(unit), ignore_errors=True)
+        return True
 
-    def release(self, unit: str, worker: str, reason: str = "") -> None:
+    def release(self, unit: str, worker: str, reason: str = "") -> bool:
+        """Hand back a unit this worker holds a lease on. Staged files are removed only when
+        that lease existed: the unit name comes from the request."""
         now = time.time()
         with self._lock, self._conn() as con:
-            con.execute(
+            cur = con.execute(
                 "UPDATE units SET status='pending', worker=NULL, lease_until=NULL, last_error=?, updated_at=? "
                 "WHERE unit=? AND worker=? AND status='leased'",
                 (reason[:500] or None, now, unit, worker),
             )
+            if cur.rowcount != 1:
+                return False
         shutil.rmtree(self.staging_dir(unit), ignore_errors=True)
+        return True
 
     def list_staged(self, *, shard: tuple[int, int] | None = None, limit: int = 8) -> list[dict[str, Any]]:
         with self._conn() as con:
@@ -299,12 +315,15 @@ class StateDB:
     def mark_uploaded(self, units: list[str], commit_id: str) -> None:
         now = time.time()
         with self._lock, self._conn() as con:
+            done = []
             for u in units:
-                con.execute(
-                    "UPDATE units SET status='uploaded', commit_id=?, updated_at=? WHERE unit=?",
+                cur = con.execute(
+                    "UPDATE units SET status='uploaded', commit_id=?, updated_at=? WHERE unit=? AND status='staged'",
                     (commit_id, now, u),
                 )
-        for u in units:
+                if cur.rowcount == 1:
+                    done.append(u)
+        for u in done:
             shutil.rmtree(self.staging_dir(u), ignore_errors=True)
 
     def summary(self) -> dict[str, Any]:
@@ -401,21 +420,26 @@ def make_server(db: StateDB, host: str, port: int, lease_s: int, min_free_gb: fl
                 else:
                     self._send_json(200, item)
                 return
+            if self.path in ("/heartbeat", "/complete", "/fail", "/release"):
+                unit = str(body.get("unit", ""))
+                if not UNIT_RE.match(unit):
+                    self._send_json(400, {"error": "invalid unit"})
+                    return
             if self.path == "/heartbeat":
-                ok = db.heartbeat(str(body.get("unit", "")), worker, lease_s)
+                ok = db.heartbeat(unit, worker, lease_s)
                 self._send_json(200 if ok else 409, {"ok": ok})
                 return
             if self.path == "/complete":
-                ok, msg = db.complete(str(body.get("unit", "")), worker, dict(body.get("hashes", {})))
+                ok, msg = db.complete(unit, worker, dict(body.get("hashes", {})))
                 self._send_json(200 if ok else 400, {"ok": ok, "message": msg})
                 return
             if self.path == "/fail":
-                db.fail(str(body.get("unit", "")), worker, str(body.get("error", "")))
-                self._send_json(200, {"ok": True})
+                ok = db.fail(unit, worker, str(body.get("error", "")))
+                self._send_json(200, {"ok": ok})
                 return
             if self.path == "/release":
-                db.release(str(body.get("unit", "")), worker, str(body.get("reason", "")))
-                self._send_json(200, {"ok": True})
+                ok = db.release(unit, worker, str(body.get("reason", "")))
+                self._send_json(200, {"ok": ok})
                 return
             self._send_json(404, {"error": "not found"})
 
@@ -641,7 +665,7 @@ def cmd_worker(args: argparse.Namespace) -> None:
                     produced.append((pathlib.Path(row["path"]), row["rel_path"]))
                 mpath = unit_dir / "manifests" / var / f"{var}_{ym}.json"
                 mpath.parent.mkdir(parents=True, exist_ok=True)
-                mpath.write_text(json.dumps({"var": var, "month": ym, "source": "ecmwf-arco", "files": rows}, indent=2) + "\n")
+                mpath.write_text(json.dumps({"var": var, "month": ym, "source": "ecmwf-arco", "files": ingest.manifest_rows(rows)}, indent=2) + "\n")
                 produced.append((mpath, f"manifests/{var}/{var}_{ym}.json"))
             elif src == "cds":
                 assert cds_src is not None
@@ -659,7 +683,7 @@ def cmd_worker(args: argparse.Namespace) -> None:
                         produced.append((pathlib.Path(row["path"]), row["rel_path"]))
                     mpath = unit_dir / "manifests" / var / f"{var}_{ym}.json"
                     mpath.parent.mkdir(parents=True, exist_ok=True)
-                    mpath.write_text(json.dumps({"var": var, "month": ym, "source": "cds-grib", "files": rows}, indent=2) + "\n")
+                    mpath.write_text(json.dumps({"var": var, "month": ym, "source": "cds-grib", "files": ingest.manifest_rows(rows)}, indent=2) + "\n")
                     produced.append((mpath, f"manifests/{var}/{var}_{ym}.json"))
             elif src == "static":
                 assert cds_src is not None
@@ -673,7 +697,7 @@ def cmd_worker(args: argparse.Namespace) -> None:
                     produced.append((unit_dir / rel, rel))
                 mpath = unit_dir / "manifests" / "static_lai.json"
                 mpath.parent.mkdir(parents=True, exist_ok=True)
-                mpath.write_text(json.dumps({"leap_year": leap_year, "files": rows}, indent=2) + "\n")
+                mpath.write_text(json.dumps({"leap_year": leap_year, "files": ingest.manifest_rows(rows)}, indent=2) + "\n")
                 produced.append((mpath, "manifests/static_lai.json"))
             else:
                 raise ValueError(f"unknown source {src!r}")

@@ -101,3 +101,81 @@ def test_dispatcher_http_lifecycle(tmp_path: pathlib.Path):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_fail_and_release_only_touch_a_unit_the_worker_holds(tmp_path: pathlib.Path):
+    """A unit name from a request never reaches the file system unchecked, and /fail or
+    /release for a unit the worker has no lease on changes nothing (a late /fail after a
+    /complete whose reply was lost must not destroy the staged unit)."""
+    state_dir = tmp_path / "state"
+    db = disp.StateDB(state_dir)
+    tok_a, tok_b = db.issue_token("worker-a"), db.issue_token("worker-b")
+    cfg = {"year": 2022, "month": 7, "vars": ["t2m"], "tiers": {"t2m": ["compact"]}}
+    assert db.enqueue("2022-07.t2m", "arco", cfg)
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    (victim / "keep.txt").write_text("keep")
+
+    srv = disp.make_server(db, "127.0.0.1", 0, lease_s=600, min_free_gb=0.0)
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    a, b = {"Authorization": f"Bearer {tok_a}"}, {"Authorization": f"Bearer {tok_b}"}
+    try:
+        # names that would leave the staging folder are refused on every route that takes one
+        for route in ("/release", "/fail", "/heartbeat", "/complete"):
+            for name in ("../../victim", str(victim), "", "2022-07.t2m/../../../victim"):
+                assert requests.post(f"{base}{route}", headers=a, json={"unit": name}).status_code == 400
+        assert (victim / "keep.txt").read_text() == "keep"
+        for name in ("../../victim", str(victim)):
+            try:
+                db.staging_dir(name)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError(name)
+
+        assert requests.post(f"{base}/claim", headers=a, json={"sources": ["arco"]}).json()["unit"] == "2022-07.t2m"
+        hashes = {}
+        for rel in disp.expected_paths_for_unit("2022-07.t2m", cfg):
+            payload = b"NVPK" + rel.encode()
+            hashes[rel] = hashlib.sha256(payload).hexdigest()
+            assert requests.put(f"{base}/files/2022-07.t2m/{urllib.parse.quote(rel)}",
+                                headers={**a, "X-SHA256": hashes[rel]}, data=payload).status_code == 200
+        staged_file = db.staging_dir("2022-07.t2m") / "compact/t2m/t2m_2022-07.nvpk"
+
+        # another worker cannot release or fail it
+        for route in ("/release", "/fail"):
+            r = requests.post(f"{base}{route}", headers=b, json={"unit": "2022-07.t2m"})
+            assert r.status_code == 200 and r.json() == {"ok": False}
+        assert staged_file.is_file() and db.summary()["totals"]["leased"] == 1
+
+        # staged: a late /fail or /release from its own worker is ignored
+        assert requests.post(f"{base}/complete", headers=a, json={"unit": "2022-07.t2m", "hashes": hashes}).status_code == 200
+        for route in ("/fail", "/release"):
+            assert requests.post(f"{base}{route}", headers=a, json={"unit": "2022-07.t2m"}).json() == {"ok": False}
+        assert staged_file.is_file() and db.summary()["totals"]["staged"] == 1
+
+        # uploaded: still ignored, and a second mark_uploaded does not change the commit id
+        db.mark_uploaded(["2022-07.t2m"], "commit-1")
+        assert requests.post(f"{base}/fail", headers=a, json={"unit": "2022-07.t2m"}).json() == {"ok": False}
+        db.mark_uploaded(["2022-07.t2m"], "commit-2")
+        totals = db.summary()["totals"]
+        assert totals["uploaded"] == 1 and totals.get("pending", 0) == 0
+        with db._conn() as con:
+            assert con.execute("SELECT commit_id FROM units").fetchone()["commit_id"] == "commit-1"
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_a_leased_unit_can_still_be_failed_and_released(tmp_path: pathlib.Path):
+    db = disp.StateDB(tmp_path / "state")
+    cfg = {"year": 2022, "month": 7, "vars": ["t2m"], "tiers": {"t2m": ["compact"]}}
+    assert db.enqueue("2022-07.t2m", "arco", cfg)
+    assert db.claim("w", ["arco"], 600, 0.0)[0] == "ok"
+    db.staging_dir("2022-07.t2m").mkdir(parents=True)
+    assert db.release("2022-07.t2m", "w", "stopping") is True
+    assert not db.staging_dir("2022-07.t2m").exists() and db.summary()["totals"]["pending"] == 1
+    assert db.claim("w", ["arco"], 600, 0.0)[0] == "ok"
+    assert db.fail("2022-07.t2m", "w", "boom") is True
+    assert db.fail("2022-07.t2m", "w", "boom") is False       # no lease any more

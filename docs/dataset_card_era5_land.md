@@ -125,7 +125,7 @@ ERA5-Land leaf area index (`lai_hv`, `lai_lv`) is a fixed seasonal MODIS climato
 | `lai_lv` | Leaf area index, low vegetation (`366 × 1801 × 3600`) | `m² m⁻²` | `static/standard/lai_lv_366d.nvpk` | `0.01` |
 
 ### Omitted ERA5-Land Variables (18 vars, by design)
-- **`pev` (Potential evaporation):** Known ECMWF IFS forest-conductance overestimation in arid/forested regimes; compute FAO-56 / ASCE hourly `ET₀` directly via `neve.era5land.fao56_et0_hourly(t2m, d2m, u10, v10, ssrd, strd, sp)`.
+- **`pev` (Potential evaporation):** Known ECMWF IFS forest-conductance overestimation in arid/forested regimes; compute FAO-56 / ASCE hourly `ET₀` directly via `neve.era5land.fao56_et0_hourly(t2m, d2m, u10, v10, sp, ssr, str)` (net radiation `ssr` and `str`, not the downward `ssrd` and `strd`).
 - **5 ET sub-components (`evabs`, `evaow`, `evavt`, `evatc`, `es`):** Known ECMWF sign/swap caveats and redundant with `e` + `slhf`.
 - **7 FLake lake variables (`lblt`, `licd`, `lict`, `lmld`, `lmlt`, `lshf`, `ltlt`):** Specialized inland-lake model outputs rarely used in general land/hydrology benchmarks.
 - **5 low-usage/derivable fields (`rsn`, `asn`, `tsn`, `src`, `ssro`):** `ssro = ro - sro` is derivable directly from `ro` and `sro`.
@@ -147,10 +147,10 @@ manifests/static_lai.json
 
 ## Quickstart (Python)
 
-Requires **`neve >= 0.5.0`** ([github.com/pgodlews/neve](https://github.com/pgodlews/neve)):
+Requires **`neve >= 0.6.0`** ([github.com/pgodlews/neve](https://github.com/pgodlews/neve)):
 
 ```bash
-pip install "neve[fast]>=0.5.0"
+pip install "neve[fast]>=0.6.0"
 ```
 
 ```python
@@ -177,10 +177,11 @@ with CloudPack(uri) as pack:
 from neve import era5land
 
 rh = era5land.relative_humidity(t2m, d2m)                  # % (clamps d2m <= t2m)
-vpd = era5land.vapor_pressure_deficit(t2m, d2m)            # kPa
+vpd = era5land.vapor_pressure_deficit(t2m, d2m)            # Pa
 q = era5land.specific_humidity(d2m, sp)                    # kg kg^-1
 wspd, wdir = era5land.wind_speed_dir(u10, v10)             # m s^-1, meteorological deg
-et0 = era5land.fao56_et0_hourly(t2m, d2m, u10, v10, ssrd, strd, sp)  # mm h^-1 (ASCE Cd=0.24/0.96)
+# sp in Pa; ssr and str are the NET solar and thermal radiation (W m^-2), not ssrd / strd
+et0 = era5land.fao56_et0_hourly(t2m, d2m, u10, v10, sp, ssr, str_net)  # mm h^-1 (ASCE Cd=0.24/0.96)
 ```
 
 ---

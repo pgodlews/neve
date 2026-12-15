@@ -1,4 +1,6 @@
 """Machines without numba (Intel Macs: no numba/llvmlite wheels after 0.62.1)."""
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -13,7 +15,7 @@ def test_dependencies_leave_numba_out_on_intel_macs():
     deps = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text())["project"]
     base = deps["dependencies"]
     assert "numba; sys_platform != 'darwin' or platform_machine != 'x86_64'" in base
-    assert f"neve-rs>=0.3,<0.4; {INTEL}" in base
+    assert f"neve-rs>=0.4,<0.5; {INTEL}" in base
     assert not any(d.split(";")[0].strip() == "numba" and ";" not in d for d in base)
     assert deps["optional-dependencies"]["reference"] == ["numba"]
 
@@ -38,3 +40,22 @@ def test_encoder_default_without_numba(monkeypatch):
     assert backend.encoder() == "rust"
     monkeypatch.setattr(backend, "rust_encoder_problem", lambda: "missing")
     assert backend.encoder() == "numba"          # nothing usable: the build reports numba missing
+
+
+def test_new_modules_import_without_numba():
+    """wetdry, cloudpack and era5land import (and pack.write's own import of wetdry works)
+    on a machine with no numba: the numba coders are only loaded when they are used."""
+    code = (
+        "import sys, importlib\n"
+        "class Block:\n"
+        "    def find_spec(self, name, path=None, target=None):\n"
+        "        if name.split('.')[0] in ('numba', 'llvmlite'):\n"
+        "            raise ModuleNotFoundError(name)\n"
+        "sys.meta_path.insert(0, Block())\n"
+        "for m in ('neve', 'neve.pack', 'neve.progressive', 'neve.wetdry', 'neve.cloudpack',\n"
+        "          'neve.xarray_io', 'neve.era5land', 'neve.profile'):\n"
+        "    importlib.import_module(m)\n"
+        "assert 'numba' not in sys.modules\n"
+    )
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr[-2000:]
