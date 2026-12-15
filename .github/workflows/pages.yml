@@ -1,11 +1,13 @@
-name: Map on GitHub Pages
+name: Viewers on GitHub Pages
 
-# Publishes web/map/ as https://<owner>.github.io/<repo>/map/. The page is static:
-# the decoder (web/map/wasm/) is committed prebuilt; rebuild it with rust/neve-wasm/build.sh.
+# Publishes web/globe/ as https://<owner>.github.io/<repo>/globe/ (the site's front page
+# sends visitors there) and web/map/ as .../map/. Both pages are static: the decoders
+# (web/globe/wasm/, web/map/wasm/) are committed prebuilt; rebuild them with
+# rust/neve-wasm/build.sh. The globe imports two modules from ../map/, so both are needed.
 on:
   push:
     branches: [main]
-    paths: ["web/map/**", ".github/workflows/pages.yml"]
+    paths: ["web/globe/**", "web/map/**", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:
@@ -22,15 +24,15 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}map/
+      url: ${{ steps.deployment.outputs.page_url }}globe/
     steps:
       - uses: actions/checkout@v4
       - name: Assemble the site
         run: |
           mkdir -p _site
-          cp -r web/map _site/map
-          rm -rf _site/map/test
-          printf '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=map/"><a href="map/">Névé ERA5 map</a>\n' > _site/index.html
+          cp -r web/map web/globe _site/
+          rm -rf _site/map/test _site/globe/test _site/globe/serve.py
+          printf '<!doctype html><meta charset="utf-8"><title>Névé</title><meta http-equiv="refresh" content="0; url=globe/"><a href="globe/">Névé globe</a> · <a href="map/">Névé ERA5 map</a>\n' > _site/index.html
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

@@ -3,6 +3,17 @@
 Decoded values of published data never change within a major version; see
 [DESIGN.md](DESIGN.md#dataset-versioning-adopted-2026-12-11).
 
+## Unreleased
+
+- **Globe viewer** (`web/globe/`, <https://pgodlews.github.io/neve/globe/>): ERA5-Land and
+  ERA5 replayed hour by hour on a WebGPU globe, read with range requests straight from
+  Hugging Face and decoded in Web Workers. Sun, Moon and eclipse shadows from computed
+  positions, differences between hours, days or any two dates, a soil profile under a
+  point, optional display upscaling, and playback that buffers ahead. GitHub Pages now
+  opens on it; the map stays at `/map/`.
+- `neve-wasm`: bindings for NVPK cloud packs (`nvpk_chunk_digest`, `nvpk_decode_chunk`,
+  `nvpk_decode_base`, `nvpk_decode_full`); `build.sh` takes an output directory.
+
 ## neve 0.6.0, neve-rs 0.4.0, neve-mcp 0.6.0 (2026-12-15)
 
 Published ERA5 data (`pgodlews/neve-era5`) are unchanged, and so are the month-pack format

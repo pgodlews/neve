@@ -1,11 +1,16 @@
 #!/bin/sh
-# Build the WebAssembly decoder and its JS glue into web/map/wasm/.
+# Build the WebAssembly decoder and its JS glue into web/map/wasm/, or into the
+# directory given as the first argument (rust/neve-wasm/build.sh web/globe/wasm).
 # Needs: rustup target add wasm32-unknown-unknown
 #        cargo install wasm-bindgen-cli --version 0.2.130 --locked   (must match Cargo.toml)
 # Optional: wasm-opt (binaryen) on PATH, for a smaller and slightly faster module.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 out="$here/../../web/map/wasm"
+if [ $# -ge 1 ]; then
+    mkdir -p "$1"
+    out=$(cd "$1" && pwd)
+fi
 target="${CARGO_TARGET_DIR:-$here/target}"
 root=$(cd "$here/../.." && pwd)
 cargo_home="${CARGO_HOME:-$HOME/.cargo}"

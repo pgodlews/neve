@@ -6,8 +6,10 @@
 //! per Web Worker and hands each worker whole tile-days (tiles are independent).
 
 use neve_decode::blob::{self, Options};
+use neve_decode::cloudpack;
 use neve_decode::hash::{blake2b8, hex};
 use neve_decode::npy::sha256_f32;
+use neve_decode::progressive;
 use wasm_bindgen::prelude::*;
 
 fn js(e: neve_decode::Error) -> JsError {
@@ -86,4 +88,72 @@ pub fn index_digest(key: &str, blob: &[u8]) -> i64 {
 #[wasm_bindgen]
 pub fn sha256_f32_hex(values: &[f32]) -> String {
     hex(&sha256_f32(values))
+}
+
+// --- NVPK cloud packs (CLOUD_PACK.md) ----------------------------------------------
+// The page reads the pack header and index itself (plain JSON and little-endian
+// integers) and fetches chunk blobs with HTTP range requests; these bindings check a
+// fetched blob against its index entry and decode it. `shape` is the chunk's own
+// (t, y, x), which the caller knows from the header: a blob of another shape is refused.
+
+fn dims3(v: &[u32], what: &str) -> Result<(usize, usize, usize), JsError> {
+    match v {
+        [a, b, c] => Ok((*a as usize, *b as usize, *c as usize)),
+        _ => Err(JsError::new(&format!("{what} must hold 3 integers"))),
+    }
+}
+
+/// The index digest of a stored NVPK chunk blob (CLOUD_PACK.md, sections 3 and 6):
+/// blake2b-64 over tag + blob as a signed little-endian int64. `band`: 0 for a standard
+/// pack (`NVPK1`), 1 for the base band (`NVPKB`), 2 for the detail band (`NVPKD`) of a
+/// progressive pack. `shape3` is the pack's (T, Y, X), `coord` the chunk's (it, iy, ix).
+#[wasm_bindgen]
+pub fn nvpk_chunk_digest(band: u8, shape3: &[u32], coord: &[u32], blob: &[u8]) -> Result<i64, JsError> {
+    let tag: &[u8; 5] = match band {
+        0 => b"NVPK1",
+        1 => b"NVPKB",
+        2 => b"NVPKD",
+        _ => return Err(JsError::new("nvpk_chunk_digest: band must be 0, 1 or 2")),
+    };
+    Ok(cloudpack::chunk_digest(dims3(shape3, "shape3")?, dims3(coord, "coord")?, blob, tag))
+}
+
+/// Decode one chunk of a standard NVPK pack (`E5C1`, or `EWD2` around it) to float32
+/// values, (t, y, x) row-major.
+#[wasm_bindgen]
+pub fn nvpk_decode_chunk(blob: &[u8], shape: &[u32], check_digest: bool) -> Result<Vec<f32>, JsError> {
+    let expect = dims3(shape, "shape")?;
+    let (_, y) = blob::decode_any_shaped(blob, Options { check_digest }, Some(expect)).map_err(js)?;
+    Ok(y)
+}
+
+/// Decode the coarse lattice of one progressive chunk from its base blob (`NVB1`, or
+/// `EWD2` around it): the values at indices 0, s, 2s, ... of each axis, shape
+/// (ceil(t/s), ceil(y/s), ceil(x/s)) row-major, for the pack's stride `s`.
+#[wasm_bindgen]
+pub fn nvpk_decode_base(blob: &[u8], shape: &[u32], stride: u8, check_digest: bool) -> Result<Vec<f32>, JsError> {
+    let expect = dims3(shape, "shape")?;
+    let (h, y) = progressive::decode_base(blob, Options { check_digest }).map_err(js)?;
+    if h.shape != expect || h.stride != stride as usize {
+        return Err(JsError::new(&format!(
+            "format error: base blob is {:?} with stride {}, expected {:?} with stride {}",
+            h.shape, h.stride, expect, stride
+        )));
+    }
+    Ok(y)
+}
+
+/// Decode one progressive chunk at full resolution from its base and detail blobs
+/// (`NVB1` + `NVD1`, or both inside `EWD2`), (t, y, x) row-major.
+#[wasm_bindgen]
+pub fn nvpk_decode_full(base: &[u8], detail: &[u8], shape: &[u32], check_digest: bool) -> Result<Vec<f32>, JsError> {
+    let expect = dims3(shape, "shape")?;
+    let (h, y) = progressive::decode_full(base, detail, Options { check_digest }).map_err(js)?;
+    if h.shape != expect {
+        return Err(JsError::new(&format!(
+            "format error: progressive chunk is {:?}, expected {:?}",
+            h.shape, expect
+        )));
+    }
+    Ok(y)
 }

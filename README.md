@@ -22,7 +22,8 @@ this repository:
 * `neve-rs` (Rust, [`rust/`](https://github.com/pgodlews/neve/tree/main/rust)): an encoder and a multi-threaded decoder, byte- and
   bit-identical to the Python ones; `pip install "neve[fast]"`.
 * A clean-room C decoder ([`c/neve-decode`](https://github.com/pgodlews/neve/tree/main/c/neve-decode)), and a WebAssembly decoder
-  behind the [browser map](https://pgodlews.github.io/neve/map/).
+  behind the [globe viewer](https://pgodlews.github.io/neve/globe/) and the
+  [browser map](https://pgodlews.github.io/neve/map/).
 * `neve-mcp`: an MCP server that lets AI assistants answer weather questions from the
   data ([below](#asking-an-ai-assistant-mcp)).
 * The file format, byte by byte: [`FORMAT.md`](https://github.com/pgodlews/neve/blob/main/FORMAT.md); what changed: [`CHANGELOG.md`](https://github.com/pgodlews/neve/blob/main/CHANGELOG.md).
@@ -90,8 +91,11 @@ ds["product"]                                # "era5" or "era5t" for every hour
 ds.attrs["era5t_time_range"]                 # e.g. "2026-09-01T00 .. 2026-12-05T23"
 ```
 
-To look at the data without installing anything, the [map](https://pgodlews.github.io/neve/map/)
-shows any published day on OpenStreetMap, decoded in the browser straight from Hugging Face
+To look at the data without installing anything, the
+[globe viewer](https://pgodlews.github.io/neve/globe/) replays ERA5-Land (0.1°) and ERA5
+(0.25°) hour by hour on a 3-D globe, with the Sun, the Moon and eclipse shadows, decoded in
+the browser straight from Hugging Face (needs WebGPU; source in `web/globe/`). The
+[map](https://pgodlews.github.io/neve/map/) shows any published ERA5 day on OpenStreetMap
 (source in `web/map/`).
 
 ## Asking an AI assistant (MCP)
@@ -257,6 +261,7 @@ finished:
 | `rust/neve-encode` | Rust encoder, byte-identical with the Python/numba encoder; shares the decoder's traversal (see its README). |
 | `rust/neve-py` | Python bindings to both (`neve_rs`, the `fast` extra). |
 | `rust/neve-wasm` | The same decoder compiled to WebAssembly for browsers. |
+| `web/globe/` | The globe viewer (WebGPU): ERA5-Land and ERA5 replayed on a 3-D globe, range reads from Hugging Face, decoding in Web Workers (see its README). |
 | `web/map/` | The browser map: range reads from Hugging Face, decoding in Web Workers. |
 | `exp/` | Experiments: A/B scripts, EOF ("vectors") test, banded-precision test. |
 

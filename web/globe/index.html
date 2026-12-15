@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Névé globe</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="globe"></canvas>
+<div id="moon-label" class="label" hidden>Moon</div>
+<div id="sun-label" class="label" hidden>Sun</div>
+<div id="fatal" hidden></div>
+
+<div id="panel">
+  <div class="head">
+    <h1>Névé globe</h1>
+    <div class="seg" id="mode" role="group" aria-label="How many options to show">
+      <button data-mode="simple">Simple</button><button data-mode="all">All options</button>
+    </div>
+  </div>
+  <div id="error" hidden></div>
+
+  <div id="simple">
+    <div class="cap">Start with a story</div>
+    <div id="presets" class="cards"></div>
+    <div class="cap">Or pick what to see</div>
+    <div id="chips" class="chips"></div>
+    <button id="all-vars" class="rowlink"><span>All variables</span><span aria-hidden="true">&rsaquo;</span></button>
+    <div class="card">
+      <div class="dim small">Now showing</div>
+      <div id="now-title" class="strong"></div>
+      <div id="now-detail" class="dim small"></div>
+    </div>
+    <div class="dim small grow-top">Click the globe to read the value at a point. Drag to turn, scroll to zoom.</div>
+  </div>
+
+  <div id="all" hidden>
+    <details class="group" id="g-data" open>
+      <summary><span class="g-text"><span class="strong">Data</span><span class="dim small" id="sum-data"></span></span></summary>
+      <div class="g-body">
+        <label class="field"><span class="dim small">Dataset</span><select id="source"></select></label>
+        <label class="field"><span class="dim small">Variable</span><select id="var"></select></label>
+        <div class="row" id="layers" hidden></div>
+        <label class="field"><span class="dim small">Precision</span><select id="profile" title="Compact is the smallest download; fine is closest to the source"></select></label>
+        <span id="profile-note" class="dim small"></span>
+        <label class="check" title="Load full-resolution data for the region in view when few enough pieces are needed"><input id="detail" type="checkbox" checked> Load full detail when zoomed in</label>
+        <button id="swap" title="The same time, view and display from the other dataset">Same view from the other dataset</button>
+      </div>
+    </details>
+
+    <details class="group" id="g-time">
+      <summary><span class="g-text"><span class="strong">Time and playback</span><span class="dim small" id="sum-time"></span></span></summary>
+      <div class="g-body">
+        <div class="field"><span class="dim small">Date (published months only)</span>
+          <div class="row">
+            <select id="year" title="Year"></select>
+            <select id="month" title="Month (published months only)"></select>
+            <select id="day" title="Day"></select>
+          </div>
+        </div>
+        <label class="field"><span class="dim small">Speed</span><select id="speed" title="Hours of data per second">
+          <option value="0.2">1 hour in 5 seconds</option><option value="0.5">Half an hour a second</option><option value="1">1 hour a second</option><option value="2" selected>2 hours a second</option>
+          <option value="4">4 hours a second</option><option value="8">8 hours a second</option><option value="24">A day a second</option><option value="72">3 days a second</option>
+        </select></label>
+        <label class="check" title="Blend between the stored time steps (hourly, or every 4 hours for the zoomed-out preview). Off: each step is held until the next."><input id="blend" type="checkbox" checked> Blend smoothly between time steps</label>
+      </div>
+    </details>
+
+    <details class="group" id="g-compare">
+      <summary><span class="g-text"><span class="strong">Compare</span><span class="dim small" id="sum-compare"></span></span></summary>
+      <div class="g-body">
+        <div id="diff-radios" class="radios" role="radiogroup" aria-label="What to show" title="Draw the values, or how much they changed: from the same hour the day before (this removes the daily cycle), from the previous hour, or from any other date and hour you choose. The other field is fetched too.">
+          <button role="radio" data-diff="off">The values themselves</button>
+          <button role="radio" data-diff="day">Change from the day before</button>
+          <button role="radio" data-diff="hour">Change from the previous hour</button>
+          <button role="radio" data-diff="date">Difference from another date</button>
+        </div>
+        <select id="diff" hidden><option value="off">values</option><option value="day">day</option><option value="hour">hour</option><option value="date">date</option></select>
+        <div id="cmp-row" class="g-sub" hidden>
+          <div class="row">
+            <label class="field grow" title="The time the one shown is compared with. The gap between the two stays the same while you play or change the date, so both move together."><span class="dim small">Subtract this date</span>
+              <input id="cmp-date" type="date"></label>
+            <label class="field" title="Hour of the comparison time (UTC); free to choose when 'same hour of the day' is off"><span class="dim small">Hour</span><input id="cmp-hour" type="number" min="0" max="23" step="1" disabled></label>
+          </div>
+          <div class="row spread">
+            <label class="check" title="On: the comparison is the same hour of the chosen date (a gap of whole days, which removes the daily cycle). Off: any hour."><input id="cmp-snap" type="checkbox" checked> Same hour of the day</label>
+            <button id="cmp-swap" title="Show the comparison time, and compare it with the time shown now">Swap dates</button>
+          </div>
+          <div class="dim small">Both dates move together when you press play.</div>
+        </div>
+      </div>
+    </details>
+
+    <details class="group" id="g-look">
+      <summary><span class="g-text"><span class="strong">Colours and drawing</span><span class="dim small" id="sum-look"></span></span></summary>
+      <div class="g-body">
+        <div class="row end">
+          <label class="field grow"><span class="dim small">Scale from</span><input id="rmin" type="number" step="any"></label>
+          <label class="field grow"><span class="dim small">to</span><input id="rmax" type="number" step="any"></label>
+          <button id="fit" title="Fit the colour range to the values on screen (1st-99th percentile)">Fit</button>
+          <button id="reset-range">Reset</button>
+        </div>
+        <label class="field"><span class="dim small">Data opacity</span><input id="opacity" type="range" min="0" max="1" step="0.05" value="0.85"></label>
+        <label class="field"><span class="dim small">Coastlines and borders</span><input id="lines" type="range" min="0" max="1" step="0.05" value="0.6"></label>
+        <label class="field" title="How the data is drawn between grid points. Off: one flat colour per grid cell. The other choices interpolate the values (not the colours) for display only; values read by clicking stay the grid values. Auto picks Catmull-Rom for smooth fields and bilinear for the rest."><span class="dim small">Smoothing between grid points</span>
+          <select id="upscale"><option value="off">Off: one colour per grid cell</option><option value="auto">Auto: best for this variable</option><option value="bilinear">Bilinear</option><option value="bicubic">Bicubic (Catmull-Rom)</option></select></label>
+      </div>
+    </details>
+
+    <details class="group" id="g-sky">
+      <summary><span class="g-text"><span class="strong">Sun and Moon</span><span class="dim small" id="sum-sky"></span></span></summary>
+      <div class="g-body">
+        <label class="field" title="A beam: the Sun darkens nothing; it is shown by a beam, a mark at the subsolar point, the terminator line and its track over the day. Shading: day and night shading."><span class="dim small">Show the Sun as</span>
+          <select id="sun"><option value="indicator">A beam and its track</option><option value="lighting">Day and night shading</option><option value="both">Both</option></select></label>
+        <label class="field" id="shade-wrap" title="How strongly day and night shading dims the data layer (0: not at all)"><span class="dim small">Night shading on the data</span><input id="shade" type="range" min="0" max="1" step="0.05" value="0.4"></label>
+        <label class="check" title="Lines where the Sun is 6, 12 and 18 degrees below the horizon"><input id="twilight" type="checkbox"> Twilight lines</label>
+        <label class="check" title="The Moon's shadow on the Earth and the Earth's shadow on the Moon (drawn in the shading modes)"><input id="eclipses" type="checkbox" checked> Eclipse shadows</label>
+        <label class="check"><input id="orbit" type="checkbox" checked> The Moon's orbit</label>
+        <div class="row end">
+          <label class="field grow"><span class="dim small">Look at</span><select id="focus"><option value="earth">Earth</option><option value="moon">The Moon</option></select></label>
+          <button id="far" title="Step back until the Moon's orbit fits the view">Earth and Moon</button>
+        </div>
+        <label class="field" title="The Earth: you stay above the same place. The stars: the view keeps its direction among the stars and the Earth turns."><span class="dim small">Keep the view fixed to</span>
+          <select id="frame"><option value="earth">The Earth (stay over one place)</option><option value="stars">The stars (watch the Earth turn)</option></select></label>
+        <label class="field" title="The Moon is drawn at its true size and distance; larger factors only make it easier to see (its shadow always uses the true size)"><span class="dim small">Moon size</span>
+          <select id="moon-scale"><option value="1">True size</option><option value="5">5 times larger</option><option value="15">15 times larger</option></select></label>
+      </div>
+    </details>
+
+    <details class="group" id="g-tools">
+      <summary><span class="g-text"><span class="strong">Tools and status</span><span class="dim small" id="sum-tools"></span></span></summary>
+      <div class="g-body">
+        <button id="soil-toggle" title="Then click a land point: the four ERA5-Land soil layers there, as a profile and over time" hidden>Soil profile under a point</button>
+        <div id="sky" class="dim small"></div>
+        <div id="status" class="dim small"></div>
+        <details id="telemetry">
+    <summary>Telemetry <span id="tel-brief" class="dim"></span></summary>
+    <div class="row small">
+      <button id="tel-clear">clear</button>
+      <button id="tel-copy">copy JSON</button>
+      <button id="tel-save">download JSON</button>
+    </div>
+    <div id="tel-totals" class="small"></div>
+    <div id="tel-log-wrap"><table id="tel-log"><thead><tr>
+      <th>t&nbsp;s</th><th>kind</th><th>file</th><th>range</th><th>bytes</th><th>st</th><th>ms</th><th>via</th><th>dec&nbsp;ms</th>
+    </tr></thead><tbody></tbody></table></div>
+  </details>
+        <div class="dim small">Drag to turn, wheel to zoom, click for the value at a grid point<span id="soil-hint"></span>. <span id="credit"></span></div>
+      </div>
+    </details>
+  </div>
+</div>
+
+<div id="chip" class="dim small"></div>
+
+<div id="legend">
+  <div id="legend-title"></div>
+  <canvas id="legend-bar" width="256" height="12"></canvas>
+  <div class="ticks"><span id="legend-lo"></span><span id="legend-mid"></span><span id="legend-hi"></span></div>
+  <div id="legend-bound" class="dim small"></div>
+  <div id="legend-upscale" class="dim small"></div>
+</div>
+
+<div id="bar">
+  <button id="play" aria-label="Play"></button>
+  <div class="when">
+    <div class="row tight">
+      <button id="prev-day" class="ghost" aria-label="Previous day" title="Previous day">&lsaquo;</button>
+      <span id="bar-date" class="strong"></span>
+      <button id="next-day" class="ghost" aria-label="Next day" title="Next day">&rsaquo;</button>
+    </div>
+    <div id="time-label" class="dim">12:00 UTC</div>
+  </div>
+  <div class="scrub">
+    <input id="time" type="range" min="0" max="1439" step="1" value="720" aria-label="Time of day (UTC)" title="Time of day (UTC); the lighter part is already loaded">
+    <div class="ticks dim small"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
+  </div>
+  <div class="seg" id="speed-seg" role="group" aria-label="Playback speed">
+    <button data-speed="0.5" title="Half an hour of data a second">Slow</button><button data-speed="2" title="2 hours of data a second">Normal</button><button data-speed="8" title="8 hours of data a second">Fast</button><button data-speed="24" title="A day of data a second">A day a second</button>
+  </div>
+</div>
+
+<div id="popup" hidden></div>
+<div id="soil" hidden>
+  <div class="soil-head">
+    <b>Soil profile</b> <span id="soil-where" class="dim"></span>
+    <span class="grow"></span>
+    <label>span <select id="soil-span"><option value="day">day</option><option value="month">month</option></select></label>
+    <button id="soil-close" title="Close">&times;</button>
+  </div>
+  <div id="soil-msg" class="dim small"></div>
+  <canvas id="soil-canvas" width="880" height="560"></canvas>
+</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
