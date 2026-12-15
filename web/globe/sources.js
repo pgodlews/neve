@@ -41,8 +41,8 @@ class Source {
     const key = recursive ? `${dir}/**` : dir;
     if (!this.listings.has(key)) {
       const p = this.net.list(this.endpoint, dir, { recursive }).catch((e) => {
+        if (e.status === 404) return []; // no such folder: remembered, not asked again
         this.listings.delete(key);
-        if (e.status === 404) return [];
         throw e;
       });
       this.listings.set(key, p);

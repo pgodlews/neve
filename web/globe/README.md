@@ -44,15 +44,24 @@ next day, the date and time, a time slider for the day whose lighter part shows 
 already in memory, and four speeds), the colour scale at the bottom right, and a short
 status line at the top right. The panel has two modes, remembered between visits:
 
-- **Simple** (the default): six stories that set up a view in one click (a day of
-  temperature, rain as it falls, the two eclipses, El Niño against La Niña as December
-  1997 minus December 1998 in ERA5 sea surface temperature, and the soil profile under a
-  point), six variable buttons (temperature, rain, snow, soil water, sunlight, wind
+- **Simple** (the default): fifteen stories that set up a view in one click (six
+  shown, the rest under "More stories"; listed under [Stories](#stories)), six variable
+  buttons (temperature, rain, snow, soil water, sunlight, wind
   gusts: plain values, compact profile, switching dataset where the variable needs it),
   and a line saying what is shown.
 - **All options**: every control, in six groups that fold away (Data, Time and playback,
   Compare, Colours and drawing, Sun and Moon, Tools and status). A folded group shows
   its current settings in one line. The sections below describe these controls.
+
+**On a phone** (a window under 700 px wide, or under 500 px high when held sideways):
+the panel starts folded into a button at the top left that names what is shown; it
+opens over the globe and folds again when a story or a variable is picked, or when the
+globe is touched. The playback bar takes two rows with one speed button that steps
+through the four speeds, the colour scale shrinks to one strip (touch it for the error
+bound), and the read-out of a touched place and the soil profile dock under the menu
+button instead of floating. One finger turns the globe, two fingers pinch to zoom, a
+tap reads a value. On larger screens the &times; in the panel's corner folds it the
+same way.
 
 **Sources** (Dataset, under Data):
 
@@ -204,6 +213,33 @@ duration, route (local proxy, straight to the Hub, Hub then CDN, or CDN directly
 the decode time of what it carried; totals, average and peak throughput, pieces served
 from memory against pieces fetched. The log keeps the last 400 requests (totals keep
 counting); "clear", "copy JSON" and "download JSON" act on it.
+
+## Stories
+
+Each story sets the dataset, variable, date, view, speed and colour range, and plays to
+a stop. The events were looked up in the data before they were listed; the figures
+below are what the compact profile returns, within its error bound, and are reanalysis
+values on a grid, not station records.
+
+| story | what it plays | checked in the data |
+| --- | --- | --- |
+| A day of temperature | ERA5-Land 2 m temperature, the date in view from midnight | |
+| Rain as it falls | ERA5-Land hourly precipitation, the date in view from midnight | |
+| Eclipse, 8 April 2024; Eclipse, 21 August 2017 | ERA5 2 m temperature, change from the previous hour, 15 to 21 UTC, with the Moon's shadow outlined | see "Eclipse stories" above |
+| Hurricane Katrina, 2005 | ERA5 mean sea-level pressure over the Gulf of Mexico, 27 to 30 August | lowest grid value 935 hPa at 29.25°N 89.75°W, 29 August 12 UTC |
+| El Niño against La Niña | ERA5 sea surface temperature, December 1997 minus the same hour a year later | Niño 3.4 December anomaly +2.8 °C in 1997, −2.0 °C in 1998 (against 1991 to 2020) |
+| Soil under a point | ERA5-Land soil water; click land for the four layers | |
+| Hurricane Milton's moisture, 2024 | ERA5 total column water vapour, 7 to 10 October | seen in the viewer only |
+| Britain's 40 °C day, 2022 | ERA5-Land 2 m temperature over England, 19 July 04 to 15 UTC, full 0.1° detail | 37.5 °C in the grid cell at Coningsby at 15 UTC (the station record that day was 40.3 °C) |
+| Heat dome, June 2021 | ERA5-Land 2 m temperature minus the same hour 365 days earlier, western Canada, 25 June to 1 July | +18 °C at the grid cell nearest Lytton on 28 June 16 UTC |
+| Texas freeze, February 2021 | the same difference over the southern Plains, 10 to 18 February | −9 °C at Dallas already on 12 February 00 UTC |
+| The Great Storm of 1987 | ERA5 10 m wind gusts over England, 15 October 15 UTC to 16 October 12 UTC | highest grid value 40.7 m/s at 50.5°N 0.5°W, 16 October 03 UTC |
+| Atlantic storm waves, 2022 | ERA5 significant wave height, North Atlantic, 19 to 24 February | 16.0 m on 21 February 00 UTC and 16.3 m on 23 February 12 UTC |
+| Tornado fuel, 27 April 2011 | ERA5 CAPE over the southern United States, 27 April 06 UTC to 28 April 06 UTC | up to 3,990 J/kg (28 April 00 UTC, 30.5°N 87°W) |
+| Winter moves in | ERA5-Land snow depth over Eurasia, 1 October to 31 December 2025, three days a second | seen in the viewer only |
+
+The 40.3 °C station record and the storms' names and dates are from general knowledge,
+not from these datasets.
 
 ## URL parameters
 

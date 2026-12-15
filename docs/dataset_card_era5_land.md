@@ -23,9 +23,15 @@ viewer: false
 
 # Névé ERA5-Land
 
+[![2 m temperature over Europe, Africa and western Asia on a globe, drawn from this dataset](https://huggingface.co/datasets/pgodlews/neve-era5-land/resolve/main/assets/hero.jpg)](https://pgodlews.github.io/neve/globe/?source=era5-land&var=t2m&date=2026-01-15&hour=13&sun=lighting&shade=0.6&orbit=0&lines=0.4&detail=400#23/20/2.6)
+
+*2 m temperature on 15 January 2026, 13:00 UTC, at the full `0.1°` grid (compact profile), drawn from this repository by the [Névé globe viewer](https://pgodlews.github.io/neve/globe/). Click the image to open the same view.*
+
 **Hourly global `0.1°` (`~9 km`, `1801 × 3600` including Antarctica) land-surface reanalysis from ERA5-Land**, stored in error-bounded, cloud-native **dual-order progressive `NVPK` v1** packs with sparse zero-byte ocean chunks and native HTTP Range streaming.
 
 Designed so independent researchers, hydrologists, agronomists, and ML practitioners can iterate on global `0.1°` land data **over ordinary home broadband with zero local petabyte storage**.
+
+**See it in your browser:** the [globe viewer](https://pgodlews.github.io/neve/globe/) replays any published month hour by hour on a 3-D globe, with the soil profile under any point, decoded in the page straight from this repository with HTTP Range requests (needs WebGPU: current Chrome, Edge or Safari). Nothing to install.
 
 > **Staging & Backfill Status:** Currently backfilling **newest-first** (starting from `2026-11` backwards) across 30 curated hourly variables + 2 static 366-day Leaf Area Index (LAI) tables. Check `manifests/` for currently available months.
 
@@ -141,6 +147,7 @@ fine/<var>/<var>_YYYY-MM.nvpk           # t2m, d2m, tp, swvl1, stl1
 static/standard/lai_{hv,lv}_366d.nvpk   # 366-day static LAI tables
 manifests/<var>/<var>_YYYY-MM.json      # per-unit SHA-256, sizes, provenance
 manifests/static_lai.json
+assets/hero.jpg                         # the picture at the top of this page (not data)
 ```
 
 ---

@@ -99,7 +99,13 @@ function showError() {
   const msg = [notice, loadError].filter(Boolean).join(" ");
   $("error").textContent = msg; $("error").hidden = !msg;
   $("error").classList.toggle("note", !loadError); // a hint or a notice, not a failure
+  // the same message for when the panel is folded away
+  $("toast").textContent = msg; $("toast").hidden = !msg; $("toast").classList.toggle("note", !loadError);
 }
+// Phones (narrow, or short when held sideways): the panel starts folded into a button
+// and folds again once a story or a variable is picked, so the globe stays in view.
+const phone = window.matchMedia("(max-width: 700px), (max-height: 500px)");
+function setFolded(on) { document.body.classList.toggle("folded", on); }
 function option(sel, value, text, selected) {
   const o = document.createElement("option");
   o.value = value; o.textContent = text; o.selected = !!selected;
@@ -448,7 +454,7 @@ function onClick(e) {
   refreshPopup(); pop.hidden = false;
   if (soil?.armed) {
     soil.setPoint(p.lat, p.lon);
-    if (notice.startsWith("Click a place on land")) { notice = ""; showError(); }
+    if (/^(Click|Tap) a place on land/.test(notice)) { notice = ""; showError(); }
   }
   invalidate();
 }
@@ -684,6 +690,14 @@ function wire() {
   $("speed").onchange = (e) => setSpeed(+e.target.value);
   for (const b of $("speed-seg").children) b.onclick = () => setSpeed(+b.dataset.speed);
   for (const b of $("mode").children) b.onclick = () => setMode(b.dataset.mode);
+  $("menu").onclick = () => setFolded(false);
+  $("fold").onclick = () => setFolded(true);
+  phone.addEventListener("change", () => setFolded(phone.matches));
+  // on a phone a touch on the globe puts the panel away
+  $("globe").addEventListener("pointerdown", () => { if (phone.matches) setFolded(true); });
+  $("legend").onclick = () => $("legend").classList.toggle("open");
+  const SPEEDS = [...$("speed-seg").children].map((b) => +b.dataset.speed);
+  $("speed-cycle").onclick = () => setSpeed(SPEEDS[(SPEEDS.indexOf(state.speed) + 1) % SPEEDS.length]);
   for (const b of $("diff-radios").children) b.onclick = () => { state.preset = null; setDiff(b.dataset.diff); };
   $("all-vars").onclick = () => { setMode("all"); $("g-data").open = true; $("var").focus(); };
   buildSimple();
@@ -729,7 +743,7 @@ function wire() {
   // controls reflect the state read from the URL
   $("diff").value = state.diff; $("upscale").value = state.upscale;
   setSpeed(state.speed); $("blend").checked = state.blend; $("sun").value = state.sun;
-  setMode(state.mode); setPlaying(state.playing); showDiffChoice();
+  setMode(state.mode); setPlaying(state.playing); showDiffChoice(); setFolded(phone.matches);
   $("shade").value = state.shade; $("opacity").value = state.opacity; $("lines").value = state.lines;
   $("twilight").checked = state.twilight; $("eclipses").checked = state.eclipses; $("detail").checked = state.detail > 0;
   $("frame").value = state.frame; $("moon-scale").value = state.moonScale; $("orbit").checked = state.orbit;
@@ -759,7 +773,9 @@ function setPlaying(on) {
 
 function setSpeed(v) {
   state.speed = v; $("speed").value = v;
-  for (const b of $("speed-seg").children) b.classList.toggle("on", +b.dataset.speed === v);
+  let label = `${v} h/s`;
+  for (const b of $("speed-seg").children) { b.classList.toggle("on", +b.dataset.speed === v); if (+b.dataset.speed === v) label = b.textContent; }
+  $("speed-cycle").textContent = label;
 }
 function setMode(mode) {
   state.mode = mode;
@@ -778,23 +794,58 @@ const CHIPS = [
   { label: "Wind gusts", at: [["era5", "i10fg"]] },
 ];
 /** Stories: a view of the data set up in one click. */
+// The stories of the simple panel. Each event was looked up in the data before it was
+// listed (README, "Stories"). `set`: source, variable, start `t` and `stop` (UTC), speed
+// in hours of data a second, the eye's place, and either a colour `range` (display
+// units) or a difference from another date (`lag` hours back, `diffRange`). The first
+// six are shown; "More stories" shows the rest.
+const YEAR_H = 8760;
 const PRESETS = [
   { id: "day", title: "A day of temperature", sub: "The daily cycle follows the Sun",
     set: { source: "era5-land", v: "t2m", fromMidnight: true, play: true } },
   { id: "rain", title: "Rain as it falls", sub: "Hour by hour; dry stays dry",
     set: { source: "era5-land", v: "tp", fromMidnight: true, play: true } },
   { id: "eclipse2024", title: "Eclipse, 8 April 2024", sub: "The Moon\u2019s shadow cools the ground", demo: "eclipse2024" },
-  { id: "eclipse2017", title: "Eclipse, 21 August 2017", sub: "The same effect across the USA", demo: "eclipse2017" },
+  { id: "katrina", title: "Hurricane Katrina, 2005", sub: "Pressure falls to 935 hPa at landfall",
+    set: { source: "era5", v: "msl", t: "2005-08-27T00:00:00Z", stop: "2005-08-30T00:00:00Z", speed: 4, range: [940, 1025],
+      view: { lat: 27, lon: -88, alt: 0.5 }, play: true } },
   { id: "nino", title: "El Ni\u00f1o against La Ni\u00f1a", sub: "Dec 1997 minus Dec 1998",
-    set: { source: "era5", v: "sst", t: "1997-12-15T12:00:00Z", diff: "date", lag: -8760, diffRange: [-6, 6], view: { lat: 0, lon: -130, alt: 1.6 },
+    set: { source: "era5", v: "sst", t: "1997-12-15T12:00:00Z", diff: "date", lag: -YEAR_H, diffRange: [-6, 6], view: { lat: 0, lon: -130, alt: 1.6 },
       speed: 24, play: true } }, // sea temperature changes by the day: slower would look frozen
   { id: "soil", title: "Soil under a point", sub: "Four soil layers, as a profile",
     set: { source: "era5-land", v: "swvl1", soil: true } },
+  { id: "eclipse2017", title: "Eclipse, 21 August 2017", sub: "The same effect across the USA", demo: "eclipse2017" },
+  { id: "milton", title: "Hurricane Milton\u2019s moisture, 2024", sub: "Water vapour spirals into Florida",
+    set: { source: "era5", v: "tcwv", t: "2024-10-07T00:00:00Z", stop: "2024-10-10T12:00:00Z", speed: 4, range: [10, 75],
+      view: { lat: 25, lon: -80, alt: 1.1 }, play: true } },
+  { id: "uk40", title: "Britain\u2019s 40 \u00b0C day, 2022", sub: "19 July: 37 \u00b0C on the 9 km grid",
+    set: { source: "era5-land", v: "t2m", t: "2022-07-19T04:00:00Z", stop: "2022-07-19T15:00:00Z", speed: 1, range: [10, 42],
+      view: { lat: 52.8, lon: -1.2, alt: 0.2 }, play: true } },
+  { id: "heatdome", title: "Heat dome, June 2021", sub: "Western Canada against a year before",
+    set: { source: "era5-land", v: "t2m", t: "2021-06-25T00:00:00Z", stop: "2021-07-01T00:00:00Z", speed: 24, diff: "date", lag: YEAR_H, diffRange: [-20, 20],
+      view: { lat: 50, lon: -120, alt: 0.7 }, play: true } },
+  { id: "texas", title: "Texas freeze, February 2021", sub: "Arctic air against a year before",
+    set: { source: "era5-land", v: "t2m", t: "2021-02-10T00:00:00Z", stop: "2021-02-18T00:00:00Z", speed: 24, diff: "date", lag: YEAR_H, diffRange: [-25, 25],
+      view: { lat: 35, lon: -98, alt: 0.9 }, play: true } },
+  { id: "storm1987", title: "The Great Storm of 1987", sub: "Gusts near 40 m/s cross England",
+    set: { source: "era5", v: "i10fg", t: "1987-10-15T15:00:00Z", stop: "1987-10-16T12:00:00Z", speed: 2, range: [0, 40],
+      view: { lat: 51, lon: -1, alt: 0.4 }, play: true } },
+  { id: "waves", title: "Atlantic storm waves, 2022", sub: "Seas of 16 m in late February",
+    set: { source: "era5", v: "swh", t: "2022-02-19T00:00:00Z", stop: "2022-02-24T00:00:00Z", speed: 8, range: [0, 14],
+      view: { lat: 52, lon: -28, alt: 1.0 }, play: true } },
+  { id: "cape", title: "Tornado fuel, 27 April 2011", sub: "Storm energy over the US South",
+    set: { source: "era5", v: "cape", t: "2011-04-27T06:00:00Z", stop: "2011-04-28T06:00:00Z", speed: 2, range: [0, 3500],
+      view: { lat: 33.5, lon: -89, alt: 0.6 }, play: true } },
+  { id: "snow", title: "Winter moves in", sub: "Snow cover spreads, Oct to Dec 2025",
+    set: { source: "era5-land", v: "sde", t: "2025-10-01T00:00:00Z", stop: "2025-12-31T00:00:00Z", speed: 72, range: [0, 0.6],
+      view: { lat: 55, lon: 60, alt: 2.4 }, play: true } },
 ];
+const PRESETS_SHOWN = 6;
 async function applyPreset(p) {
+  if (phone.matches) setFolded(true);
   if (p.demo) { await runDemo(p.demo); state.preset = p.id; updateChrome(); return; }
   const c = p.set;
-  setPlaying(false); state.stopAt = null;
+  setPlaying(false); state.stopAt = c.stop ? Date.parse(c.stop) : null;
   Object.assign(state, { v: c.v, profile: "compact", blend: true, diff: c.diff ?? "off", range: null, diffRange: null });
   if (c.t) state.t = Date.parse(c.t);
   else if (c.fromMidnight && state.t != null) state.t -= state.t % DAY;
@@ -802,10 +853,10 @@ async function applyPreset(p) {
   if (c.view) { camera.focus = "earth"; $("focus").value = "earth"; camera.goal = { ...c.view }; }
   $("blend").checked = true; setSpeed(c.speed ?? 2);
   await setSource(c.source);
-  state.diffRange = c.diffRange ?? null;
+  state.range = c.range ?? null; state.diffRange = c.diffRange ?? null;
   setDiff(state.diff);
   armSoil(!!c.soil);
-  if (c.soil) { notice = "Click a place on land to see its four soil layers."; showError(); }
+  if (c.soil) { notice = `${window.matchMedia("(pointer: coarse)").matches ? "Tap" : "Click"} a place on land to see its four soil layers.`; showError(); }
   state.preset = p.id;
   if (c.play) setPlaying(true);
   updateChrome();
@@ -814,6 +865,7 @@ async function applyPreset(p) {
 function armSoil(on) { if (soil && soil.armed !== on) $("soil-toggle").click(); }
 /** A variable button of the simple panel: that variable as plain values, compact. */
 async function pickChip(chip) {
+  if (phone.matches) setFolded(true);
   state.preset = null; state.stopAt = null;
   armSoil(false);
   const [id, v] = chip.at.find((a) => a[0] === state.source) ?? chip.at[0];
@@ -831,6 +883,15 @@ function buildSimple() {
     b.onclick = () => applyPreset(p);
     $("presets").append(b);
   }
+  const more = $("more-stories"), n = PRESETS.length - PRESETS_SHOWN;
+  const showMore = (on) => {
+    $("presets").classList.toggle("few", !on);
+    more.firstElementChild.textContent = on ? "Fewer stories" : `More stories (${n})`;
+    more.setAttribute("aria-expanded", on);
+    try { localStorage.setItem("neve-globe-stories", on ? "all" : "few"); } catch { /* not kept */ }
+  };
+  more.onclick = () => showMore($("presets").classList.contains("few"));
+  showMore(stored("neve-globe-stories") === "all");
   CHIPS.forEach((c, i) => {
     const b = document.createElement("button");
     b.textContent = c.label; b.dataset.i = i;
@@ -848,7 +909,7 @@ function updateChrome() {
   const v = V(), where = source.id === "era5-land" ? "ERA5-Land, 0.1\u00b0" : "ERA5, 0.25\u00b0";
   const cap = (x) => x.charAt(0).toUpperCase() + x.slice(1);
   const showing = state.diff === "off" ? "values" : diffText();
-  $("now-title").textContent = v?.name ?? state.v;
+  $("now-title").textContent = $("menu-label").textContent = v?.name ?? state.v;
   $("now-detail").textContent = `${where} \u00b7 ${state.profile} \u00b7 ${showing}`;
   $("sum-data").textContent = `${where.split(",")[0]} \u00b7 ${v?.name ?? state.v} \u00b7 ${state.profile}`;
   $("sum-time").textContent = `${$("bar-date").textContent} \u00b7 ${SPEED_TEXT[state.speed] ?? `${state.speed} h/s`}`;
@@ -869,6 +930,7 @@ function updateChrome() {
     bits.push(playRate < 0.85 ? `Playing at ${f(state.speed * playRate)} of ${f(state.speed)} h/s while data loads` : `Buffered ${f(b.ahead)} h ahead`);
   }
   bits.push(`${fmtBytes(telemetry.bytes)} this session`);
+  if (phone.matches) bits.length = 1; // room for one of the two
   $("chip").textContent = bits.join(" \u00b7 ");
 }
 
@@ -1212,7 +1274,7 @@ async function start() {
     if (state.diffLag % 24) state.diffSnap = false;
   }
   wire();
-  window.neveGlobe = { state, camera, telemetry, invalidate, frame, net, get source() { return source; }, get view() { return view; }, get playRate() { return playRate; }, get buffer() { return buffer; }, bufferState, get renderer() { return renderer; }, cache, handles, A, setTime, valueAt, get soil() { return soil; } };
+  window.neveGlobe = { state, camera, valueAt, applyPreset, PRESETS, telemetry, invalidate, frame, net, get source() { return source; }, get view() { return view; }, get playRate() { return playRate; }, get buffer() { return buffer; }, bufferState, get renderer() { return renderer; }, cache, handles, A, setTime, valueAt, get soil() { return soil; } };
   requestAnimationFrame(loop);
   // a page that is not on screen gets few animation frames or none: keep loading and
   // the clock going at a low rate

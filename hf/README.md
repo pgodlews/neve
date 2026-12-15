@@ -16,6 +16,12 @@ viewer: false
 
 # Névé ERA5
 
+[![Total column water vapour over the Atlantic and North America on a globe, drawn from this dataset](https://huggingface.co/datasets/pgodlews/neve-era5/resolve/main/assets/hero.jpg)](https://pgodlews.github.io/neve/globe/?source=era5&var=tcwv&date=2024-10-09&hour=12&sun=lighting&shade=0.15&opacity=0.95&orbit=0&lines=0.45#13/-68/2.6)
+
+*Total column water vapour on 9 October 2024, 12:00 UTC, with Hurricane Milton in the Gulf of
+Mexico off Florida (compact profile), drawn from this repository by the
+[Névé globe viewer](https://pgodlews.github.io/neve/globe/). Click the image to open the same view.*
+
 **Hourly global surface weather from ERA5, 1979 to the present, on the full 0.25° grid,
 compressed with a guaranteed error bound at every point and hour.** 18 surface variables,
 three precision profiles (compact, standard, fine), from about 0.25 TB to 2.5 TB for the
@@ -47,8 +53,10 @@ further from ERA5 than it says.
   a 10.5M-parameter global 1° forecaster trained in about 80 minutes on one Colab A100 from
   two years of the compact profile; at 72 hours it beats persistence on all 10 of its
   variables and climatology on 9. Ready-to-run notebooks are listed under "Training".
-- **See it first:** the [map](https://pgodlews.github.io/neve/map/) shows any published day,
-  decoded in your browser straight from this repository.
+- **See it first:** the [globe viewer](https://pgodlews.github.io/neve/globe/) replays any published day hour by
+  hour on a 3-D globe, with the Sun, the Moon and eclipse shadows (needs WebGPU: current
+  Chrome, Edge or Safari), and the [map](https://pgodlews.github.io/neve/map/) shows any
+  published day on OpenStreetMap. Both decode in your browser straight from this repository.
 - **Dataset DOI:** [10.57967/hf/12409](https://doi.org/10.57967/hf/12409) (version 1).
   **Software DOI:** [10.5281/zenodo.25108407](https://doi.org/10.5281/zenodo.25108407).
 

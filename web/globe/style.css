@@ -53,6 +53,7 @@ input[type=checkbox] { accent-color: var(--acc); width: 16px; height: 16px; marg
 .cards button.on { background: var(--acc-bg); border-color: var(--acc); color: var(--text); }
 .cards button.on .t { color: var(--acc-text); }
 .cards button.on .s { color: var(--soft); }
+.cards.few button:nth-child(n+7) { display: none; }
 .chips { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 .chips button { height: 40px; background: var(--raise); border-color: var(--line); border-radius: 8px; padding: 0 4px; }
 .chips button.on { background: var(--acc); border-color: var(--acc); color: var(--acc-ink); font-weight: 600; }
@@ -169,3 +170,58 @@ details#telemetry summary { cursor: pointer; font-weight: 600; }
 .soil-head label { display: flex; align-items: center; gap: 6px; }
 .soil-head select, .soil-head button { height: 26px; }
 #soil-canvas { width: 100%; display: block; margin-top: 4px; }
+
+/* the panel folded away: a button that brings it back, and messages that would
+   otherwise be hidden with it */
+#menu {
+  position: absolute; top: 16px; left: 16px; z-index: 2; height: 36px; max-width: 60%; padding: 0 12px 0 10px;
+  display: flex; align-items: center; gap: 8px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; color: var(--text);
+}
+#menu svg { flex: none; }
+#menu span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+body:not(.folded) #menu, body.folded #panel { display: none; }
+#toast {
+  position: absolute; top: 60px; left: 16px; max-width: 320px; box-sizing: border-box; z-index: 2; padding: 8px 10px;
+  background: #5a1f1c; color: #ffd9d4; border-radius: 6px;
+}
+#toast.note { background: #3a2f17; color: var(--acc-text); border: 1px solid #6b5626; }
+body:not(.folded) #toast { display: none; }
+#fold { flex: none; font-size: 20px; }
+.touch, #speed-cycle { display: none; }
+@media (pointer: coarse) { .mouse { display: none; } .touch { display: inline; } }
+
+/* phones, upright or on their side: the panel starts folded and opens over the globe */
+@media (max-width: 700px), (max-height: 500px) {
+  body { touch-action: manipulation; -webkit-text-size-adjust: 100%; }
+  #panel { top: 8px; left: 8px; width: 340px; max-width: calc(100% - 16px); max-height: calc(100% - 16px); z-index: 4; touch-action: pan-y; overscroll-behavior: contain; background: #12161e; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.6); }
+  #menu { top: 8px; left: 8px; max-width: 52%; }
+  #toast { top: 52px; left: 8px; right: 8px; max-width: none; }
+  #chip { top: 8px; right: 8px; height: 36px; box-sizing: border-box; padding: 0 10px; line-height: 34px; max-width: 44%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* 16 px keeps iOS from zooming the page when a field takes focus */
+  select, input[type=number], input[type=date] { font-size: 16px; }
+  .ghost { width: 36px; height: 36px; }
+  #legend { cursor: pointer; padding: 8px 10px; gap: 3px; }
+  #legend:not(.open) #legend-bound, #legend:not(.open) #legend-upscale { display: none; }
+  #legend-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #legend.open #legend-title { white-space: normal; }
+}
+@media (max-width: 700px) {
+  #panel { right: 8px; width: auto; }
+  #bar {
+    left: 8px; right: 8px; bottom: 8px; height: auto; padding: 10px 12px; display: grid; gap: 8px 10px;
+    grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "play when speed" "scrub scrub scrub";
+  }
+  #play { grid-area: play; width: 44px; height: 44px; }
+  .when { grid-area: when; min-width: 0; }
+  .scrub { grid-area: scrub; }
+  #time { height: 24px; }
+  #time::-webkit-slider-thumb { width: 24px; height: 24px; margin-top: -8px; }
+  #speed-seg { display: none; }
+  #speed-cycle { display: block; grid-area: speed; height: 36px; padding: 0 10px; white-space: nowrap; }
+  #legend { left: 8px; right: 8px; width: auto; bottom: 138px; }
+  /* the read-out and the soil profile dock under the menu button instead of floating */
+  #popup { left: 8px !important; right: 8px; top: 52px !important; transform: none; max-width: none; }
+  #soil { left: 8px; right: 8px; top: 52px; width: auto; max-width: none; }
+  .soil-head { flex-wrap: wrap; }
+  body:has(#soil:not([hidden])) #popup { display: none; }
+}

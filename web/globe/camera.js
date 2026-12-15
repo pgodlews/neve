@@ -49,7 +49,8 @@ export class Camera {
     });
     const up = (e) => {
       pts.delete(e.pointerId); pinch = 0;
-      if (e.type === "pointerup" && moved < 4) this.onClick?.(e);
+      // a finger is less steady than a mouse: allow it more travel and still call it a tap
+      if (e.type === "pointerup" && pts.size === 0 && moved < (e.pointerType === "touch" ? 12 : 4)) this.onClick?.(e);
     };
     c.addEventListener("pointerup", up);
     c.addEventListener("pointercancel", up);

@@ -12,18 +12,26 @@
 <div id="sun-label" class="label" hidden>Sun</div>
 <div id="fatal" hidden></div>
 
+<button id="menu" aria-label="Show the menu" title="Show the menu">
+  <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="M2 4h12M2 8h12M2 12h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+  <span id="menu-label">Menu</span>
+</button>
+<div id="toast" hidden></div>
+
 <div id="panel">
   <div class="head">
     <h1>Névé globe</h1>
     <div class="seg" id="mode" role="group" aria-label="How many options to show">
       <button data-mode="simple">Simple</button><button data-mode="all">All options</button>
     </div>
+    <button id="fold" class="ghost" aria-label="Hide the menu" title="Hide the menu">&times;</button>
   </div>
   <div id="error" hidden></div>
 
   <div id="simple">
     <div class="cap">Start with a story</div>
     <div id="presets" class="cards"></div>
+    <button id="more-stories" class="rowlink"><span>More stories</span><span aria-hidden="true">&#8964;</span></button>
     <div class="cap">Or pick what to see</div>
     <div id="chips" class="chips"></div>
     <button id="all-vars" class="rowlink"><span>All variables</span><span aria-hidden="true">&rsaquo;</span></button>
@@ -32,7 +40,7 @@
       <div id="now-title" class="strong"></div>
       <div id="now-detail" class="dim small"></div>
     </div>
-    <div class="dim small grow-top">Click the globe to read the value at a point. Drag to turn, scroll to zoom.</div>
+    <div class="dim small grow-top"><span class="mouse">Click the globe to read the value at a point. Drag to turn, scroll to zoom.</span><span class="touch">Tap the globe to read the value at a point. Drag to turn, pinch to zoom.</span></div>
   </div>
 
   <div id="all" hidden>
@@ -146,7 +154,7 @@
       <th>t&nbsp;s</th><th>kind</th><th>file</th><th>range</th><th>bytes</th><th>st</th><th>ms</th><th>via</th><th>dec&nbsp;ms</th>
     </tr></thead><tbody></tbody></table></div>
   </details>
-        <div class="dim small">Drag to turn, wheel to zoom, click for the value at a grid point<span id="soil-hint"></span>. <span id="credit"></span></div>
+        <div class="dim small"><span class="mouse">Drag to turn, wheel to zoom, click for the value at a grid point</span><span class="touch">Drag to turn, pinch to zoom, tap for the value at a grid point</span><span id="soil-hint"></span>. <span id="credit"></span></div>
       </div>
     </details>
   </div>
@@ -179,6 +187,7 @@
   <div class="seg" id="speed-seg" role="group" aria-label="Playback speed">
     <button data-speed="0.5" title="Half an hour of data a second">Slow</button><button data-speed="2" title="2 hours of data a second">Normal</button><button data-speed="8" title="8 hours of data a second">Fast</button><button data-speed="24" title="A day of data a second">A day a second</button>
   </div>
+  <button id="speed-cycle" title="Playback speed: tap for the next one"></button>
 </div>
 
 <div id="popup" hidden></div>

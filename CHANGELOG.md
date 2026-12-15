@@ -11,6 +11,8 @@ Decoded values of published data never change within a major version; see
   positions, differences between hours, days or any two dates, a soil profile under a
   point, optional display upscaling, and playback that buffers ahead. GitHub Pages now
   opens on it; the map stays at `/map/`.
+  Fifteen one-click stories (hurricanes, heat and cold waves, the 1987 storm, eclipses,
+  El Niño), each looked up in the data, and a phone layout: the panel folds into a button.
 - `neve-wasm`: bindings for NVPK cloud packs (`nvpk_chunk_digest`, `nvpk_decode_chunk`,
   `nvpk_decode_base`, `nvpk_decode_full`); `build.sh` takes an output directory.
 
