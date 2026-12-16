@@ -1063,7 +1063,7 @@ wheels = [
 
 [[package]]
 name = "neve"
-version = "0.6.0"
+version = "0.6.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "dask" },
@@ -1078,9 +1078,9 @@ dependencies = [
     { name = "xarray", version = "2026.9.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "xarray", version = "2026.12.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/0b/2e/5c53120f0789a2fae2d16208eb2b21cbd55c9f0f1734044fc3548e3171a3/neve-0.6.0.tar.gz", hash = "sha256:d186977283400ccbb6a9627869e541eb098ae3c09456936327980ba7e5aa4736", size = 341612, upload-time = "2026-12-15T08:59:07.868Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/be/4a/f0fda6775210f482b73439beb303180ca6b27677c95d3cf690f9cf347129/neve-0.6.1.tar.gz", hash = "sha256:83f079c1fa3d1975bebb46e608e580dbd8efc9b604a4a8b40e8c00d7f2328283", size = 359427, upload-time = "2026-12-16T18:09:57.836Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/23/bf/ea6168171ba4f2bd6522ccabf2d69375a8cf14b6e2d5ed5d68ad21d9b38c/neve-0.6.0-py3-none-any.whl", hash = "sha256:143b6c13500934f843833c8dc0a3d83ed0ad34238a16cee9003e38a1c5c4c9fc", size = 273202, upload-time = "2026-12-15T08:59:06.726Z" },
+    { url = "https://files.pythonhosted.org/packages/2f/93/b9a4f084423d3cae41314ef4e16c1184a52f77de5285454b6591b98ed12b/neve-0.6.1-py3-none-any.whl", hash = "sha256:651b0931da01d00f8d0d37d01ee3c525ac96d6c41e9cd030a1d9630c3da7e7f0", size = 275848, upload-time = "2026-12-16T18:09:56.437Z" },
 ]
 
 [package.optional-dependencies]
@@ -1093,14 +1093,14 @@ mcp = [
 
 [[package]]
 name = "neve-era5-plugin"
-version = "0.6.0"
+version = "0.6.1"
 source = { virtual = "." }
 dependencies = [
     { name = "neve", extra = ["mcp"] },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "neve", extras = ["mcp"], specifier = "==0.6.0" }]
+requires-dist = [{ name = "neve", extras = ["mcp"], specifier = "==0.6.1" }]
 
 [[package]]
 name = "neve-rs"
