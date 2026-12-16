@@ -3,7 +3,11 @@
 Decoded values of published data never change within a major version; see
 [DESIGN.md](DESIGN.md#dataset-versioning-adopted-2026-12-11).
 
-## Unreleased
+## neve 0.6.1, neve-mcp 0.6.1 (2026-12-16)
+
+A writer fix for exact-zero cloud packs (last entry). No format change, and published data
+are unchanged. `neve-rs` stays at 0.4.0; `neve-mcp` 0.6.1 follows `neve` 0.6.1 with its tools
+unchanged.
 
 - **Globe viewer** (`web/globe/`, <https://pgodlews.github.io/neve/globe/>): ERA5-Land and
   ERA5 replayed hour by hour on a WebGPU globe, read with range requests straight from
