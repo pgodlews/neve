@@ -15,6 +15,18 @@ Decoded values of published data never change within a major version; see
   El Niño), each looked up in the data, and a phone layout: the panel folds into a button.
 - `neve-wasm`: bindings for NVPK cloud packs (`nvpk_chunk_digest`, `nvpk_decode_chunk`,
   `nvpk_decode_base`, `nvpk_decode_full`); `build.sh` takes an output directory.
+- **Exact-zero packs keep chunk totals** (`neve.write_pack(exact_zero=True,
+  mass_correct=True)`, `neve.wetdry.compress_v2`, `compress_progressive_v2`): the per-chunk
+  value `c` can only add, and wet values that decode non-zero lean upward, so a chunk whose
+  values sit just above the bound decoded with a surplus (one day of ERA5-Land runoff:
+  +0.31 % in the global total, single chunks up to +23 %, every value within its bound). The
+  writer now checks each chunk's total after `c` and encodes a chunk that is off again with
+  half the bound, at most twice (`mass_retries`, `mass_rtol`, `mass_noise`): that day comes
+  to +0.003 % for 8 % more bytes. No format change: a blob states its own bound, and the
+  Python, Rust and WebAssembly readers of 0.6.0 / 0.4.0 read the new packs as they are.
+  `mass_retries=0` writes the bytes of before. Published files are not re-encoded by this
+  change; `EWD1` (ERA5 rain) is unchanged. [CLOUD_PACK.md](CLOUD_PACK.md) section 7.
+  `neve.wetdry.stored_bound(blob)` returns the bound a stored blob states.
 
 ## neve 0.6.0, neve-rs 0.4.0, neve-mcp 0.6.0 (2026-12-15)
 

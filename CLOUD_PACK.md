@@ -173,7 +173,8 @@ any other `mode`.
 - **`mode = "abs"`:** Uniform absolute bound. Keys: `eb` (the bound), `lo`, `hi`
   (physical limits, `null` when infinite), `rules` (`[]`), `has_ebmap` (`false`),
   `ebmap_ndim` (`0`), and optionally `exact_zero` (section 7). The decoded chunk is
-  the result.
+  the result. In an `exact_zero` pack a chunk may be coded with a bound smaller than
+  `eb`, stated in its own blob (section 7).
 - **`mode = "adaptive"`:** Base `eb` tightened by value-interval `rules`
   (`[[lo, hi, eb], ...]`, at most 255) and/or a 2-D `(Y, X)` or 3-D `(T, Y, X)`
   `ebmap` (stored per chunk inside the blob; per-chunk maps constant along axis 0
@@ -368,8 +369,80 @@ missing values are exactly the NaNs of the source; a source value `<= dry_below`
 decodes to exactly `0.0` (`0 <= dry_below <= eb`, and no source value is below
 `-eb`); every decoded value is `>= 0` and within `eb` of the source. With
 `mass_correct`, `c` is chosen so that the sum over the chunk stays close to the
-source's; otherwise `c = 0`. float64 input is encoded and checked as float64, so
+source's, and the chunk is coded with a smaller bound where that is not enough (next
+subsection); otherwise `c = 0`. float64 input is encoded and checked as float64, so
 the bound holds against the values that were passed in.
+
+### Keeping the chunk total (`mass_correct`)
+
+This is what the writer in this repository does (`neve.wetdry.compress_v2`,
+`compress_progressive_v2`). None of it is needed to read a pack.
+
+**The value `c`.** Let `W` be the wet points of the chunk (not missing, source value
+`> dry_below`) and `S` those of them whose inner value decoded to `0`. With
+`deficit = sum(source over W) - sum(inner values over W)` in float64,
+
+```text
+c = max(deficit / |S|, smallest source value in S), at most eb, as a float32
+    that keeps every point of S within eb
+```
+
+and `c = 0` when `S` is empty. So `c` gives back what the points of `S` lost, exactly
+when `deficit / |S|` lies between those two limits.
+
+**Why that is not enough.** `c` can only add. A wet value that decodes non-zero leans
+upward (`hier2` sets a prediction below the bound to `0`, and the residual then rounds
+up: a value of `1.2 eb` tends to decode as `2 eb`). In a chunk whose values sit
+steadily just above the bound, few or none decode to `0`, and the chunk decodes with a
+surplus that nothing removes. Every value is within `eb`; only the sum is off. Measured
+on one day of ERA5-Land runoff (2023-05-01, `eb = 1e-5 m`, 96 x 96 x 24 chunks): the
+global total +0.31 %, and single chunks up to +23 %.
+
+**The retry.** After `c` is applied the writer compares the totals over `W` in float64:
+
+```text
+error     = sum(decoded over W) - sum(source over W)
+tolerance = max(mass_rtol * sum(source over W), mass_noise * eb * sqrt(|W|))
+```
+
+If `|error| > tolerance` it encodes the chunk again with the bound `eb / 2`, computes
+`c` and the error again, and repeats with `eb / 4`, ..., at most `mass_retries` times.
+It keeps the attempt with the smallest `|error|` (the larger bound on a tie), which is
+not always the last one. A bound is not halved below `dry_below`. Defaults:
+`mass_retries = 2`, `mass_rtol = 1e-4`, `mass_noise = 0.5`; all three are arguments of
+`neve.write_pack` and of the two functions above, and `mass_retries = 0` turns the
+retry off. The second term of the tolerance is for chunks with a small total (a few wet
+points, or many points near the bound): there `mass_rtol` of the total is far below
+what the bound can deliver, and `eb * sqrt(|W|)` is the scale of a sum of `|W|` errors
+of either sign, where a surplus grows with `|W|`.
+
+**In the file.** Nothing new. The inner blob states the bound it was coded with, as
+every blob does: `eb` in the `E5C1` header ([FORMAT.md](FORMAT.md) section 3) or in the
+`NVB1` header (section 6), where it also holds for the `NVD1` blob of the same chunk.
+For a chunk that was encoded again that value is at most `bound.eb / 2`, or
+`bound.eb / 4`, ...; `dry_below` in the wrapper and `bound` in the pack header are
+unchanged. `bound.eb` is therefore the bound that holds for every chunk of the pack,
+and a chunk may be within a smaller one. A decoder uses the bound of the blob it is
+decoding and never `bound.eb`, so readers written before the retry existed read these
+packs as they are (checked for `neve.cloudpack`, the Rust `neve_decode` and the
+WebAssembly build). The header does not record the three settings, and a pack in which
+no chunk was off is byte for byte the pack written with `mass_retries = 0`.
+
+**In a progressive pack** the base and the detail blob of a chunk are always coded
+with the same bound. The retry is judged on the full-resolution total only; the
+preview, a sample of one point in `s^3`, is coded with the smaller bound too, and its
+own total comes closer to the source's as a by-product.
+
+**What is not promised.** An exact total. Halving the bound halves the largest
+possible error of each value, and the tolerance and the number of halvings limit the
+work. On the day above the default settings bring the global total of runoff from
++0.31 % to +0.003 % and the worst chunk (among chunks holding at least 0.01 % of the
+total) from +23 % to 0.8 %, for 8 % more bytes; 61 of 448 chunks were encoded again.
+A source that is itself rounded to the bound is the costly case: for precipitation
+stored in steps of `1e-5 m` and coded with `eb = 1e-5 m`, 411 of 451 chunks were
+encoded again, +0.65 % became -0.008 %, and the pack grew by 27 %. Packs written before
+the retry existed (all ERA5-Land files published up to 2026-12-16) have the totals
+`c` alone gives.
 
 ### In a progressive pack
 
@@ -386,7 +459,8 @@ Either both are wrapped or neither; a reader refuses a mixed pair.
 
 `c` is computed separately for the lattice and for the full chunk, so at a lattice
 point that decodes to `c` the preview and the full-resolution value can differ; both
-are within `eb` of the source.
+are within `eb` of the source (within the chunk's own smaller bound, where it was
+encoded again to keep its total).
 
 ---
 

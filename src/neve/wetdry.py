@@ -203,12 +203,79 @@ def _verify_ewd2(x: np.ndarray, y: np.ndarray, nan_mask: np.ndarray, eb: float) 
             raise RuntimeError("wetdry v2: a decoded value is more than eb from the source")
 
 
+# Defaults of the total-preserving retry of the EWD2 writers (compress_v2 and
+# compress_progressive_v2, with mass_correct).
+MASS_RETRIES = 2      # at most this many halvings of the bound, per chunk
+MASS_RTOL = 1e-4      # accepted error of a chunk's total, relative to the source's total
+MASS_NOISE = 0.5      # and absolute, in units of eb * sqrt(number of wet points)
+
+
+def _total_tolerance(x: np.ndarray, wet: np.ndarray, eb: float, rtol: float, noise: float) -> tuple[float, float]:
+    """The float64 total of the source over its wet points, and the error of the decoded
+    total that is accepted without a retry: `rtol` of that total or, where that is
+    larger, `noise * eb * sqrt(n_wet)`. The second term is for chunks with a small
+    total (a few wet points, or many points near the bound), where `rtol` of the total
+    is far below what the bound can deliver: n_wet errors of either sign within eb sum
+    to about eb * sqrt(n_wet / 3), while a surplus from values that all decode high
+    grows with n_wet, so the term passes the first and still catches the second."""
+    xw = x[wet].astype(np.float64)
+    total = float(xw.sum())
+    return total, max(float(rtol) * abs(total), float(noise) * float(eb) * float(np.sqrt(xw.size)))
+
+
+def _total_score(y: np.ndarray, wet: np.ndarray, total: float, tol: float) -> float:
+    """|decoded total - source total| over the wet points, in float64, divided by the
+    accepted error: at most 1 when the total is kept. `y` is the delivered array (c
+    applied): dry points are exactly 0 in it and add nothing."""
+    err = abs(float(y[wet].astype(np.float64).sum()) - total)
+    if tol > 0.0:
+        return err / tol
+    return 0.0 if err == 0.0 else float("inf")
+
+
+def _retry_for_total(encode_at, eb: float, dry_below: float, retries: int, score):
+    """`encode_at(bound)` encodes the chunk and returns its result; `score(result)` is
+    the error of its total over the accepted error. The first result is the one at
+    `eb`. While the score is above 1, encode again with half the previous bound, at
+    most `retries` times, and return the result with the lowest score (the earliest,
+    so the largest bound, on a tie). A halved bound is never below `dry_below`: a dry
+    source value decodes to 0 and must stay within the bound the blob states."""
+    best = encode_at(eb)
+    if retries <= 0:
+        return best
+    best_score = score(best)
+    bound = float(eb)
+    for _ in range(int(retries)):
+        if best_score <= 1.0:
+            break
+        bound /= 2.0
+        if not (bound > 0.0 and bound >= dry_below):
+            break
+        res = encode_at(bound)
+        sc = score(res)
+        if sc < best_score:
+            best, best_score = res, sc
+    return best
+
+
+def _check_retry_args(mass_retries, mass_rtol, mass_noise) -> int:
+    retries = int(mass_retries)
+    if retries < 0 or retries > 16:
+        raise ValueError(f"wetdry v2: mass_retries must be within 0..16, got {mass_retries}")
+    if not (np.isfinite(mass_rtol) and mass_rtol >= 0 and np.isfinite(mass_noise) and mass_noise >= 0):
+        raise ValueError("wetdry v2: mass_rtol and mass_noise must be finite and not negative")
+    return retries
+
+
 def compress_v2(
     x,
     eb: float,
     *,
     dry_below: float = 0.0,
     mass_correct: bool = True,
+    mass_retries: int = MASS_RETRIES,
+    mass_rtol: float = MASS_RTOL,
+    mass_noise: float = MASS_NOISE,
     encode_fn=None,
     mask_coder: str = "ctx",
     return_decoded: bool = False,
@@ -219,6 +286,16 @@ def compress_v2(
     non-negativity everywhere, and optional per-chunk mass conservation (`mass_correct=True`).
     Uses context-coded wet/dry masks (`mask_coder="ctx"`) by default, cutting sparse
     flux packs (e.g. `tp`) by ~27-40% and halving progressive preview size.
+
+    With `mass_correct`, the total is also checked after `c` is applied: `c` can only
+    add, and wet values that decode non-zero lean upward, so a chunk whose values sit
+    just above the bound decodes with a surplus that `c` cannot remove. When the
+    decoded total (float64, wet points) is further from the source's than
+    `max(mass_rtol * total, mass_noise * eb * sqrt(n_wet))`, the chunk is encoded again
+    with half the bound, at most `mass_retries` times, and the attempt closest to the
+    source's total is kept. The blob states the bound it was coded with, so a reader
+    needs nothing new; `mass_retries=0` gives the bytes written before this check
+    existed.
 
     float64 input is encoded and verified as float64 (by the Python encoder: the Rust
     one takes float32), so `eb` holds against the values passed in; other dtypes are
@@ -232,17 +309,31 @@ def compress_v2(
     dry_below = float(dry_below)
     if not 0.0 <= dry_below <= float(eb):
         raise ValueError("wetdry v2: dry_below must be within [0, eb]")
+    retries = _check_retry_args(mass_retries, mass_rtol, mass_noise) if mass_correct else 0
     wet = valid & (x.astype(np.float64) > dry_below)
     xm = np.where(wet, x, np.nan).astype(x.dtype, copy=False)
-    if encode_fn is None:
-        blob, y_inner = safe.compress(xm, eb, "hier2", 0.0, np.inf, return_decoded=True, mask_coder=mask_coder)
-    else:
-        blob, y_inner = encode_fn(xm, eb, method="hier2", lo=0.0, hi=np.inf, return_decoded=True, mask_coder=mask_coder)
-    c = _compute_correction(x, y_inner, wet, float(eb), mass_correct)
     nan_mode, nan_bytes = _encode_nan_mask(nan_mask, "zstd")
-    out = _EWD2_HEAD.pack(MAGIC_V2, float(c), dry_below, nan_mode, len(nan_bytes)) + nan_bytes + blob
-    y = _apply_ewd2_post(y_inner, float(c), nan_mode, nan_bytes)
-    _verify_ewd2(x, y, nan_mask, float(eb))
+
+    def encode_at(bound: float):
+        if encode_fn is None:
+            blob, y_inner = safe.compress(xm, bound, "hier2", 0.0, np.inf, return_decoded=True, mask_coder=mask_coder)
+        else:
+            blob, y_inner = encode_fn(xm, bound, method="hier2", lo=0.0, hi=np.inf, return_decoded=True, mask_coder=mask_coder)
+        c = _compute_correction(x, y_inner, wet, bound, mass_correct)
+        out = _EWD2_HEAD.pack(MAGIC_V2, float(c), dry_below, nan_mode, len(nan_bytes)) + nan_bytes + blob
+        y = _apply_ewd2_post(y_inner, float(c), nan_mode, nan_bytes)
+        _verify_ewd2(x, y, nan_mask, bound)
+        return out, y
+
+    score = None
+    if retries and wet.any():
+        total, tol = _total_tolerance(x, wet, float(eb), mass_rtol, mass_noise)
+
+        def score(res):
+            return _total_score(res[1], wet, total, tol)
+    else:
+        retries = 0              # no wet point: there is no total to keep
+    out, y = _retry_for_total(encode_at, float(eb), dry_below, retries, score)
     return (out, y) if return_decoded else out
 
 
@@ -253,12 +344,22 @@ def compress_progressive_v2(
     coarse_stride: int = 4,
     dry_below: float = 0.0,
     mass_correct: bool = True,
+    mass_retries: int = MASS_RETRIES,
+    mass_rtol: float = MASS_RTOL,
+    mass_noise: float = MASS_NOISE,
     encode_prog_fn=None,
     mask_coder: str = "ctx",
     return_decoded: bool = False,
 ):
     """NaN-aware exact-zero / wet-dry progressive compression (`EWD2` around `NVB1` + `NVD1`).
-    float64 input is handled as in `compress_v2`: `eb` holds against the values passed in."""
+    float64 input is handled as in `compress_v2`: `eb` holds against the values passed in.
+
+    The total-preserving retry of `compress_v2` applies to the chunk as a whole: base
+    and detail are always coded with the same bound (the `NVB1` header states it for
+    both). It is judged on the full-resolution total alone. The preview is a sample of
+    one point in `coarse_stride**3`, not a sum; it is coded with the tighter bound too,
+    and its own total moves closer to the source's as a by-product (judging on both
+    totals was tried on real runoff and left the full-resolution total further off)."""
     x = _source(x)
     nan_mask = np.isnan(x)
     valid = ~nan_mask
@@ -267,33 +368,45 @@ def compress_progressive_v2(
     dry_below = float(dry_below)
     if not 0.0 <= dry_below <= float(eb):
         raise ValueError("wetdry v2: dry_below must be within [0, eb]")
+    retries = _check_retry_args(mass_retries, mass_rtol, mass_noise) if mass_correct else 0
     wet = valid & (x.astype(np.float64) > dry_below)
     xm = np.where(wet, x, np.nan).astype(x.dtype, copy=False)
-    if encode_prog_fn is None:
-        base_b, det_b, yc_inner, yf_inner = _prog.compress_progressive(
-            xm, eb, coarse_stride=coarse_stride, lo=0.0, hi=np.inf, return_decoded=True, mask_coder=mask_coder
-        )
-    else:
-        base_b, det_b, yc_inner, yf_inner = encode_prog_fn(
-            xm, eb, coarse_stride=coarse_stride, lo=0.0, hi=np.inf, return_decoded=True, mask_coder=mask_coder
-        )
     s = coarse_stride
     x_c = x[::s, ::s, ::s]
     nan_c = nan_mask[::s, ::s, ::s]
     wet_c = wet[::s, ::s, ::s]
-    c_base = _compute_correction(x_c, yc_inner, wet_c, float(eb), mass_correct)
-    c_full = _compute_correction(x, yf_inner, wet, float(eb), mass_correct)
     nm_c, nb_c = _encode_nan_mask(nan_c, "zstd")
     nm_f, nb_f = _encode_nan_mask(nan_mask, "zstd")
-    out_base = _EWD2_HEAD.pack(MAGIC_V2, float(c_base), dry_below, nm_c, len(nb_c)) + nb_c + base_b
-    out_det = _EWD2_HEAD.pack(MAGIC_V2, float(c_full), dry_below, nm_f, len(nb_f)) + nb_f + det_b
-    y_c = _apply_ewd2_post(yc_inner, float(c_base), nm_c, nb_c)
-    y_f = _apply_ewd2_post(yf_inner, float(c_full), nm_f, nb_f)
-    _verify_ewd2(x_c, y_c, nan_c, float(eb))
-    _verify_ewd2(x, y_f, nan_mask, float(eb))
-    if return_decoded:
+
+    def encode_at(bound: float):
+        if encode_prog_fn is None:
+            base_b, det_b, yc_inner, yf_inner = _prog.compress_progressive(
+                xm, bound, coarse_stride=coarse_stride, lo=0.0, hi=np.inf, return_decoded=True, mask_coder=mask_coder
+            )
+        else:
+            base_b, det_b, yc_inner, yf_inner = encode_prog_fn(
+                xm, bound, coarse_stride=coarse_stride, lo=0.0, hi=np.inf, return_decoded=True, mask_coder=mask_coder
+            )
+        c_base = _compute_correction(x_c, yc_inner, wet_c, bound, mass_correct)
+        c_full = _compute_correction(x, yf_inner, wet, bound, mass_correct)
+        out_base = _EWD2_HEAD.pack(MAGIC_V2, float(c_base), dry_below, nm_c, len(nb_c)) + nb_c + base_b
+        out_det = _EWD2_HEAD.pack(MAGIC_V2, float(c_full), dry_below, nm_f, len(nb_f)) + nb_f + det_b
+        y_c = _apply_ewd2_post(yc_inner, float(c_base), nm_c, nb_c)
+        y_f = _apply_ewd2_post(yf_inner, float(c_full), nm_f, nb_f)
+        _verify_ewd2(x_c, y_c, nan_c, bound)
+        _verify_ewd2(x, y_f, nan_mask, bound)
         return out_base, out_det, y_c, y_f
-    return out_base, out_det
+
+    score = None
+    if retries and wet.any():
+        total, tol = _total_tolerance(x, wet, float(eb), mass_rtol, mass_noise)
+
+        def score(res):
+            return _total_score(res[3], wet, total, tol)
+    else:
+        retries = 0              # no wet point: there is no total to keep
+    res = _retry_for_total(encode_at, float(eb), dry_below, retries, score)
+    return res if return_decoded else res[:2]
 
 
 def decompress_v2(blob: bytes) -> np.ndarray:
@@ -330,6 +443,22 @@ def decode_any(blob):
     if blob[:4] == MAGIC_V2:
         return decompress_v2(blob)
     return safe.decompress(blob)
+
+
+def stored_bound(blob) -> float:
+    """The bound a stored blob states for itself: the `eb` in the header of an `E5C1`
+    or `NVB1` blob, also inside an `EWD1` or `EWD2` wrapper. In an exact-zero pack this
+    is below the pack's `bound.eb` for a chunk that was encoded again to keep its total
+    (`compress_v2`). An `NVD1` detail blob states none: its base blob's applies."""
+    if blob[:4] == MAGIC:
+        blob = blob[12:]
+    elif blob[:4] == MAGIC_V2:
+        blob = _parse_ewd2(blob)[4]
+    if blob[:4] == _prog.BASE_MAGIC:
+        return float(_prog.unpack_base(blob)[0]["eb"])
+    if blob[:4] == _prog.DETAIL_MAGIC:
+        raise ValueError("an NVD1 detail blob states no bound: read it from its base blob")
+    return float(safe.peek(blob)["eb"])
 
 
 def peek_any(blob):

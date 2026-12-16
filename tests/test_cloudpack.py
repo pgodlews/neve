@@ -928,3 +928,174 @@ def test_preamble_limit_is_checked_before_reading(tmp_path):
     bad.write_bytes(_reseal(raw, hl=cloudpack.MAX_HEAD_INDEX - 1, il=1))
     with pytest.raises(ValueError, match="truncated"):
         neve.open_pack(bad, backend="numba")
+
+
+# ---------------------------------------------------------------- exact_zero: the total-preserving retry
+
+# sha256 of the packs the writer before the retry existed (commit 0e2842f) wrote for
+# test_wetdry.surplus_field(): standard, then progressive=4
+SURPLUS_PACK_SHA = {
+    None: "54b538fcc388a32ff524611c876f037fe321b8e9377ba4fc001dccafb743efc2",
+    4: "db6ae933b92aada5f40481e99a2637fc9993d683880369073702c30527945de8",
+}
+
+
+def _stored_bounds(path):
+    """{chunk: the bound its stored blob states} for the non-empty chunks of a pack
+    (the base blob's in a progressive pack: it holds for the detail blob too)."""
+    from neve import wetdry
+    raw = open(path, "rb").read()
+    off_f, len_f = ("offset", "length")
+    with neve.open_pack(path) as pk:
+        if pk.progressive_stride is not None:
+            off_f, len_f = "base_offset", "base_length"
+        out = {}
+        for coord in np.ndindex(*pk.grid):
+            e = pk.index[coord]
+            if int(e[len_f]):
+                o = pk.data0 + int(e[off_f])
+                out[coord] = wetdry.stored_bound(raw[o:o + int(e[len_f])])
+    return out
+
+
+def _check_exact_zero(arr, out, eb, dry_below):
+    """The guarantees of CLOUD_PACK.md section 7, against the source."""
+    valid = ~np.isnan(arr)
+    assert out.dtype == np.float32
+    assert np.array_equal(np.isnan(out), ~valid), "missing exactly as the source"
+    assert np.all(out[valid & (arr <= dry_below)] == 0.0), "dry decodes to exactly 0"
+    assert np.all(out[valid] >= 0.0)
+    assert np.max(np.abs(out[valid].astype(np.float64) - arr[valid])) <= eb
+
+
+@pytest.mark.parametrize("progressive", [None, 4])
+def test_exact_zero_retry_keeps_totals_and_readers_need_nothing_new(tmp_path, progressive):
+    """A field whose total the per-chunk value c cannot keep (test_wetdry.surplus_field)
+    was 18 % high with every value within the bound. The writer now encodes the
+    chunks that are off again with a tighter bound. The header and the layout are what
+    they were, so `verify()`, the Python decoder and the Rust reader take the pack as
+    it is; with the retry off the file is byte for byte the one written before."""
+    import hashlib
+    from test_wetdry import SURPLUS_EB, surplus_field, total_error
+    arr, eb, dry_below = surplus_field(), SURPLUS_EB, 1e-8
+    kw = dict(eb=eb, exact_zero=True, dry_below=dry_below, chunks=(24, 48, 48), progressive=progressive)
+    paths, sizes = {}, {}
+    for name, extra in (("before", dict(mass_retries=0)), ("after", {})):
+        raws = []
+        for encoder in ("numba", "rust"):
+            p = tmp_path / f"{name}-{encoder}.nvpk"
+            sizes[name] = neve.write_pack(p, arr, encoder=encoder, **kw, **extra)["total_bytes"]
+            raws.append(p.read_bytes())
+        assert raws[0] == raws[1], "the two encoders agree on every attempt"
+        paths[name] = p
+    assert hashlib.sha256(paths["before"].read_bytes()).hexdigest() == SURPLUS_PACK_SHA[progressive]
+
+    decoded, headers = {}, {}
+    for name, p in paths.items():
+        outs = []
+        for backend in ("rust", "numba"):
+            with neve.open_pack(p, backend=backend) as pk:
+                assert pk.verify() == 6
+                headers[name] = (pk.header["codec"], pk.bound, pk.header["sparse_nan_chunks"])
+                out = pk[:]
+                _check_exact_zero(arr, out, eb, dry_below)
+                sub = pk[5:17, 40:70, 30:120]                       # across chunks coded with different bounds
+                assert np.array_equal(sub, out[5:17, 40:70, 30:120], equal_nan=True)
+                if progressive:
+                    prev = pk.read_preview()
+                    _check_exact_zero(arr[::progressive, ::progressive, ::progressive], prev, eb, dry_below)
+                    outs.append(prev)
+                outs.append(out)
+        half = len(outs) // 2
+        for a, b in zip(outs[:half], outs[half:]):
+            assert np.array_equal(a, b, equal_nan=True), "Rust and Python readers agree"
+        decoded[name] = outs[:half]
+    assert headers["before"] == headers["after"]
+    assert headers["after"][1]["eb"] == eb and headers["after"][1]["exact_zero"] == {
+        "dry_below": dry_below, "mass_correct": True}
+
+    before, after = total_error(arr, decoded["before"][-1]), total_error(arr, decoded["after"][-1])
+    assert before > 0.15, before
+    assert abs(after) < 0.01, after
+    if progressive:
+        coarse = arr[::progressive, ::progressive, ::progressive]
+        assert total_error(coarse, decoded["before"][0]) > 0.15
+        assert abs(total_error(coarse, decoded["after"][0])) < 0.02
+    # per chunk: the worst total, among chunks that hold something
+    def worst(out):
+        errs = []
+        for iy in range(2):
+            for ix in range(3):
+                a = arr[:, 48 * iy:48 * iy + 48, 48 * ix:48 * ix + 48]
+                if np.nansum(a) > 0:
+                    errs.append(abs(total_error(a, out[:, 48 * iy:48 * iy + 48, 48 * ix:48 * ix + 48])))
+        return max(errs)
+    assert worst(decoded["before"][-1]) > 0.5 and worst(decoded["after"][-1]) < 0.03
+
+    # which chunks were encoded again, read from the blobs themselves
+    b0, b1 = _stored_bounds(paths["before"]), _stored_bounds(paths["after"])
+    assert sorted(b0) == sorted(b1) and len(b0) == 5                # one chunk is all sea: no blob
+    assert all(v == pytest.approx(eb, rel=1e-3) for v in b0.values())
+    tighter = sorted(c for c, v in b1.items() if v < 0.9 * eb)
+    # the three chunks that hold seepage, and one with showers that was 0.13 % high
+    assert tighter == [(0, 0, 1), (0, 0, 2), (0, 1, 0), (0, 1, 1)]
+    assert all(b1[c] >= 0.24 * eb for c in tighter)                 # at most two halvings
+    assert all(b1[c] == pytest.approx(eb, rel=1e-3) for c in b1 if c not in tighter)
+    assert sizes["before"] < sizes["after"] < 1.35 * sizes["before"]
+
+    # the options reach the writer: one halving, and a tolerance loose enough for none
+    p1 = tmp_path / "one.nvpk"
+    neve.write_pack(p1, arr, mass_retries=1, **kw)
+    assert min(_stored_bounds(p1).values()) == pytest.approx(eb / 2, rel=1e-3)
+    neve.write_pack(p1, arr, mass_rtol=0.7, **kw)                   # the worst chunk is 61 % high
+    assert p1.read_bytes() == paths["before"].read_bytes()
+    with pytest.raises(ValueError, match="mass_retries"):
+        neve.write_pack(p1, arr, mass_retries=-1, **kw)
+    # without mass_correct nothing is encoded again
+    neve.write_pack(p1, arr, mass_correct=False, **kw)
+    assert all(v == pytest.approx(eb, rel=1e-3) for v in _stored_bounds(p1).values())
+
+
+def test_exact_zero_retry_chunks_decode_in_the_webassembly_reader(tmp_path):
+    """The WebAssembly decoder committed under web/globe/wasm (built before the retry
+    existed) decodes a chunk that was encoded again, standard and progressive, to the
+    values the Python decoder gives."""
+    import pathlib, shutil, subprocess
+    from neve import wetdry
+    from test_wetdry import SURPLUS_EB, seepage_chunk
+    node = shutil.which("node")
+    wasm = pathlib.Path(__file__).parents[1] / "web" / "globe" / "wasm"
+    if node is None or not (wasm / "neve_wasm_bg.wasm").exists():
+        pytest.skip("needs node and web/globe/wasm")
+    x, eb = seepage_chunk(), SURPLUS_EB
+    b, y = wetdry.compress_v2(x, eb, return_decoded=True)
+    bb, db, yc, yf = wetdry.compress_progressive_v2(x, eb, coarse_stride=4, return_decoded=True)
+    assert wetdry.stored_bound(b) < 0.6 * eb and wetdry.stored_bound(bb) < 0.6 * eb
+    for name, data in (("std.blob", b), ("base.blob", bb), ("detail.blob", db),
+                       ("std.f32", y.astype("<f4").tobytes()), ("base.f32", yc.astype("<f4").tobytes()),
+                       ("full.f32", yf.astype("<f4").tobytes())):
+        (tmp_path / name).write_bytes(data)
+    script = tmp_path / "decode.mjs"
+    script.write_text("""
+import { readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+import { join } from "node:path";
+const [wasmDir, dir] = process.argv.slice(2);
+const wasm = await import(pathToFileURL(join(wasmDir, "neve_wasm.js")).href);
+wasm.initSync({ module: readFileSync(join(wasmDir, "neve_wasm_bg.wasm")) });
+const rd = (n) => new Uint8Array(readFileSync(join(dir, n)));
+const same = (f32, n) => {
+  const want = rd(n), got = new Uint8Array(f32.buffer, f32.byteOffset, f32.byteLength);
+  return want.length === got.length && want.every((v, i) => v === got[i]);
+};
+const shape = new Uint32Array([24, 48, 48]);
+const res = [
+  same(wasm.nvpk_decode_chunk(rd("std.blob"), shape, true), "std.f32"),
+  same(wasm.nvpk_decode_base(rd("base.blob"), shape, 4, true), "base.f32"),
+  same(wasm.nvpk_decode_full(rd("base.blob"), rd("detail.blob"), shape, true), "full.f32"),
+];
+console.log(res.join(","));
+process.exit(res.every(Boolean) ? 0 : 1);
+""")
+    r = subprocess.run([node, str(script), str(wasm), str(tmp_path)], capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0 and r.stdout.strip() == "true,true,true", (r.stdout, r.stderr)

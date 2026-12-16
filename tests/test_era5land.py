@@ -276,3 +276,37 @@ def test_physics_helpers():
     mask[5, 19] = True
     assert era5land.nearest_valid_land(mask, 5, 0, max_radius=3) == (5, 19)
     assert era5land.nearest_valid_land(mask, 0, 0, max_radius=2) is None
+
+
+def test_runoff_total_is_kept_by_the_retry(tmp_path):
+    """`ro` is written with mass_correct: a day of slow seepage just above the bound was
+    18 % high in total (every value within the bound); the writer now encodes the chunks
+    that are off again with a tighter bound. `mass_retries=0` writes the file of before."""
+    from test_wetdry import SURPLUS_EB, surplus_field, total_error
+    ro = surplus_field()
+    assert era5land.VARIABLES["ro"]["eb"]["standard"] == SURPLUS_EB
+    errs, raws = {}, {}
+    for name, kw in (("before", dict(mass_retries=0)), ("after", {})):
+        p = tmp_path / f"ro-{name}.nvpk"
+        era5land.pack_era5land(p, ro, "ro", profile="standard", chunks=(24, 48, 48), threads=2, **kw)
+        raws[name] = p.read_bytes()
+        with neve.open_pack(p, backend="numba") as pk_py, neve.open_pack(p, backend="rust") as pk_rs:
+            assert pk_py.bound["exact_zero"] == {"dry_below": era5land.DRY_BELOW_M, "mass_correct": True}
+            assert pk_py.verify() == 6
+            y = pk_py[:]
+            assert np.array_equal(y, pk_rs[:], equal_nan=True)
+            assert np.array_equal(pk_py.read_preview(), pk_rs.read_preview(), equal_nan=True)
+        valid = ~np.isnan(ro)
+        assert np.array_equal(np.isnan(y), ~valid)
+        assert np.all(y[valid & (ro == 0)] == 0.0) and np.all(y[valid] >= 0.0)
+        assert np.max(np.abs(y[valid].astype(np.float64) - ro[valid])) <= SURPLUS_EB
+        errs[name] = total_error(ro, y)
+    assert errs["before"] > 0.15 and abs(errs["after"]) < 0.01, errs
+    assert len(raws["before"]) < len(raws["after"]) < 1.35 * len(raws["before"])
+    # a variable without mass_correct is not touched by the option
+    p = tmp_path / "ssrd.nvpk"
+    spec = era5land.VARIABLES["ssrd"]
+    assert spec.get("exact_zero") and not spec.get("mass_correct")
+    a = era5land.pack_era5land(p, ro * 1e9, "ssrd", chunks=(24, 48, 48), convert_energy_to_wm2=False)["total_bytes"]
+    b = era5land.pack_era5land(p, ro * 1e9, "ssrd", chunks=(24, 48, 48), convert_energy_to_wm2=False, mass_retries=0)["total_bytes"]
+    assert a == b

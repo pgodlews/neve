@@ -775,8 +775,14 @@ def pack_era5land(
     convert_energy_to_wm2: bool = True,
     threads: int = 4,
     attrs: dict[str, Any] | None = None,
+    mass_retries: int | None = None,
 ) -> dict[str, Any]:
-    """Pack an ERA5-Land `(T, Y, X)` array into a sparse, progressive `NVPK` pack."""
+    """Pack an ERA5-Land `(T, Y, X)` array into a sparse, progressive `NVPK` pack.
+
+    `mass_retries` is `write_pack`'s (its default when None): for the variables written
+    with `mass_correct`, a chunk whose decoded total is off is encoded again with half
+    the bound, at most that many times. `0` gives the bytes of files written before the
+    check existed."""
     if profile not in PROFILES:
         raise ValueError(f"profile must be one of {PROFILES}, got {profile!r}")
     short, spec = resolve_var(var)
@@ -838,6 +844,7 @@ def pack_era5land(
         exact_zero=use_exact_zero,
         dry_below=dry_below,
         mass_correct=mass_correct,
+        **({} if mass_retries is None else {"mass_retries": int(mass_retries)}),
         rules=rules,
         lo=float(spec["lo"]),
         hi=float(spec["hi"]),

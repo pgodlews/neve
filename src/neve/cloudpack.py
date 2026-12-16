@@ -204,7 +204,7 @@ def _encode_chunk_blob(
     ebmap: np.ndarray | None,
     encode_fn,
     rel_params: tuple[float, bool, float] | None,
-    exact_zero_params: tuple[float, bool] | None = None,
+    exact_zero_params: tuple[float, bool, dict[str, Any]] | None = None,
 ) -> bytes:
     if rel_params is not None:
         rtol, signed, offset = rel_params
@@ -217,9 +217,9 @@ def _encode_chunk_blob(
         _relative.verify_relative(sub, restored, rtol)
         return blob
     if exact_zero_params is not None:
-        dry_below, mass_correct = exact_zero_params
+        dry_below, mass_correct, retry = exact_zero_params
         return _wetdry.compress_v2(
-            sub, eb, dry_below=dry_below, mass_correct=mass_correct, encode_fn=encode_fn,
+            sub, eb, dry_below=dry_below, mass_correct=mass_correct, encode_fn=encode_fn, **retry,
         )
     return encode_fn(sub, eb, method="hier2", lo=lo, hi=hi, rules=rules, ebmap=ebmap)
 
@@ -235,7 +235,7 @@ def _encode_progressive_chunk(
     stride: int,
     encode_prog_fn,
     rel_params: tuple[float, bool, float] | None,
-    exact_zero_params: tuple[float, bool] | None = None,
+    exact_zero_params: tuple[float, bool, dict[str, Any]] | None = None,
 ) -> tuple[bytes, bytes]:
     if rel_params is not None:
         rtol, signed, offset = rel_params
@@ -248,10 +248,10 @@ def _encode_progressive_chunk(
         _relative.verify_relative(sub, _relative.decode_log(dec_f, signed, offset), rtol)
         return base_b, det_b
     if exact_zero_params is not None:
-        dry_below, mass_correct = exact_zero_params
+        dry_below, mass_correct, retry = exact_zero_params
         return _wetdry.compress_progressive_v2(
             sub, eb, coarse_stride=stride, dry_below=dry_below, mass_correct=mass_correct,
-            encode_prog_fn=encode_prog_fn,
+            encode_prog_fn=encode_prog_fn, **retry,
         )
     return encode_prog_fn(sub, eb, coarse_stride=stride, lo=lo, hi=hi, rules=rules, ebmap=ebmap)
 
@@ -270,6 +270,9 @@ def write_pack(
     exact_zero: bool = False,
     dry_below: float = 0.0,
     mass_correct: bool = True,
+    mass_retries: int = _wetdry.MASS_RETRIES,
+    mass_rtol: float = _wetdry.MASS_RTOL,
+    mass_noise: float = _wetdry.MASS_NOISE,
     rules=(),
     ebmap=None,
     lo: float = -np.inf,
@@ -287,6 +290,12 @@ def write_pack(
     Pass `progressive=4` (or `2`/`8`) to emit a two-band progressive pack
     (contiguous coarse base band + contiguous detail band) enabling 1-GET
     coarse previews and zero-redownload zoom refinement.
+
+    With `exact_zero` and `mass_correct`, a chunk whose decoded total is further from
+    the source's than `max(mass_rtol * total, mass_noise * eb * sqrt(n_wet))` is
+    encoded again with half the bound, at most `mass_retries` times
+    (`neve.wetdry.compress_v2`). Such a chunk is within a tighter bound than the pack
+    states; readers need nothing new. `mass_retries=0` turns this off.
     """
     if np.ma.isMaskedArray(x):
         raise TypeError("fill masked values with NaN before writing a pack")
@@ -347,7 +356,11 @@ def write_pack(
                 # the header but never applied to the values
                 raise ValueError("exact_zero cannot be combined with hi")
             lo = 0.0
-            exact_zero_params = (float(dry_below), bool(mass_correct))
+            _wetdry._check_retry_args(mass_retries, mass_rtol, mass_noise)
+            exact_zero_params = (
+                float(dry_below), bool(mass_correct),
+                dict(mass_retries=int(mass_retries), mass_rtol=float(mass_rtol), mass_noise=float(mass_noise)),
+            )
         else:
             exact_zero_params = None
         adaptive = bool(rules_list) or ebmap_arr is not None

@@ -177,3 +177,186 @@ def test_ewd2_float32_bytes_unchanged():
     bb, db = wetdry.compress_progressive_v2(x, 1e-4, coarse_stride=4, dry_below=1e-8)
     assert hashlib.sha256(bb).hexdigest() == EWD2_BASE_SHA
     assert hashlib.sha256(db).hexdigest() == EWD2_DETAIL_SHA
+
+
+# ---------------------------------------------------------------- EWD2: the total-preserving retry
+
+def surplus_field(seed=7, shape=(24, 96, 144), eb=1e-5):
+    """A mostly dry field with a sea mask whose total the per-chunk value c cannot keep:
+    a broad area of slow seepage just above the bound (1 to 2 eb, steady from hour to
+    hour, differing from cell to cell), ordinary showers elsewhere and a few heavy
+    cells. float32, NaN = sea. With chunks of (24, 48, 48): one chunk is all sea, three
+    hold seepage, two hold showers.
+
+    Why its total drifts: a wet value that decodes non-zero leans upward (hier2 snaps a
+    prediction below the bound to 0 and the residual then rounds up, so 1.2 eb tends to
+    decode as 2 eb), and c, which is only for wet values that decoded to 0, can add but
+    never remove."""
+    rng = np.random.default_rng(seed)
+    t, ny, nx = shape
+    yy, xx = np.mgrid[0:ny, 0:nx]
+    x = np.zeros(shape, np.float32)
+    showers = rng.gamma(0.3, 2e-4, shape).astype(np.float32)
+    showers[rng.random(shape) < 0.85] = 0
+    x[:, :, 100:] = showers[:, :, 100:]
+    seep = (yy > 20) & (yy < 80) & (xx > 30) & (xx < 96)
+    pattern = 1.15 + 0.9 * (0.5 + 0.5 * np.sin(yy / 7.0) * np.cos(xx / 11.0)) ** 2
+    scatter = rng.lognormal(0.0, 0.12, (ny, nx))
+    for h in range(t):
+        f = pattern * scatter * np.exp(-h / 60.0) * rng.lognormal(0.0, 0.02, (ny, nx))
+        x[h][seep] = (np.maximum(f, 1.02) * eb)[seep]
+    heavy = rng.integers(0, [t, ny, nx], (12, 3))
+    x[heavy[:, 0], heavy[:, 1], heavy[:, 2]] = rng.uniform(2e-4, 8e-4, 12)
+    x[:, :, :24] = np.nan                                 # sea, the same cells every hour
+    x[:, :48, :48] = np.nan                               # one (24, 48, 48) chunk is all sea
+    x[:, 85:, 60:90] = np.nan
+    return x
+
+
+def seepage_chunk():
+    """The (24, 48, 48) chunk of surplus_field() that holds only seepage and sea."""
+    return np.ascontiguousarray(surplus_field()[:, 48:, 48:96])
+
+
+def total_error(x, y):
+    """(decoded total - source total) / source total over the points that are not missing."""
+    v = ~np.isnan(x)
+    tot = x[v].astype(np.float64).sum()
+    return float(y[v].astype(np.float64).sum() - tot) / float(tot)
+
+
+SURPLUS_EB = 1e-5
+# sha256 of what the encoder before the retry existed (commit 0e2842f) wrote for
+# seepage_chunk() at eb = 1e-5: compress_v2, then compress_progressive_v2 base and detail
+SEEP_SHA = "1aebf834197555132d7b98b70e6573463ec612d88f95acdc18210ead4742dd9a"
+SEEP_BASE_SHA = "86c3ce26b8dc127056135b9a3d5c1e450aff4d04df65d77334a70715c407dff4"
+SEEP_DETAIL_SHA = "4ad024c7927248d2c2ccbdfe734f9b3751ab3d00e2d52ed08a3167f9c73d1cc1"
+
+
+def _sha(b):
+    import hashlib
+    return hashlib.sha256(b).hexdigest()
+
+
+def test_ewd2_retry_restores_the_total_of_a_surplus_chunk():
+    """Every value was within the bound before, and the chunk's total 17 % high: nothing
+    decodes to 0 here, so c has nowhere to act, and it could not take anything away if
+    it had. Encoding the chunk again with a tighter bound brings the total back."""
+    x, eb = seepage_chunk(), SURPLUS_EB
+    b0, y0 = wetdry.compress_v2(x, eb, mass_retries=0, return_decoded=True)
+    b1, y1 = wetdry.compress_v2(x, eb, mass_retries=1, return_decoded=True)
+    b2, y2 = wetdry.compress_v2(x, eb, return_decoded=True)
+    assert wetdry.MASS_RETRIES == 2
+    for b, y in ((b0, y0), (b1, y1), (b2, y2)):
+        assert np.array_equal(wetdry.decompress_v2(b), y, equal_nan=True)
+        _check_ewd2(x, y, eb)
+    e0, e1, e2 = total_error(x, y0), total_error(x, y1), total_error(x, y2)
+    assert e0 > 0.15, e0
+    assert abs(e1) < 0.05 and abs(e2) < 0.01 and abs(e2) < abs(e1), (e1, e2)
+    # the blob says which bound it was coded with; nothing else in it is new
+    assert wetdry.stored_bound(b0) == pytest.approx(eb, rel=1e-3)
+    assert wetdry.stored_bound(b1) == pytest.approx(eb / 2, rel=1e-3)
+    assert wetdry.stored_bound(b2) == pytest.approx(eb / 4, rel=1e-3)
+    _check_ewd2(x, y2, eb / 4)                                  # and the values keep that bound
+    assert wetdry.peek_any(b2)["wetdry"] == wetdry.peek_any(b0)["wetdry"] | {"c": wetdry.peek_any(b2)["wetdry"]["c"]}
+    assert len(b0) < len(b1) < len(b2)
+    # the retry stops at the first attempt that is good enough
+    loose = wetdry.compress_v2(x, eb, mass_rtol=0.05, mass_retries=8)
+    assert loose == b1
+
+
+@pytest.mark.parametrize("stride", [4, 2])
+def test_ewd2_retry_progressive_preview_and_full(stride):
+    """Base and detail are coded with the same tighter bound; the guarantees hold for the
+    preview lattice and for the full chunk, and both totals come back."""
+    x, eb = seepage_chunk(), SURPLUS_EB
+    xc = x[::stride, ::stride, ::stride]
+    bb0, db0, yc0, yf0 = wetdry.compress_progressive_v2(x, eb, coarse_stride=stride, mass_retries=0, return_decoded=True)
+    bb, db, yc, yf = wetdry.compress_progressive_v2(x, eb, coarse_stride=stride, return_decoded=True)
+    assert np.array_equal(wetdry.decode_progressive_base(bb), yc, equal_nan=True)
+    assert np.array_equal(wetdry.decode_progressive_full(bb, db), yf, equal_nan=True)
+    for yc_, yf_ in ((yc0, yf0), (yc, yf)):
+        _check_ewd2(x, yf_, eb)
+        _check_ewd2(xc, yc_, eb)
+    assert wetdry.stored_bound(bb0) == pytest.approx(eb, rel=1e-3)
+    assert wetdry.stored_bound(bb) == pytest.approx(eb / 4, rel=1e-3)
+    _check_ewd2(x, yf, eb / 4)
+    _check_ewd2(xc, yc, eb / 4)
+    with pytest.raises(ValueError, match="NVD1"):
+        wetdry.stored_bound(db)
+    assert total_error(x, yf0) > 0.15 and total_error(xc, yc0) > 0.15
+    assert abs(total_error(x, yf)) < 0.01
+    assert abs(total_error(xc, yc)) < 0.02                       # a by-product: it is not judged
+    # the full-resolution values are those of the standard blob coded with the same bound
+    assert np.array_equal(yf, wetdry.compress_v2(x, eb, return_decoded=True)[1], equal_nan=True)
+
+
+def test_ewd2_retry_disabled_writes_the_bytes_of_before():
+    x, eb = seepage_chunk(), SURPLUS_EB
+    assert _sha(wetdry.compress_v2(x, eb, mass_retries=0)) == SEEP_SHA
+    bb, db = wetdry.compress_progressive_v2(x, eb, coarse_stride=4, mass_retries=0)
+    assert (_sha(bb), _sha(db)) == (SEEP_BASE_SHA, SEEP_DETAIL_SHA)
+    # without mass_correct there is no total to keep: the retry never runs
+    plain = wetdry.compress_v2(x, eb, mass_correct=False)
+    assert plain == wetdry.compress_v2(x, eb, mass_correct=False, mass_retries=0)
+    assert wetdry.stored_bound(plain) == pytest.approx(eb, rel=1e-3)
+    assert wetdry.compress_progressive_v2(x, eb, mass_correct=False) == \
+        wetdry.compress_progressive_v2(x, eb, mass_correct=False, mass_retries=0)
+
+
+def test_ewd2_retry_leaves_ordinary_and_near_empty_chunks_alone():
+    """c already restores the total where some wet values decode to 0 and the rest lie
+    well above the bound (ordinary rain): the default changes nothing there. A chunk
+    with a handful of wet points is judged against eb * sqrt(n_wet), not against a
+    fraction of its tiny total, and is not encoded again either."""
+    x = coastal_rain()
+    assert wetdry.compress_v2(x, 1e-4, dry_below=1e-8) == wetdry.compress_v2(x, 1e-4, dry_below=1e-8, mass_retries=0)
+    assert wetdry.compress_progressive_v2(x, 1e-4, dry_below=1e-8) == \
+        wetdry.compress_progressive_v2(x, 1e-4, dry_below=1e-8, mass_retries=0)
+    eb = SURPLUS_EB
+    few = np.zeros((24, 48, 48), np.float32)
+    few[:, :8] = np.nan
+    few[3, 20, 5:9] = np.float32(eb) * np.array([1.1, 1.2, 1.15, 1.3], np.float32)
+    few[9, 30, 30] = np.float32(4.4 * eb)
+    few[15, 40, 12] = np.float32(1.05 * eb)                # six wet points: total 9 % high, by 1 eb
+    b, y = wetdry.compress_v2(few, eb, return_decoded=True)
+    _check_ewd2(few, y, eb)
+    assert total_error(few, y) > 0.05
+    assert b == wetdry.compress_v2(few, eb, mass_retries=0)
+    # asked to hold the relative error alone, the same chunk is encoded again
+    strict, ys = wetdry.compress_v2(few, eb, mass_noise=0.0, return_decoded=True)
+    assert wetdry.stored_bound(strict) < 0.6 * eb and abs(total_error(few, ys)) < abs(total_error(few, y))
+    _check_ewd2(few, ys, eb)
+    # all dry, all missing: nothing to judge
+    for empty in (np.zeros((4, 8, 8), np.float32), np.full((4, 8, 8), np.nan, np.float32)):
+        assert wetdry.compress_v2(empty, eb) == wetdry.compress_v2(empty, eb, mass_retries=0)
+
+
+def test_ewd2_retry_limits_and_refusals():
+    x, eb = seepage_chunk(), SURPLUS_EB
+    # a halved bound is never below dry_below (a dry value decodes to 0, within the bound
+    # the blob states): with dry_below above eb / 2 the chunk stays as it was
+    db = 0.6 * eb
+    b, y = wetdry.compress_v2(x, eb, dry_below=db, return_decoded=True)
+    assert b == wetdry.compress_v2(x, eb, dry_below=db, mass_retries=0)
+    _check_ewd2(x, y, eb, db)
+    b, y = wetdry.compress_v2(x, eb, dry_below=0.3 * eb, mass_retries=4, return_decoded=True)
+    assert wetdry.stored_bound(b) == pytest.approx(eb / 2, rel=1e-3)
+    _check_ewd2(x, y, eb / 2, 0.3 * eb)
+    for bad in (dict(mass_retries=-1), dict(mass_retries=17), dict(mass_rtol=-1e-4), dict(mass_rtol=np.nan),
+                dict(mass_noise=-1.0), dict(mass_noise=np.inf)):
+        with pytest.raises(ValueError, match="mass_"):
+            wetdry.compress_v2(x, eb, **bad)
+        with pytest.raises(ValueError, match="mass_"):
+            wetdry.compress_progressive_v2(x, eb, **bad)
+
+
+def test_ewd2_retry_float64_source():
+    """The bound of a chunk that was encoded again holds against float64 values as given."""
+    x32, eb = seepage_chunk(), SURPLUS_EB
+    x = x32.astype(np.float64) * (1.0 + 1e-9)
+    b, y = wetdry.compress_v2(x, eb, return_decoded=True)
+    assert wetdry.stored_bound(b) < 0.6 * eb
+    _check_ewd2(x, y, wetdry.stored_bound(b) * (1 + 1e-3))
+    assert total_error(x, wetdry.compress_v2(x, eb, mass_retries=0, return_decoded=True)[1]) > 0.15
+    assert abs(total_error(x, y)) < 0.01
