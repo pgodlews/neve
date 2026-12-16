@@ -3,6 +3,12 @@
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25108407.svg)](https://doi.org/10.5281/zenodo.25108407)
 [![Dataset DOI](https://img.shields.io/badge/dataset%20DOI-10.57967%2Fhf%2F12409-blue)](https://doi.org/10.57967/hf/12409)
 
+[![Total column water vapour over the Atlantic and North America on a globe, drawn from the Névé ERA5 dataset. Across the bottom: "A névé is snow that has been compressed but has not yet turned to ice: smaller, still recognisably snow, not the original. That is what these data are: not lossless, but never further from their source than they say."](https://raw.githubusercontent.com/pgodlews/neve/main/docs/hero.jpg)](https://pgodlews.github.io/neve/globe/?source=era5&var=tcwv&date=2024-10-09&hour=12&sun=lighting&shade=0.15&opacity=0.95&orbit=0&lines=0.45#13/-68/2.6)
+
+*Total column water vapour on 9 October 2024, 12:00 UTC, with Hurricane Milton off Florida,
+drawn from the dataset by the [Névé globe viewer](https://pgodlews.github.io/neve/globe/).
+Click the image to open the same view.*
+
 Névé is a library for error-bounded compression of scientific grids and a
 dataset of ERA5 weather fields. Its main algorithm, **hier2**, predicts values
 from surrounding points at multiple scales and from changes between planes.
