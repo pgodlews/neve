@@ -1,0 +1,587 @@
+{
+  "eval_ground_truth": "fine 2025-01..2026-08 (1,212 unseen 48h rollouts)",
+  "train_span": "1979-01..2024-12 (46 years, 134,416 frames)",
+  "download_sizes_6tiles": {
+    "fine": {
+      "global_2024_gb": 54.34,
+      "box_6tiles_per_yr_gb": 1.286,
+      "box_6tiles_46yrs_gb": 59.2
+    },
+    "standard": {
+      "global_2024_gb": 21.41,
+      "box_6tiles_per_yr_gb": 0.507,
+      "box_6tiles_46yrs_gb": 23.3
+    },
+    "compact": {
+      "global_2024_gb": 5.09,
+      "box_6tiles_per_yr_gb": 0.12,
+      "box_6tiles_46yrs_gb": 5.5
+    }
+  },
+  "profiles": {
+    "fine": {
+      "best_step1_3h_mse": 0.04228,
+      "best_stage2_24h_mse": 0.20648,
+      "leeds_metrics": {
+        "2m_temperature": {
+          "unit": "K",
+          "rmse_3h": 0.5368,
+          "rmse_6h": 0.7883,
+          "rmse_12h": 1.0326,
+          "rmse_24h": 1.243,
+          "rmse_48h": 2.0717,
+          "pers_24h": 2.8208
+        },
+        "mean_sea_level_pressure": {
+          "unit": "hPa",
+          "rmse_3h": 0.4454,
+          "rmse_6h": 0.7296,
+          "rmse_12h": 1.2891,
+          "rmse_24h": 2.6781,
+          "rmse_48h": 6.2645,
+          "pers_24h": 7.301
+        },
+        "10m_u_component_of_wind": {
+          "unit": "m/s",
+          "rmse_3h": 0.5237,
+          "rmse_6h": 0.7015,
+          "rmse_12h": 0.8849,
+          "rmse_24h": 1.2746,
+          "rmse_48h": 2.4709,
+          "pers_24h": 3.2222
+        },
+        "10m_v_component_of_wind": {
+          "unit": "m/s",
+          "rmse_3h": 0.4912,
+          "rmse_6h": 0.6418,
+          "rmse_12h": 0.779,
+          "rmse_24h": 1.1712,
+          "rmse_48h": 2.0848,
+          "pers_24h": 3.0117
+        },
+        "instantaneous_10m_wind_gust": {
+          "unit": "m/s",
+          "rmse_3h": 0.8166,
+          "rmse_6h": 0.9594,
+          "rmse_12h": 1.1872,
+          "rmse_24h": 1.9278,
+          "rmse_48h": 3.2629,
+          "pers_24h": 4.1952
+        },
+        "total_column_water_vapour": {
+          "unit": "kg/m2",
+          "rmse_3h": 0.6242,
+          "rmse_6h": 0.9578,
+          "rmse_12h": 1.5706,
+          "rmse_24h": 2.6646,
+          "rmse_48h": 4.3775,
+          "pers_24h": 6.2966
+        },
+        "total_cloud_cover": {
+          "unit": "0-1",
+          "rmse_3h": 0.1566,
+          "rmse_6h": 0.1951,
+          "rmse_12h": 0.2188,
+          "rmse_24h": 0.2569,
+          "rmse_48h": 0.315,
+          "pers_24h": 0.4519
+        },
+        "total_precipitation": {
+          "unit": "mm/h",
+          "rmse_3h": 0.1803,
+          "rmse_6h": 0.1359,
+          "rmse_12h": 0.2334,
+          "rmse_24h": 0.269,
+          "rmse_48h": 0.3037,
+          "pers_24h": 0.4215
+        },
+        "surface_solar_radiation_downwards": {
+          "unit": "W/m2",
+          "rmse_3h": 19.3891,
+          "rmse_6h": 32.4484,
+          "rmse_12h": 51.4506,
+          "rmse_24h": 63.261,
+          "rmse_48h": 79.6295,
+          "pers_24h": 107.3396
+        }
+      },
+      "interior_metrics": {
+        "2m_temperature": {
+          "unit": "K",
+          "rmse_3h": 0.4741,
+          "rmse_12h": 0.8369,
+          "rmse_24h": 1.028,
+          "rmse_48h": 1.621,
+          "pers_24h": 2.0379
+        },
+        "mean_sea_level_pressure": {
+          "unit": "hPa",
+          "rmse_3h": 0.4917,
+          "rmse_12h": 1.5461,
+          "rmse_24h": 3.7702,
+          "rmse_48h": 7.9226,
+          "pers_24h": 8.4977
+        },
+        "10m_u_component_of_wind": {
+          "unit": "m/s",
+          "rmse_3h": 0.6416,
+          "rmse_12h": 1.4097,
+          "rmse_24h": 2.6901,
+          "rmse_48h": 4.5628,
+          "pers_24h": 5.9479
+        },
+        "10m_v_component_of_wind": {
+          "unit": "m/s",
+          "rmse_3h": 0.6286,
+          "rmse_12h": 1.4267,
+          "rmse_24h": 2.7268,
+          "rmse_48h": 4.6741,
+          "pers_24h": 6.1907
+        },
+        "instantaneous_10m_wind_gust": {
+          "unit": "m/s",
+          "rmse_3h": 0.9251,
+          "rmse_12h": 1.59,
+          "rmse_24h": 2.8411,
+          "rmse_48h": 4.4062,
+          "pers_24h": 5.6431
+        },
+        "total_column_water_vapour": {
+          "unit": "kg/m2",
+          "rmse_3h": 0.6173,
+          "rmse_12h": 1.6617,
+          "rmse_24h": 2.9387,
+          "rmse_48h": 4.6213,
+          "pers_24h": 6.4125
+        },
+        "total_cloud_cover": {
+          "unit": "0-1",
+          "rmse_3h": 0.1434,
+          "rmse_12h": 0.2112,
+          "rmse_24h": 0.2517,
+          "rmse_48h": 0.298,
+          "pers_24h": 0.4057
+        },
+        "total_precipitation": {
+          "unit": "mm/h",
+          "rmse_3h": 0.1513,
+          "rmse_12h": 0.2335,
+          "rmse_24h": 0.3031,
+          "rmse_48h": 0.3466,
+          "pers_24h": 0.4845
+        },
+        "surface_solar_radiation_downwards": {
+          "unit": "W/m2",
+          "rmse_3h": 22.6734,
+          "rmse_12h": 49.3669,
+          "rmse_24h": 68.3629,
+          "rmse_48h": 90.0472,
+          "pers_24h": 123.4351
+        }
+      },
+      "leeds_rain_occurrence": {
+        "3h": {
+          "roc_auc": 0.9613,
+          "accuracy": 0.8837,
+          "pers_accuracy": 0.8358
+        },
+        "6h": {
+          "roc_auc": 0.9534,
+          "accuracy": 0.8795,
+          "pers_accuracy": 0.7459
+        },
+        "12h": {
+          "roc_auc": 0.9209,
+          "accuracy": 0.8317,
+          "pers_accuracy": 0.67
+        },
+        "24h": {
+          "roc_auc": 0.8597,
+          "accuracy": 0.7904,
+          "pers_accuracy": 0.6139
+        },
+        "48h": {
+          "roc_auc": 0.7375,
+          "accuracy": 0.6667,
+          "pers_accuracy": 0.5759
+        }
+      }
+    },
+    "standard": {
+      "best_step1_3h_mse": 0.04065,
+      "best_stage2_24h_mse": 0.19173,
+      "leeds_metrics": {
+        "2m_temperature": {
+          "unit": "K",
+          "rmse_3h": 0.5093,
+          "rmse_6h": 0.694,
+          "rmse_12h": 0.9506,
+          "rmse_24h": 1.1395,
+          "rmse_48h": 1.9289,
+          "pers_24h": 2.8208
+        },
+        "mean_sea_level_pressure": {
+          "unit": "hPa",
+          "rmse_3h": 0.4208,
+          "rmse_6h": 0.638,
+          "rmse_12h": 1.0548,
+          "rmse_24h": 2.3334,
+          "rmse_48h": 6.1452,
+          "pers_24h": 7.301
+        },
+        "10m_u_component_of_wind": {
+          "unit": "m/s",
+          "rmse_3h": 0.4903,
+          "rmse_6h": 0.6192,
+          "rmse_12h": 0.8,
+          "rmse_24h": 1.1894,
+          "rmse_48h": 2.3806,
+          "pers_24h": 3.2222
+        },
+        "10m_v_component_of_wind": {
+          "unit": "m/s",
+          "rmse_3h": 0.4467,
+          "rmse_6h": 0.573,
+          "rmse_12h": 0.7173,
+          "rmse_24h": 1.0901,
+          "rmse_48h": 2.0941,
+          "pers_24h": 3.0117
+        },
+        "instantaneous_10m_wind_gust": {
+          "unit": "m/s",
+          "rmse_3h": 0.7655,
+          "rmse_6h": 0.8864,
+          "rmse_12h": 1.0959,
+          "rmse_24h": 1.7792,
+          "rmse_48h": 3.204,
+          "pers_24h": 4.1952
+        },
+        "total_column_water_vapour": {
+          "unit": "kg/m2",
+          "rmse_3h": 0.6038,
+          "rmse_6h": 0.8606,
+          "rmse_12h": 1.4657,
+          "rmse_24h": 2.4364,
+          "rmse_48h": 4.253,
+          "pers_24h": 6.2966
+        },
+        "total_cloud_cover": {
+          "unit": "0-1",
+          "rmse_3h": 0.1544,
+          "rmse_6h": 0.1903,
+          "rmse_12h": 0.211,
+          "rmse_24h": 0.2487,
+          "rmse_48h": 0.3145,
+          "pers_24h": 0.4519
+        },
+        "total_precipitation": {
+          "unit": "mm/h",
+          "rmse_3h": 0.1894,
+          "rmse_6h": 0.1236,
+          "rmse_12h": 0.2264,
+          "rmse_24h": 0.2627,
+          "rmse_48h": 0.3017,
+          "pers_24h": 0.4215
+        },
+        "surface_solar_radiation_downwards": {
+          "unit": "W/m2",
+          "rmse_3h": 18.4821,
+          "rmse_6h": 32.0317,
+          "rmse_12h": 47.1722,
+          "rmse_24h": 59.3677,
+          "rmse_48h": 81.9297,
+          "pers_24h": 107.3396
+        }
+      },
+      "interior_metrics": {
+        "2m_temperature": {
+          "unit": "K",
+          "rmse_3h": 0.4248,
+          "rmse_12h": 0.7385,
+          "rmse_24h": 0.9568,
+          "rmse_48h": 1.5525,
+          "pers_24h": 2.0379
+        },
+        "mean_sea_level_pressure": {
+          "unit": "hPa",
+          "rmse_3h": 0.454,
+          "rmse_12h": 1.3727,
+          "rmse_24h": 3.393,
+          "rmse_48h": 7.5987,
+          "pers_24h": 8.4977
+        },
+        "10m_u_component_of_wind": {
+          "unit": "m/s",
+          "rmse_3h": 0.5909,
+          "rmse_12h": 1.3026,
+          "rmse_24h": 2.5738,
+          "rmse_48h": 4.5778,
+          "pers_24h": 5.9479
+        },
+        "10m_v_component_of_wind": {
+          "unit": "m/s",
+          "rmse_3h": 0.5785,
+          "rmse_12h": 1.3244,
+          "rmse_24h": 2.6002,
+          "rmse_48h": 4.6971,
+          "pers_24h": 6.1907
+        },
+        "instantaneous_10m_wind_gust": {
+          "unit": "m/s",
+          "rmse_3h": 0.8633,
+          "rmse_12h": 1.4623,
+          "rmse_24h": 2.7066,
+          "rmse_48h": 4.3571,
+          "pers_24h": 5.6431
+        },
+        "total_column_water_vapour": {
+          "unit": "kg/m2",
+          "rmse_3h": 0.5535,
+          "rmse_12h": 1.5343,
+          "rmse_24h": 2.8002,
+          "rmse_48h": 4.6006,
+          "pers_24h": 6.4125
+        },
+        "total_cloud_cover": {
+          "unit": "0-1",
+          "rmse_3h": 0.1393,
+          "rmse_12h": 0.205,
+          "rmse_24h": 0.2457,
+          "rmse_48h": 0.2951,
+          "pers_24h": 0.4057
+        },
+        "total_precipitation": {
+          "unit": "mm/h",
+          "rmse_3h": 0.1444,
+          "rmse_12h": 0.2235,
+          "rmse_24h": 0.2955,
+          "rmse_48h": 0.3451,
+          "pers_24h": 0.4845
+        },
+        "surface_solar_radiation_downwards": {
+          "unit": "W/m2",
+          "rmse_3h": 21.4501,
+          "rmse_12h": 47.0537,
+          "rmse_24h": 66.1427,
+          "rmse_48h": 89.2966,
+          "pers_24h": 123.4351
+        }
+      },
+      "leeds_rain_occurrence": {
+        "3h": {
+          "roc_auc": 0.9241,
+          "accuracy": 0.8218,
+          "pers_accuracy": 0.8358
+        },
+        "6h": {
+          "roc_auc": 0.9121,
+          "accuracy": 0.8325,
+          "pers_accuracy": 0.7459
+        },
+        "12h": {
+          "roc_auc": 0.9081,
+          "accuracy": 0.8383,
+          "pers_accuracy": 0.67
+        },
+        "24h": {
+          "roc_auc": 0.8737,
+          "accuracy": 0.8069,
+          "pers_accuracy": 0.6139
+        },
+        "48h": {
+          "roc_auc": 0.7512,
+          "accuracy": 0.6931,
+          "pers_accuracy": 0.5759
+        }
+      }
+    },
+    "compact": {
+      "best_step1_3h_mse": 0.04192,
+      "best_stage2_24h_mse": 0.19354,
+      "leeds_metrics": {
+        "2m_temperature": {
+          "unit": "K",
+          "rmse_3h": 0.4999,
+          "rmse_6h": 0.711,
+          "rmse_12h": 0.9577,
+          "rmse_24h": 1.1705,
+          "rmse_48h": 1.9892,
+          "pers_24h": 2.8208
+        },
+        "mean_sea_level_pressure": {
+          "unit": "hPa",
+          "rmse_3h": 0.493,
+          "rmse_6h": 0.8454,
+          "rmse_12h": 1.2894,
+          "rmse_24h": 2.6356,
+          "rmse_48h": 6.3949,
+          "pers_24h": 7.301
+        },
+        "10m_u_component_of_wind": {
+          "unit": "m/s",
+          "rmse_3h": 0.4949,
+          "rmse_6h": 0.6119,
+          "rmse_12h": 0.7991,
+          "rmse_24h": 1.2122,
+          "rmse_48h": 2.3932,
+          "pers_24h": 3.2222
+        },
+        "10m_v_component_of_wind": {
+          "unit": "m/s",
+          "rmse_3h": 0.4471,
+          "rmse_6h": 0.5634,
+          "rmse_12h": 0.6854,
+          "rmse_24h": 1.0508,
+          "rmse_48h": 2.074,
+          "pers_24h": 3.0117
+        },
+        "instantaneous_10m_wind_gust": {
+          "unit": "m/s",
+          "rmse_3h": 0.8048,
+          "rmse_6h": 0.9126,
+          "rmse_12h": 1.1448,
+          "rmse_24h": 1.8419,
+          "rmse_48h": 3.2,
+          "pers_24h": 4.1952
+        },
+        "total_column_water_vapour": {
+          "unit": "kg/m2",
+          "rmse_3h": 0.6421,
+          "rmse_6h": 0.86,
+          "rmse_12h": 1.4695,
+          "rmse_24h": 2.4494,
+          "rmse_48h": 4.3458,
+          "pers_24h": 6.2966
+        },
+        "total_cloud_cover": {
+          "unit": "0-1",
+          "rmse_3h": 0.1565,
+          "rmse_6h": 0.1924,
+          "rmse_12h": 0.2165,
+          "rmse_24h": 0.2508,
+          "rmse_48h": 0.3173,
+          "pers_24h": 0.4519
+        },
+        "total_precipitation": {
+          "unit": "mm/h",
+          "rmse_3h": 0.1852,
+          "rmse_6h": 0.1231,
+          "rmse_12h": 0.2221,
+          "rmse_24h": 0.2556,
+          "rmse_48h": 0.302,
+          "pers_24h": 0.4215
+        },
+        "surface_solar_radiation_downwards": {
+          "unit": "W/m2",
+          "rmse_3h": 17.8327,
+          "rmse_6h": 31.3587,
+          "rmse_12h": 49.3585,
+          "rmse_24h": 61.0446,
+          "rmse_48h": 81.6021,
+          "pers_24h": 107.3396
+        }
+      },
+      "interior_metrics": {
+        "2m_temperature": {
+          "unit": "K",
+          "rmse_3h": 0.4333,
+          "rmse_12h": 0.745,
+          "rmse_24h": 0.9687,
+          "rmse_48h": 1.5877,
+          "pers_24h": 2.0379
+        },
+        "mean_sea_level_pressure": {
+          "unit": "hPa",
+          "rmse_3h": 0.4972,
+          "rmse_12h": 1.4609,
+          "rmse_24h": 3.5145,
+          "rmse_48h": 7.9592,
+          "pers_24h": 8.4977
+        },
+        "10m_u_component_of_wind": {
+          "unit": "m/s",
+          "rmse_3h": 0.6172,
+          "rmse_12h": 1.3282,
+          "rmse_24h": 2.5821,
+          "rmse_48h": 4.5258,
+          "pers_24h": 5.9479
+        },
+        "10m_v_component_of_wind": {
+          "unit": "m/s",
+          "rmse_3h": 0.6027,
+          "rmse_12h": 1.3369,
+          "rmse_24h": 2.5978,
+          "rmse_48h": 4.6259,
+          "pers_24h": 6.1907
+        },
+        "instantaneous_10m_wind_gust": {
+          "unit": "m/s",
+          "rmse_3h": 0.8748,
+          "rmse_12h": 1.4908,
+          "rmse_24h": 2.7165,
+          "rmse_48h": 4.3723,
+          "pers_24h": 5.6431
+        },
+        "total_column_water_vapour": {
+          "unit": "kg/m2",
+          "rmse_3h": 0.5876,
+          "rmse_12h": 1.5675,
+          "rmse_24h": 2.8198,
+          "rmse_48h": 4.591,
+          "pers_24h": 6.4125
+        },
+        "total_cloud_cover": {
+          "unit": "0-1",
+          "rmse_3h": 0.1405,
+          "rmse_12h": 0.2071,
+          "rmse_24h": 0.2465,
+          "rmse_48h": 0.2971,
+          "pers_24h": 0.4057
+        },
+        "total_precipitation": {
+          "unit": "mm/h",
+          "rmse_3h": 0.1455,
+          "rmse_12h": 0.2262,
+          "rmse_24h": 0.2972,
+          "rmse_48h": 0.3465,
+          "pers_24h": 0.4845
+        },
+        "surface_solar_radiation_downwards": {
+          "unit": "W/m2",
+          "rmse_3h": 21.5959,
+          "rmse_12h": 47.7346,
+          "rmse_24h": 66.6003,
+          "rmse_48h": 90.7317,
+          "pers_24h": 123.4351
+        }
+      },
+      "leeds_rain_occurrence": {
+        "3h": {
+          "roc_auc": 0.9227,
+          "accuracy": 0.8259,
+          "pers_accuracy": 0.8358
+        },
+        "6h": {
+          "roc_auc": 0.9097,
+          "accuracy": 0.8366,
+          "pers_accuracy": 0.7459
+        },
+        "12h": {
+          "roc_auc": 0.9085,
+          "accuracy": 0.8292,
+          "pers_accuracy": 0.67
+        },
+        "24h": {
+          "roc_auc": 0.877,
+          "accuracy": 0.8053,
+          "pers_accuracy": 0.6139
+        },
+        "48h": {
+          "roc_auc": 0.7602,
+          "accuracy": 0.7063,
+          "pers_accuracy": 0.5759
+        }
+      }
+    }
+  }
+}

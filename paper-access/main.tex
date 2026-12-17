@@ -1,0 +1,1304 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.6cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{caption}
+\usepackage{adjustbox}
+\usepackage[hidelinks]{hyperref}
+\hypersetup{pdftitle={N\'ev\'e: error-bounded ERA5 that a laptop and a home connection can use}, pdfauthor={Piotr Godlewski}}
+\captionsetup{font=small,labelfont=bf}
+\newcommand{\neve}{N\'ev\'e}
+\newcommand{\doi}[1]{\href{https://doi.org/#1}{doi:#1}}
+\newcommand{\code}[1]{\texttt{#1}}
+\input{gen/numbers}
+\makeatletter\newcommand{\tabinput}[1]{\@@input #1 }\makeatother
+\setlength{\parskip}{3pt}
+
+\title{\neve: error-bounded ERA5 that a laptop and a home connection can use}
+\author{Piotr Godlewski\\[2pt]\small Independent researcher\\\small\url{https://github.com/pgodlews/neve}}
+\date{17 December 2026\\[2pt]\small\doi{10.5281/zenodo.25320664}}
+
+\begin{document}
+\maketitle
+
+\begin{quote}\itshape\small
+A n\'ev\'e is snow that has been compressed but has not yet turned to ice: smaller, still
+recognisably snow, not the original. That is what these data are: not lossless, but never
+further from their source than they say.
+\end{quote}
+
+\begin{abstract}
+\noindent
+ERA5 is the reanalysis most weather and climate work starts from, but eighteen of its
+surface variables, hourly since 1979, are \rawTB\,TB as 32-bit floats. Using it has meant a
+data centre, a cloud account or days of downloading. We describe \neve, a public copy of
+those eighteen variables on the native 0.25$^\circ$ grid, built so that one person with a
+laptop and a home connection can ask questions of the whole record and train models on it.
+Every value is within a stated distance of ERA5. The reader picks the distance per variable
+from five tiers, or one of three profiles (2\,m temperature within 1, 0.1 or 0.01\,K) that
+hold the whole record in \compactTB, \standardTB{} or \fineTB\,TB. The data are stored as
+independently decodable pieces of one tile for one day, so a reader downloads only what a
+question touches: a week of a hurricane's track costs 2.4\,MB, ten years of hourly
+temperature at one point \readPointMB\,MB and \readPointSeconds\,s on a home line. A second dataset applies the same design to ERA5-Land at 0.1$^\circ$, where a coarse
+version of the globe arrives first and regions are refined on request: a day of the world
+at 0.4$^\circ$ is \landPreviewDayMB\,MB in one request, and a month of Central Europe at
+full resolution \landZoomMonthAfterPreviewMB\,MB more. In a
+small controlled test, a forecaster trained on the 0.1\,K copy scores the same as one
+trained on ERA5 itself.
+The tools are not specific to ERA5: a profiler measures what a bound and a layout will cost
+before anything is written, and one call writes any gridded array as a file that an
+ordinary web host can serve in pieces.
+Small files were a means here, not the goal, but the codec, a hierarchical
+interpolation predictor that blends three estimates and codes rain occurrence exactly, turned
+out to compress well. On a 1\,\% sample of ERA5 days it gives the smallest file among SZ3,
+ZFP, EBCC and the Open-Meteo format in \smallestAll\,\% of \sampleCases{} cases, and needs
+\fewerAll\,\% fewer bytes in total than the best of them chosen case by case. Against
+SPERR, the closest competitor, it is smaller on wind and temperature and larger on
+mean sea-level pressure, both on hourly ERA5 and on the ClimateBenchPress pressure and wind task, where it is
+ahead of every other baseline that keeps the bound.
+On small arrays from ocean, atmosphere, weather-model and astrophysical sources it gives the
+smallest file in \ownFrozenWins{} of \ownFrozenCases{} cases against six other codecs, and
+it loses on integer images at tight bounds and to a codec built for hyperspectral data.
+The ClimateBenchPress run also showed us where the design is
+tuned to hourly data: predicting along time saves about a quarter of the bytes at hourly
+spacing and costs \spacingWindTwelve\,\% at 12-hourly spacing. Code, data, file format and every number in
+this paper are public.
+\end{abstract}
+
+\section{Introduction}
+
+ERA5 \cite{era5} is an hourly reconstruction of the global atmosphere on a
+0.25$^\circ$ grid. One surface variable for one year is 8{,}760 fields of 721 by 1{,}440
+values: \gribVarYearGB\,GB in the 16-bit GRIB packing that the Copernicus Climate Data Store
+delivers \cite{era5cds}, more as floats. ARCO-ERA5 \cite{arco} put the record in cloud
+object storage in an analysis-ready layout, which removed the queue and the file
+handling, but not the bytes: its hourly fields are stored with a lossless codec at about
+\bitsBlosc{} bits per value (our measurement, Section~\ref{sec:sample}), so reading one variable for one year still
+moves about 20\,GB. For someone inside a cloud region that is a fast read. For someone at
+home it is half an hour per variable-year on a fast line and hours on a slow one, and the full set of eighteen surface variables we work
+with is about \arcoYearGB\,GB a year, \arcoYearFast{} hours at 100\,Mbit/s.
+
+The people this excludes are not rare: students, researchers without an institution or a
+cloud budget, engineers in a small company, anyone who wants to try an idea this afternoon
+and not after a download has finished. For that reader the binding limit is bytes
+over a home line and gigabytes on a laptop disk, and what is needed is a quick first
+result, such as a map, a time series or a small model that trains, before deciding
+whether the idea deserves more.
+
+This paper describes \neve, which we built for that reader. It has five parts.
+
+\begin{itemize}\setlength{\itemsep}{1pt}
+\item \textbf{A dataset.} Eighteen ERA5 surface variables, every hour from January 1979 to
+August 2026, at 0.25$^\circ$, on Hugging Face under CC BY 4.0. Every value is
+within a published bound of ERA5, and each file was decoded and checked against its source
+when it was built. Three profiles of precision hold the whole record in \compactTB,
+\standardTB{} and \fineTB\,TB (Section~\ref{sec:dataset}).
+\item \textbf{A layout and readers.} Files are cut so that the download for a question
+grows with the size of the answer, not with the size of the archive. A Python
+reader, a training loader, a tool server for AI assistants that reports what each answer cost,
+and a viewer that decodes in the browser all read the same files with HTTP range requests
+(Sections~\ref{sec:layout} and~\ref{sec:cost}).
+\item \textbf{The same design at 0.1$^\circ$.} A second public dataset, thirty hourly
+variables of ERA5-Land, in which sea costs no bytes, a coarse version of the globe is one
+request, and detail is fetched by region (Section~\ref{sec:land}).
+\item \textbf{A codec.} A hierarchical interpolation predictor with a guaranteed pointwise
+bound, an adaptive blend of spatial and temporal estimates, and an exact map of where it
+rains (Section~\ref{sec:codec}).
+\item \textbf{A recipe for other data.} The profiler, the writer and the readers that built
+the two datasets work on any two- or three-dimensional grid, so a group can pack and serve
+its own data the same way. We give the steps, and what the codec does on fields from other
+sciences, including where it loses (Section~\ref{sec:own}).
+\end{itemize}
+
+We want to be plain about the order of our aims. The goal was access: precision the reader
+can choose, files a home connection can fetch, and a short path from an idea to a result.
+Compression was the means. We did not set out to beat existing compressors, and this is not
+a compression paper in the usual sense. But the codec had to be measured against the field
+to know whether its files were a reasonable thing to publish, and the measurements came out
+well: at matched bounds it gives the smallest files in most of the cases we tried, with
+SPERR on mean sea-level pressure the main exception (Section~\ref{sec:anchor}). We report that, and we report with the same weight where it
+loses, what it costs in mean error, and what the benchmark taught us about its
+assumptions.
+
+Error-bounded lossy compression of scientific data is a mature field. SZ3 \cite{sz3},
+ZFP \cite{zfp} and SPERR \cite{sperr} are general compressors with pointwise
+guarantees; EBCC \cite{ebcc} targets weather and climate fields; bit rounding guided by
+information content \cite{klower} is in operational use; ClimateBenchPress \cite{cbp}
+now gives the field a shared benchmark, and compression safeguards \cite{safeguards} a
+way to state and enforce what must be preserved. Learned compression such as CRA5
+\cite{cra5} reaches far smaller sizes without a pointwise guarantee. Most of this work
+evaluates a compressor on arrays. Our subject is one step downstream: what a published
+dataset built with such a compressor has to look like for a person to use it from home, and
+what using it costs.
+
+\section{The dataset}\label{sec:dataset}
+
+\subsection{Precision the reader chooses}
+
+Each variable has five bounds, called tiers, from coarse (tier 0) to close to the precision
+ERA5 is distributed at (tier 4). A bound is a hard limit on the absolute error of every value
+at every grid point and hour. For temperatures and winds the tiers are 1, 0.5, 0.1, 0.05 and
+0.01 (K or m\,s$^{-1}$); pressure runs from 1\,hPa to 0.01\,hPa, hourly rain from 1\,mm
+to 0.01\,mm.
+
+Files are stored per variable and tier, and a \emph{profile} is a choice of one tier per
+variable (Table~\ref{tab:profiles}). \emph{Compact} is for maps, quick looks and prototypes,
+\emph{standard} for most analysis and for training, \emph{fine} for work that needs values
+close to ERA5 as distributed. Profiles that pick the same tier for a variable share its
+files, so the three together take \totalTB\,TB and not the sum of their sizes. A reader can also mix:
+the loader accepts, for example, the standard profile with pressure taken from tier 4. The
+choice is made per read, not once for the dataset, so the same person can explore on
+compact in the morning and rerun the one result that matters on fine.
+
+\begin{table}[t]
+\centering\small
+\begin{adjustbox}{max width=\linewidth}
+\begin{tabular}{lccc}
+\toprule
+ & compact & standard & fine \\
+\midrule
+\tabinput{gen/tab_profiles.tex}
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\caption{The three published profiles: the bound on a few of the eighteen variables, and
+the size of everything. The record is \recordHours{} hours; as 32-bit floats it would be
+\rawTB\,TB. Sizes are from the dataset's manifests as stated on its card \cite{nevedata}.}
+\label{tab:profiles}
+\end{table}
+
+At 100\,Mbit/s one year of all eighteen variables downloads in \compactYearFast{} on
+compact, \standardYearFast{} on standard and \fineYearFast{} on fine; at 20\,Mbit/s,
+\compactYearSlow, \standardYearSlow{} and \fineYearSlow. The whole compact record fits on
+a laptop disk and the whole standard record on a portable drive. Most uses need neither,
+because of how the files are cut.
+
+\subsection{Files cut for partial reads}\label{sec:layout}
+
+The grid is divided into 16 by 16 tiles of 11.25$^\circ$ by 22.5$^\circ$ (45 or 46 rows by
+90 columns). The unit of storage is one tile for one day: a block of 24 hours that is
+compressed on its own and can be decoded without any other block. A month of one variable
+at one tier is one file: a short header, an index giving the offset, length and digest of
+each of the 256 tiles on each day, and then the blocks, ordered tile by tile so that
+the days of one tile lie next to each other. The format is called \code{E5CM} and is
+specified byte by byte in the repository.
+
+A reader opens a month with one request of 192\,KiB, which returns the header and the
+whole index. It then knows the byte range of every block it needs and asks for exactly
+those, merging ranges that are close together and fetching up to 16 at a time. A time
+series at a point reads one tile's run of days as one contiguous range per month. A map of
+a region on one day reads the handful of tiles the region touches. Nothing else is
+downloaded and there is no server: the files sit on an ordinary host that
+answers range requests.
+
+Cutting the data this finely is nearly free in size and decides what a read costs. In a layout test on
+2\,m temperature at $\pm$0.1\,K, cutting each day into 256 tiles made the archive
+\layoutTileCost\,\% larger than coding each day as one global block, and cut a week at
+one point from \layoutPointGlobeMB\,MB to \layoutPointTileMB\,MB and a day over the United
+Kingdom from \layoutRegionGlobeMB\,MB to \layoutRegionTileMB\,MB. Cutting time more
+finely costs more: 6-hour blocks were \layoutSixHourCost\,\% larger than daily ones, because
+the codec's time prediction (Section~\ref{sec:codec}) needs neighbouring hours. We chose
+days. The price is that reading one hour means decoding 24, which the decoder is fast
+enough to bear (Section~\ref{sec:proto}).
+
+\subsection{What is guaranteed}
+
+The encoder decodes every block it writes and compares the result with its input as 32-bit
+floats, the type readers get. A point that would fall outside the bound after rounding, an
+infinity, or a value beyond a physical limit is stored exactly in a list of exceptions.
+Missing values (sea-surface temperature over land, wave height off the sea) are kept as an
+exact mask. Fields that cannot be negative decode as non-negative and cloud cover stays
+within 0 to 1. Each block carries a checksum of its bytes and a digest of its decoded values,
+so a reader can tell a damaged file, or a decoder that computes something different, from
+a good one. Decoding is specified down to the order of the floating-point operations and
+gives identical bits on the ARM and x86 machines we tested. The format is specified byte by byte in
+the repository, with decoders in Rust, C, Python and WebAssembly. The dataset is versioned and readers can pin a revision.
+
+The source was ARCO-ERA5. The most recent months exist only as provisional ERA5T
+and are marked so; readers get them only on request.
+
+\section{The codec}\label{sec:codec}
+
+The codec, called \code{hier2} in the code, is in the family of interpolation predictors
+used by SZ3 \cite{sz3} and QoZ \cite{qoz}. A block is a three-dimensional array over hour,
+latitude and longitude. Values are visited from coarse to fine; each is predicted from
+values already decoded, and the difference is rounded to a multiple of twice the bound
+$\varepsilon$ and entropy coded:
+\[
+ r = \operatorname{round}\!\left(\frac{x - p}{2\varepsilon}\right), \qquad \hat{x} = p + 2\varepsilon r ,
+ \qquad |\hat{x} - x| \le \varepsilon .
+\]
+The decoder forms the same prediction $p$ from the same decoded values, so only $r$ is stored.
+
+\paragraph{Order.} Anchors are placed every 16 points along each axis. Then, for spacings
+$h = 8, 4, 2, 1$, three passes fill the points halfway between known ones: first along
+time, then along latitude, then along longitude. Every point therefore has known
+neighbours on both sides along the axis of its pass, at distance $h$ and, away from the
+edges, $3h$.
+
+\paragraph{Three estimates.} From the neighbours $a, b, c, d$ at $-3h, -h, +h, +3h$ the
+coder forms a linear and a cubic estimate,
+\[
+ p_{\text{lin}} = \tfrac12 (b + c), \qquad p_{\text{cub}} = \tfrac1{16}\,(-a + 9b + 9c - d),
+\]
+with one-sided forms at the edges. In the two spatial passes it forms a third, which we
+call the continuity estimate: the already decoded value at the same place $h$ hours earlier, plus the
+change in the spatial interpolation between then and now,
+\[
+ p_{\text{cont}} = \hat{x}(t-h) + \bigl(p_{\text{cub}}(t) - p_{\text{cub}}(t-h)\bigr).
+\]
+It says that the detail the spatial interpolation misses, such as a coastline, a mountain or
+a front, was about the same a few hours ago. On hourly fields this is usually the best of
+the three.
+
+\paragraph{Adaptive blend.} The coder does not choose among the estimates. For each
+spacing and pass it keeps a running mean of the absolute error of each estimate, updated
+after every point with a decay of 0.98, and predicts with the average weighted by the
+inverse squares:
+\[
+ p = \frac{\sum_k w_k\, p_k}{\sum_k w_k}, \qquad w_k = \frac{1}{E_k^{2}} .
+\]
+The weights follow the field. Over open ocean the cubic estimate dominates, over
+terrain the continuity estimate does, and no side information is sent because the decoder
+computes the same errors. This is the part of the design we would call clever, and
+it is cheap: a few multiplications per point.
+
+\paragraph{Coding.} The integers $r$ are coded with an adaptive binary range coder. The
+context of a point is its spacing and pass and a measure of local roughness in units
+of the quantisation step, in ten buckets: the gap between the two nearest neighbours, the
+disagreement between the cubic and linear estimates, and the disagreement with the
+continuity estimate when there is one. Smooth places get sharp probability models and
+cost a small fraction of a bit per value; rough places get wide ones. Masked points are
+filled with their prediction and cost nothing.
+
+\paragraph{Rain.}\label{sec:rain} A symmetric bound treats rain badly. Most of an hourly rain field is
+exactly zero, the rest is small and positive, and a coder free to move every value by
+$\pm$0.1\,mm will turn drizzle into nothing and nothing into drizzle. The total then
+drifts and the count of wet hours, which hydrology and verification depend on, is wrong.
+\neve{} stores rain differently. Where it is dry is coded exactly, as a mask with its own
+context model. Only the wet values are coded with the bound, and wet values that round to
+zero decode to one small positive amount per tile, chosen to restore the tile's total.
+Table~\ref{tab:rain} shows the effect over \rainDays{} days.
+At $\pm$0.1\,mm the map costs \rainBitsNeve{} against \rainBitsPlain{} bits per value
+without it, the global daily total is off by \rainTotalNeve\,\% in the median, not
+\rainTotalPlain\,\%, and no dry hour becomes wet. SZ3 at the same bound is smaller
+(\rainBitsSz{} bits) but its total is off by \rainTotalSz\,\% and every day has
+negative rain. The compact and standard profiles therefore carry rain at $\pm$0.1\,mm with
+occurrence exact, at about a third of the size of the $\pm$0.01\,mm tier. In the
+format this wrapper is called \code{EWD1}. Its successor \code{EWD2}, which also carries
+missing values, is used for nine variables of the second dataset
+(Section~\ref{sec:land}).
+
+\begin{table}[t]
+\centering\small
+\begin{adjustbox}{max width=\linewidth}
+\begin{tabular}{llrrrrrrr}
+\toprule
+ & & & \multicolumn{2}{c}{daily total off by (\%)} & days with & \multicolumn{2}{c}{point-hours per day} & days with \\
+\cmidrule(lr){4-5}\cmidrule(lr){7-8}
+bound & coder & bits & median & worst & dry$\to$wet & dry$\to$wet & wet$\to$dry & rain $<0$ \\
+\midrule
+\tabinput{gen/tab_rain.tex}
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\caption{Hourly rain on every rain day of the sample (\rainDays{} days, whole globe).
+Total: the area-weighted global rain of the day against ERA5's. Dry means at most
+$10^{-8}$\,m; point-hour counts are medians over days, out of 24{,}917{,}760 per day.}
+\label{tab:rain}
+\end{table}
+
+\section{What a question costs}\label{sec:cost}
+
+The claim of this paper is that the record can be used over a home connection. This section
+measures it. All reads are from the public dataset on Hugging Face, with nothing cached.
+
+\subsection{Three plain reads}
+
+Table~\ref{tab:reads} times three reads from a wired home connection in the United Kingdom and, for
+comparison, from a machine in a data centre. A month of two variables over Europe, 42
+million values, arrives in two seconds and 9\,MB. A day of the whole globe is 5\,MB. The
+slow one is the long series at a single point: \readPointMB\,MB and half a minute for
+87{,}672 values, because every block that contains the point comes whole, a tile of 4{,}050
+points for 24 hours. That is \pointBytesPerValue{} bytes per value used, and a store built
+for point queries would do far better. We accepted this: the same files then serve maps,
+regions and training, and half a minute for ten years is still a wait of the kind one sits
+through. The data centre is not faster. For these reads the time is spent decoding and in
+request round trips, not waiting for bytes.
+
+\begin{table}[t]
+\centering\small
+\begin{adjustbox}{max width=\linewidth}
+\begin{tabular}{lrrrrr}
+\toprule
+ & & as 32-bit & & \multicolumn{2}{c}{seconds} \\
+\cmidrule(lr){5-6}
+read & values & floats, MB & downloaded, MB & home & data centre \\
+\midrule
+\tabinput{gen/tab_reads.tex}
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\caption{Reads from Hugging Face at the standard profile, median of three with a cold
+cache. Home: wired connection, 16 cores. Data centre: 8 cores. The point read is 2\,m
+temperature; the region is 2\,m temperature and rain over Europe.}
+\label{tab:reads}
+\end{table}
+
+\subsection{Questions through an assistant}
+
+A dataset that is cheap to read can be handed to an AI assistant as a tool. \neve{} ships a
+small server that speaks the Model Context Protocol and offers time series, regional
+means, maps, animations, storm tracks, climatologies and anomalies. Each result carries
+its own bill: bytes received, requests, blocks decoded and seconds, with an estimate
+made before the read. We ran eight worked examples through it over home broadband, from
+``show me how Hurricane Katrina evolved'' to ``how unusual was August 2003 in Paris
+against 1979--2002'', and recorded what each of the \callCount{} data-reading calls cost
+(Figure~\ref{fig:costs}; the full list is in Table~\ref{tab:costs}).
+
+The median call downloaded \callMedianMB\,MB and took \callMedianSeconds\,s;
+\callUnderThreeMB{} of the \callCount{} stayed under 3\,MB. A storm-sized question (a
+region, a week, hourly) costs between 0.4 and 3\,MB. The expensive calls are
+climatologies, which read one window for each reference year: August over western Europe
+against 24 earlier Augusts was \callMaxMB\,MB and 22\,s the first time and 4\,MB when
+repeated, because the reference years are kept on disk. All eight examples together came to
+\callTotalMB\,MB. On a 10\,Mbit/s line the largest call would take about 80\,s to
+download; most would stay under 3\,s.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.78\linewidth]{gen/fig_costs.pdf}
+\caption{What \callCount{} tool calls cost, measured over home broadband at the standard
+profile: megabytes downloaded and seconds spent fetching and decoding. Each dot is one
+call. The grey lines show how long the download alone would take at 10 and 100\,Mbit/s.}
+\label{fig:costs}
+\end{figure}
+
+\subsection{Other ways in}
+
+The same files are read by a viewer that runs in a web browser, decodes with the
+WebAssembly build and draws any published hour on a globe with nothing installed, and by
+an \code{xarray} interface for people who want arrays, not tools. The viewer and the
+\code{xarray} interface also read the second dataset, described next.
+
+\section{The same design at 0.1$^\circ$: ERA5-Land}\label{sec:land}
+
+ERA5-Land \cite{land} reruns the land surface of ERA5 on a 0.1$^\circ$ grid, about 9\,km.
+It is what work at the scale of a river catchment or a farming region uses, and it is
+harder to get hold of than ERA5: \landGridCells{} million grid points an hour,
+\landGridRatio{} times as many. Only \landFraction\,\% of them are land, and the rest carry
+no data. We publish thirty of its hourly variables \cite{nevelanddata}: temperature,
+humidity, wind, pressure and radiation at the surface, precipitation, snow, evaporation and
+runoff, and soil temperature and soil water in four layers. As 32-bit floats, counting
+land points only, they are \landRawYearTB\,TB a year. Accumulated quantities are stored as
+the amount or mean rate in each hour, not as ERA5-Land's running totals since midnight, so
+that an hour can be read without its predecessors. The codec is the one of
+Section~\ref{sec:codec}, unchanged: \landPlainVars{} variables are stored with plain
+\code{hier2}, and \landZeroVars{} with \code{hier2} inside an exact-zero wrapper, which the
+files name \code{ewd2+hier2}. The container is a generalisation of the ERA5 one to any
+grid and chunk shape, called \code{NVPK}. Three things in it are new.
+
+\paragraph{Sea costs nothing.} A month of one variable is cut into pieces of 24 hours by
+96 by 96 grid points, \landChunks{} of them. A piece with no land in it has an index entry
+of length zero and no bytes in the file; \landSparseShare\,\% of the pieces are of this
+kind. The reader fills them with missing values without a request. Where a piece holds
+both land and sea, the land mask is stored exactly.
+
+\paragraph{Coarse first, detail on request.} The codec visits points from coarse to fine
+(Section~\ref{sec:codec}), so the first part of each piece's stream is already a field at
+lower resolution. Each stream is split after the points of a stride-4 lattice: every
+fourth point in latitude and longitude and every fourth hour. The first part is the base,
+the rest is the detail, and the state of the predictor and of the coder carries across the
+split, so splitting costs about five bytes a piece. The file holds all bases first, ordered
+by time, then all details, ordered by tile. One request therefore returns the whole globe
+at 0.4$^\circ$ for a day, and one request per tile returns a full-resolution series. A
+reader keeps the bases it has, so looking at the globe and then zooming into a region
+downloads only that region's detail. The base is \landBaseShare\,\% of a temperature file.
+For precipitation it is \landBaseShareRain\,\%, because the map of where it rains has to
+be there at both resolutions. The coarse field is a subsample, not an average: each value
+is the bounded value at that point and hour.
+
+\paragraph{Exact zeros beside missing values: \code{ewd2+hier2}.} Rain is not the only
+field that is exactly zero most of the time. So are snowfall, snowmelt and runoff, snow
+depth outside the snow season, and solar radiation at night. On this grid they are also
+missing over the sea, which the ERA5 rain wrapper \code{EWD1} could not express. Its
+successor \code{EWD2} separates three kinds of point: missing, dry and wet. A piece is
+stored as a 17-byte header, a mask of the missing points, and an ordinary \code{hier2}
+stream that codes the wet values with the bound and a lower limit of zero. That stream's
+own mask marks every point that is dry or missing, and is coded with a context model by
+default.
+The missing mask is stored once for all hours of the piece when the same points are
+missing in each, as with a land mask, and hour by hour otherwise. Decoding sets dry
+points to exactly zero, restores the missing ones, and gives wet values that rounded to
+zero one constant $c$ from the header. For the \landMassVars{} water fluxes $c$ is chosen
+to bring the total of the piece back to the source's; for snow depth and radiation it is
+zero. A value counts as dry at or below a threshold, which is $10^{-5}$\,mm for the
+fluxes and zero for the others. The writer
+checks before it stores a piece that the missing points are exactly those of the source,
+that every dry value decodes to zero, and that every other value is not negative and
+within the bound. In a progressive file the base and the detail of a piece are each
+wrapped, with their own mask and their own $c$, so the coarse version keeps the same
+properties.
+
+\begin{table}[t]
+\centering\small
+\begin{tabular}{llrrrr}
+\toprule
+ & & bound, & dry at & restores & bits per \\
+variable & name & standard & or below & the total & land value \\
+\midrule
+\tabinput{gen/tab_land_zero.tex}
+\bottomrule
+\end{tabular}
+\caption{The \landZeroVars{} ERA5-Land variables stored as \code{ewd2+hier2}, with their
+bounds at the standard profile and their published size over \landYear. Depths and fluxes
+are in millimetres of water except snow depth, which is the depth of the snow itself.}
+\label{tab:landzero}
+\end{table}
+
+Table~\ref{tab:landzero} lists the nine. Together they take \landZeroBits{} bits per land
+value at the standard profile, against \landPlainBits{} for the \landPlainVars{} variables
+in plain \code{hier2}, and \landZeroShare\,\% of the bytes. In a pilot on four one-week windows of 2022 (\landPilotVars{}
+variables at the three profiles, \landPilotRuns{} runs) every value was within its bound and
+no dry hour became wet. The total of precipitation over land was within
+\landRainOffCompact\,\% of the source at the compact profile and
+\landRainOffStandard\,\% at the standard one. At the fine profile it was within
+\landRainOffFine\,\%, and that larger figure is worth explaining, because it led to a
+weakness.
+
+The pilot read its source from a copy that stores precipitation in steps of 0.01\,mm,
+which is the fine bound. Every wet value then lies at or above the bound, none decodes to
+zero, and the restoring constant has nothing to act on, while values close to the bound
+decode a little high on average. The published files are built from ECMWF's own copy,
+which is not rounded in this way, and on \landTotalDays{} days their three profiles agree
+on the global total over land within \landRainAgree\,\%. So the figure belongs to the
+pilot's source and not to the files.
+
+The mechanism behind it is real, though. The constant can only add water, and the coder
+is biased upward on values just above the bound. A piece whose values sit steadily just
+above the bound therefore comes out too wet, with nothing to take the surplus away.
+Runoff is such a field, because slow drainage is small and steady. Coding one day of
+runoff from its source gave a global total \landRunoffStandardOff\,\% high at the
+standard profile and \landRunoffCompactOff\,\% high at the compact one. The published
+files show the same thing without a source: on two days the two profiles of runoff differ
+by \landRunoffDiffLow{} and \landRunoffDiffHigh\,\% in the global total, and in
+\landRunoffChunksOff{} of \landRunoffChunks{} pieces by more than 1\,\%, up to
+\landRunoffChunkWorst\,\%. Every value is still within its bound; it is the sum that
+drifts. Coding a piece again at half the bound when its total is off brought the
+standard profile to within \landRunoffStandardFixed\,\% for
+\landRunoffStandardFixCost\,\% more bytes in a test, with no change to the format. The
+writer does this since version 0.6.1. The published files were written before it and
+have not been coded again.
+
+\begin{table}[t]
+\centering\small
+\begin{adjustbox}{max width=\linewidth}
+\begin{tabular}{lrrrrrrr}
+\toprule
+ & & \multicolumn{3}{c}{2\,m temperature} & \multicolumn{3}{c}{precipitation} \\
+\cmidrule(lr){3-5}\cmidrule(lr){6-8}
+read & values & requests & MB & s & requests & MB & s \\
+\midrule
+\tabinput{gen/tab_land_reads.tex}
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\caption{Reads of one month of ERA5-Land (July 2022, standard profile) from Hugging Face
+over a wired home connection, median of three, each from a newly opened file. Central
+Europe is 42--56$^\circ$N, 5--25$^\circ$E. The files are \landPackMB\,MB and
+\landPackRainMB\,MB; the month is \landPackRawGB\,GB as 32-bit floats on the whole grid.}
+\label{tab:landreads}
+\end{table}
+
+\paragraph{What a read costs.} Table~\ref{tab:landreads} gives the measurements. Opening a
+file costs \landOpenMB\,MB, the index of its \landChunks{} pieces, and this is paid once per
+file. After that a day of the globe at 0.4$^\circ$ is \landPreviewDayMB\,MB and a fifth of
+a second, a month of it \landPreviewMonthMB\,MB and under a second, and a month of Central
+Europe at full resolution, \landZoomRaw\,MB as floats, is \landZoomMonthAfterPreviewMB\,MB
+more. A box of open ocean is answered from the index alone. A series at one point shows
+the same weakness as in ERA5: \landPointMonthColdMB\,MB for a month of hourly values,
+\landPointBytesPerValue{} bytes per value used.
+
+\begin{table}[t]
+\centering\small
+\begin{tabular}{lrrrrr}
+\toprule
+ & & published, & as floats, land & & bits per \\
+profile & variables & GB & points only, TB & ratio & land value \\
+\midrule
+\tabinput{gen/tab_land_sizes.tex}
+\bottomrule
+\end{tabular}
+\caption{Size of one complete year of ERA5-Land (\landYear) as published. The fine
+profile covers the \landFineVars{} variables for which a finer bound is useful.}
+\label{tab:landsizes}
+\end{table}
+
+\paragraph{Size and state.} Table~\ref{tab:landsizes} gives the size of a year. Every
+variable at the standard profile is \landYearGBStandard\,GB a year, \landRatioStandard{}
+times less than the land values as floats and \landBitsStandard{} bits per land value in
+the mean, from \landBitsVarMin{} bits for \landBitsVarMinName{} to \landBitsVarMax{} for
+\landBitsVarMaxName. At that rate the standard profile from 1979 would be about
+\landStandardRecordTB\,TB. The dataset is still being filled, newest months first. On
+17 December 2026 it held \landPacks{} files and \landTB\,TB: \landVarsLong{} variables from
+\landFirstLong{} to \landLast, and the \landVarsShort{} that have to be taken from the
+Climate Data Store's GRIB files from \landFirstFull.
+
+This dataset has had less testing than the first. A 1\,\% sample of the published files
+has been checked against the source, and the codec has been compared with others on these
+fields (Section~\ref{sec:landrivals}). The assistant tools and the training loader do not
+read it yet.
+
+\section{Fast prototyping}\label{sec:proto}
+
+\subsection{From nothing to a trained model}
+
+A training loader ships with the reader. It yields whole-globe fields or random patches for PyTorch
+or as NumPy arrays, shuffles by day so that every decoded hour is used, and downloads
+month files as they are first needed. The decoder is the part that makes this practical.
+The Rust decoder produces about 40 whole-globe hours of 15 variables per second on one
+laptop (2.6\,GB/s of 32-bit floats), or about 700 random patches of 128 by 256 points per second, so an epoch over
+30 years of hourly global fields takes about two hours.
+
+The repository has nine notebook recipes that run on free or cheap Google Colab machines.
+The smallest trains a 6-hour forecaster for four variables over part of Europe on the
+compact profile, on a CPU, in about five minutes from a download of about 200\,MB. The
+largest trains a 10.5-million-parameter global model at 1$^\circ$ on two years of compact
+data in about 80 minutes on one A100. These times are as reported in the recipes; we did
+not re-run them for this paper. What they show is the distance from an idea to a first
+trained model: minutes to an hour or two, with no data preparation step.
+
+\subsection{Does the precision of the training data matter?}
+
+If the coarse profiles are to be used for prototyping, a model trained on them should not
+be worse for it. We have two pieces of evidence, one controlled and small, one large and
+uncontrolled.
+
+The controlled one (Table~\ref{tab:train}) trains the same small forecaster of 2\,m
+temperature at 1$^\circ$ on 1980 and tests it on 1981, three seeds each, on ERA5 values
+from ARCO-ERA5 and on two \neve{} profiles. The errors agree to within the spread between
+seeds at 6, 24 and 72 hours. The bound of $\pm$0.1\,K is small beside the model's own
+6-hour error of 0.93\,K, and averaging to 1$^\circ$ removes part of it.
+
+\begin{table}[t]
+\centering\small
+\begin{adjustbox}{max width=\linewidth}
+\begin{tabular}{lccc}
+\toprule
+trained on & 6 h & 24 h & 72 h \\
+\midrule
+\tabinput{gen/tab_train.tex}
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\caption{Root-mean-square error in K of a forecaster of 2\,m temperature at 1$^\circ$,
+trained on 1980 and tested on 1981: mean and standard deviation over three seeds. From the
+dataset card \cite{nevedata}.}
+\label{tab:train}
+\end{table}
+
+The larger one (Table~\ref{tab:ablation}) trains a 10.7-million-parameter regional
+forecaster of all eighteen variables at 0.25$^\circ$ over a box around the United Kingdom,
+on 46 years, once on each profile with the same schedule and seed, and scores 1{,}212
+48-hour forecasts over 2025 and 2026 against the fine profile. Over the seven variables in
+the table and both lead times, the error of the model trained on standard differed from that of the model trained on fine
+by \ablStandardLow{} to \ablStandardHigh\,\%, and the error of the one trained on compact by
+\ablCompactLow{} to \ablCompactHigh\,\%. The coarser copies came out slightly ahead. With one run per profile we read that as noise, not as a
+benefit of coarse data. The supported conclusion is that at this scale we see no penalty
+for training on data that is a tenth of the size. The training data for the box is
+about \ablBoxFine\,GB on fine, \ablBoxStandard\,GB on standard and \ablBoxCompact\,GB on
+compact.
+
+\begin{table}[t]
+\centering\small
+\begin{adjustbox}{max width=\linewidth}
+\begin{tabular}{lccccccc}
+\toprule
+ & \multicolumn{3}{c}{error at 3 h} & \multicolumn{3}{c}{error at 24 h} & \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+trained on & fine & standard & compact & fine & standard & compact & persistence \\
+\midrule
+\tabinput{gen/tab_ablation.tex}
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\caption{One regional forecaster trained three times, on 1979--2024 of each profile:
+root-mean-square error over the interior of the box for forecasts starting in January 2025
+to August 2026. Persistence is the error at 24\,h of forecasting no change. One run per profile;
+inputs, targets and the choice of checkpoint use the fine profile over the test period for all three.
+Rain is left out because the fine rain files were replaced during the experiment.}
+\label{tab:ablation}
+\end{table}
+
+Both tests have limits that should travel with the claim. The first is one variable and a
+small model. The second has no repeats, picks its checkpoint on the test period, and is scored
+against \neve{} fine, not against uncompressed ERA5. Neither covers models whose error
+approaches the bound, or models that learn hour-to-hour differences, where the error of a
+difference can be twice the bound. For those the fine profile exists, and switching to it
+is a change of one argument.
+
+\section{Anchoring the codec to existing work}\label{sec:anchor}
+
+A dataset should not be published in a home-made format without knowing how the format
+compares with established ones. We measured this in three ways: on ERA5 itself, with the
+bounds and blocks we publish, on an independent benchmark built by others, and on
+ERA5-Land, where two thirds of the grid has no value.
+
+\subsection{ERA5 at the published bounds}\label{sec:sample}
+
+We drew a 1\,\% sample of variable-days, stratified over variables, years and seasons:
+\sampleDays{} variable-days on \sampleDates{} dates. Each was coded at tiers 0, 2 and 4,
+giving \sampleCases{} cases. \neve{} was run as published, 256 tiles per day with all
+checks. The others were given the whole day as one array, which favours them slightly: SZ3
+in five configurations, ZFP in fixed-accuracy mode, EBCC (on a fifth of the sample,
+as it is slow) and the Open-Meteo file format \cite{openmeteo}. SPERR was run too and is
+reported separately below, for a reason that is worth telling. A case counts for a codec only if every
+decoded value, as a 32-bit float, is within the bound and the missing-value mask is
+unchanged.
+
+\begin{table}[t]
+\centering\small
+\begin{adjustbox}{max width=\linewidth}
+\begin{tabular}{lrrrlrr}
+\toprule
+codec & cases & kept the bound & over the bound & worst overshoot & mask changed & smallest in \\
+\midrule
+\tabinput{gen/tab_outcome.tex}
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\caption{Outcome per codec on the ERA5 sample. ``Smallest in'' counts the cases where the codec
+kept the bound and produced the fewest bytes. SPERR is in Table~\ref{tab:sperr}.}
+\label{tab:outcome}
+\end{table}
+
+\begin{table}[t]
+\centering\small
+\begin{adjustbox}{max width=\linewidth}
+\begin{tabular}{lrrrrr}
+\toprule
+ & & \neve{} bits & \neve{} & fewer bytes than & median \\
+bound & cases & per value & smallest & the best other & ratio \\
+\midrule
+\tabinput{gen/tab_size.tex}
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\caption{Size on the ERA5 sample against SZ3, ZFP, EBCC and the Open-Meteo format. ``Best
+other'' is, for each case, the smallest file from any of them that kept the bound, so it
+is a composite no single codec achieves. Median ratio: best other over \neve, per case.}
+\label{tab:size}
+\end{table}
+
+Tables~\ref{tab:outcome} and~\ref{tab:size} give the result. \neve{} kept the bound in every
+case, as did SZ3 and ZFP. The Open-Meteo format exceeded it in \omOverShare\,\% of cases
+by small amounts that come from rounding to 32-bit floats, and EBCC by a large factor in
+\ebccOver{} of \ebccCases{} cases. \neve{} was the smallest valid codec in
+\smallestAll\,\% of cases: \smallestZero\,\% at the loosest bound, \smallestTwo\,\% at
+the middle one and \smallestFour\,\% at the tightest. Summed over all cases it used
+\fewerAll\,\% fewer bytes than the best of the others chosen case by case. The margin is
+widest at the middle tier, \fewerTwo\,\%, which is the one the standard profile mostly
+uses.
+
+The picture by variable is in Table~\ref{tab:pervar}. \neve{} is ahead in
+\winningCells{} of 54 variable-and-tier cells and behind in \losingCells. In each of those a
+configuration of SZ3 is the smaller one. Six are at the loosest tier, where there is
+little left to code: sea-level pressure at 1\,hPa by the widest margin, then wave height,
+solar radiation and, by 1 to 4\,\%, 10\,m wind and water vapour. The other two are rain at
+tiers 0 and 2, where \neve{} spends bytes on the wet and dry map that SZ3 does not
+(Section~\ref{sec:codec}). The largest gains are on fields with a
+mask: sea-surface temperature is up to \bestVarRatio{} times smaller than the best
+alternative. The same sample measured lossless codecs on these fields: Blosc with LZ4, as
+in ARCO-ERA5, needs \bitsBlosc{} bits per value in the median, zstd on 32-bit floats
+\bitsZstd{} and PCodec \bitsPcodec, against \bitsZero, \bitsTwo{} and \bitsFour{} for \neve{} at tiers 0, 2 and 4.
+
+Smaller files at the same maximum error are not better files in every respect. Among the
+valid cases for variables that cannot be negative, SZ3 decoded negative values in
+\negShareSz\,\% of cases and ZFP in \negShareZfp\,\%; \neve{} in none, because it
+clamps to physical limits.
+
+\paragraph{SPERR.} The sample ran SPERR through the HDF5 filter distributed with
+\code{hdf5plugin}, and it came out about four times larger than \neve. We had no reason
+to doubt that until we ran ClimateBenchPress, where SPERR was close to \neve. The two
+could not both be right, so we ran the sample's SPERR setup on the benchmark's fields: at
+the same bound its files were \sperrBuildWind{} times larger on wind and
+\sperrBuildPressure{} times larger on pressure than those of the SPERR build the
+benchmark ships. The same test on SZ3 and ZFP found nothing: the sample's SZ3 was
+\szBuildLow{} to \szBuildHigh\,\% smaller than the benchmark's and ZFP agreed within
+1\,\%. We have therefore taken SPERR out of the sample tables and compared against the
+benchmark's build directly: one whole day of hourly ERA5 (21 July 2020), \neve{} as
+published against SPERR in point-wise error mode on the day as one array
+(Table~\ref{tab:sperr}).
+
+\begin{table}[t]
+\centering\small
+\begin{adjustbox}{max width=\linewidth}
+\begin{tabular}{l lr lr lr}
+\toprule
+ & \multicolumn{2}{c}{tier 0} & \multicolumn{2}{c}{tier 2} & \multicolumn{2}{c}{tier 4} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}
+ & bound & SPERR / \neve & bound & SPERR / \neve & bound & SPERR / \neve \\
+\midrule
+\tabinput{gen/tab_sperr.tex}
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\caption{Size of SPERR's file over \neve's on one day of hourly ERA5, with the SPERR build
+from ClimateBenchPress. Above 1 means \neve{} is smaller; ratios below 1 are in italics. An
+asterisk marks cases where SPERR's output, as 32-bit floats, exceeded the bound (by at
+most \sperrWorstOver\,\%).}
+\label{tab:sperr}
+\end{table}
+
+\neve{} was smaller in \sperrNeveSmaller{} of the \sperrCases{} cases: by
+\sperrWindTempLow{} to \sperrWindTempHigh\,\% on temperature and wind, by
+\sperrOtherLow{} to \sperrOtherHigh\,\% on cloud cover, water vapour, solar radiation and
+CAPE, and by a factor of \sperrSnowLow{} to \sperrSnowHigh{} on snow depth, which is
+constant over most of the globe. SPERR was smaller in three. On mean sea-level pressure
+it was ahead by \sperrPressureLoose{} to \sperrPressureLooseMax\,\% at the two looser
+bounds, and the two were level at the tightest. Surface pressure, which follows the
+terrain, went the other way: \neve{} was \sperrSpLow{} to \sperrSpHigh\,\% smaller. The
+third is rain at the loosest bound, $\pm$1\,mm, where SPERR's file was \sperrRainLoose{}
+times smaller: \neve{} stores the exact map of where it rains at every bound
+(Section~\ref{sec:codec}), a cost SPERR does not carry. At the two tighter rain bounds
+\neve{} was \sperrRainTightLow{} and \sperrRainTightHigh\,\% smaller. Summed over all
+cases SPERR's files were \sperrTotalPlain\,\% larger. SPERR's output, read as 32-bit
+floats, exceeded the bound in \sperrOver{} of the cases, by at most
+\sperrWorstOver\,\%. This is one day, so it fixes the sign and rough size of the
+differences and not much more. Sea-surface temperature and wave height were left
+out, because they have missing values over land and SPERR does not code those.
+It agrees with the benchmark result that follows.
+The lesson for our own evidence is that a comparison is only as good as the build of the
+other codec, and that we found this out because an independent benchmark disagreed with
+us.
+
+\subsection{ClimateBenchPress}
+
+ClimateBenchPress \cite{cbp} defines datasets, bounds, baselines and checks for lossy
+compression of climate data. We ran its pressure and wind task: 21 global fields of 10\,m
+wind (two components) and mean sea-level pressure from the IFS at 0.25$^\circ$, 12 hours
+apart, as 64-bit floats, at the benchmark's three bounds. \neve{} was connected through an
+adapter of under 200 lines that exposes it as a codec to the benchmark's own scripts. The
+baselines were run from the benchmark's builds on the same machine, and all sizes and
+checks below come from the benchmark's code.
+
+\begin{table}[t]
+\centering\small
+\setlength{\tabcolsep}{4.5pt}
+\begin{adjustbox}{max width=\linewidth}
+\begin{tabular}{lrrrrrrrrr}
+\toprule
+ & \multicolumn{3}{c}{low bound} & \multicolumn{3}{c}{middle bound} & \multicolumn{3}{c}{high bound} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}\cmidrule(lr){8-10}
+ & u & v & msl & u & v & msl & u & v & msl \\
+bound & 0.0056 & 0.0039 & 1.5 & 0.062 & 0.061 & 6.0 & 0.1 & 0.1 & 7.9 \\
+\midrule
+\tabinput{gen/tab_cbp.tex}
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\caption{Compression ratios on the ClimateBenchPress pressure and wind task (IFS, 21
+fields 12 hours apart; bounds in m\,s$^{-1}$ and Pa). Bold: largest ratio among compressors that kept
+the bound. In brackets: the benchmark's bound check failed. \cbpNote}
+\label{tab:cbp}
+\end{table}
+
+Table~\ref{tab:cbp} has the ratios. \neve{} passed the benchmark's bound check in every case.
+As shipped, coding the 21 fields as one block, it is \cbpVsSzLow{} to \cbpVsSzHigh\,\%
+ahead of SZ3, \cbpVsEbccLow{} to \cbpVsEbccHigh\,\% ahead of EBCC, and further ahead of
+ZFP and the rounding baselines in all nine cases. Against
+SPERR it is \cbpWindVsSperrLow{} to \cbpWindVsSperrHigh\,\% ahead on wind at all three
+bounds and, on pressure, \cbpMslVsSperrLow\,\% at the low bound, \cbpMslVsSperrMid\,\% at
+the middle and \cbpMslVsSperrHigh\,\% at the high one. JPEG2000 gives the highest
+ratios but does not keep the bound. In total over the nine cases the files are
+\cbpTotalNeve\,MB for \neve, \cbpTotalSperr\,MB for SPERR and \cbpTotalSz\,MB for SZ3.
+
+Two things qualify this. First, at the same maximum error SPERR's mean absolute error is
+\cbpSperrMaeLow{} to \cbpSperrMaeHigh{} of \neve's, its PSNR at the middle bound is
+\cbpPsnrSperr\,dB against \cbpPsnrNeve\,dB, and its spectral error is lower. A user who
+cares about mean error and not the worst case should compare at equal mean error, where SPERR would
+do better than these ratios suggest. \neve{} and SZ3, which round to a uniform grid, sit
+together on this measure (\cbpPsnrSz\,dB for SZ3). On the benchmark's correlation test
+\neve{} passes \cbpRsqNeve{} of 9 cases, the same as SZ3 and SPERR; ZFP passes all \cbpRsqZfp.
+Second, the throughput the benchmark reports (\cbpEncNeve\,MB/s encoding and
+\cbpDecNeve\,MB/s decoding for \neve, against \cbpEncSz{} and \cbpDecSz{} for SZ3) is not a
+fair comparison, because the baselines run as WebAssembly builds and \neve{} as native
+code.
+
+\subsection{What the benchmark taught us: frame spacing}
+
+The first row of Table~\ref{tab:cbp} is a variant we tried because the result on pressure
+looked wrong: \neve{} coding each of the 21 fields alone, with no prediction along time.
+It is \cbpPlaneSavingLow{} to \cbpPlaneSavingHigh\,\% smaller than the shipped
+configuration in every case, and \cbpPlaneVsSperrLow{} to \cbpPlaneVsSperrHigh\,\% ahead
+of SPERR. The time prediction that we built for hourly ERA5 was costing bytes on fields
+12 hours apart.
+
+To separate the effect of spacing from the difference between the IFS data and ERA5, we
+took ERA5 at the same three variables and middle bounds, read 21 fields at spacings of 1,
+3, 6, 12 and 24 hours from two start dates, and coded each set both ways
+(Figure~\ref{fig:spacing}). At hourly spacing coding the frames together is
+\spacingWindHourly\,\% smaller for wind and \spacingMslHourly\,\% for pressure. For wind
+the two are equal at 3 hours, and at 6, 12 and 24 hours coding together is larger by
+\spacingWindSix, \spacingWindTwelve{} and \spacingWindDay\,\%. For pressure at this tight
+bound the crossover comes before 3 hours and the penalty reaches \spacingMslTwelve\,\% at
+12 hours.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.78\linewidth]{gen/fig_spacing.pdf}
+\caption{When prediction along time pays. ERA5, 21 global fields at each spacing, coded
+by \neve{} as one three-dimensional block and as 21 separate fields at the same bound
+(0.062 and 0.061\,m\,s$^{-1}$, 6\,Pa). Lines: mean of two start dates (July 2020, January
+2021); dots: each start date. Values are in Table~\ref{tab:spacing}.}
+\label{fig:spacing}
+\end{figure}
+
+For the published dataset, which is hourly, this confirms the design. For anything else
+it is a limit of the current codec: the visiting order always interleaves time, so
+the adaptive weights can discount a poor time estimate but cannot remove the time passes.
+The fix is small, a flag per block that selects the order and an encoder that tries both.
+It is not in the released version and the numbers above are for the codec as released.
+
+\subsection{ERA5-Land at the published bounds}\label{sec:landrivals}
+
+The second dataset was checked and compared in the same way, on a rented eight-core
+machine close to ECMWF's store.
+
+\paragraph{The published files.} We drew 1\,\% of the published variable-days of the
+\landCheckVars{} variables that come from ECMWF's ARCO store, a day for every variable in
+every decade and season: \landCheckDays{} variable-days, \landCheckProfiles{} when each
+profile is counted. Each was read from the source and from Hugging Face and compared value
+by value. Every value was within its bound, the missing points were exactly those of the
+source, no value was outside its physical limits, and no dry point of rain or snowfall
+had become wet. The ten variables that come from the Climate Data Store, runoff among
+them, are not in the sample. One result is outside what the bound promises. The writer
+keeps the sum over grid points of each piece, and the area-weighted global total can
+still move, because at a coarse bound an amount can decode a few grid rows from where it
+fell: snowfall at the compact profile is \landCheckSnowMean\,\% low on average and
+\landCheckSnowWorst\,\% low on its worst day. For rain, and for snowfall at the standard
+profile, the mean difference is at most \landCheckTotalRest\,\%.
+
+\paragraph{Other codecs, as shipped.} On every tenth day of that sample,
+\landRivalDays{} variable-days and \landRivalCases{} cases, we ran SZ3, ZFP and SPERR as
+released, with nothing in them changed. What sets these fields apart is the sea. Handed a
+day as it is, with missing values over two thirds of the grid, default settings and the
+bound, the three behave differently. SZ3 codes the array and returns the missing values;
+its file was larger than \neve's in every case, by a factor of \landRivalShippedLow{} to
+\landRivalShippedHigh{} (median \landRivalShipped). SPERR refuses the array. ZFP returns
+numbers in place of the missing values, and on our machine it also broke the bound at
+land points near them in every case (\landRivalZfpPoints{} values in the median case,
+\landRivalZfpShare\,\% of the land). Its documentation excludes missing values from its
+lossy modes, and the outcome depends on the machine: the same package on the same array
+kept the bound on an ARM laptop. \neve{} takes the day in one call, with a preset for
+this dataset; for other arrays the profiler of Section~\ref{sec:own} does that work.
+
+\paragraph{Other codecs, after our work.} To compare sizes fairly we then did for the
+others what a user of them would have to do. We filled the sea in two ways, stored the
+mask of missing points beside the filled field (\landRivalMaskKB\,kB a day) and counted
+it, ran SZ3 in five configurations on three inputs each, and kept the smallest result
+that held the bound. They were given the whole day as one stream. \neve{} was run as
+published, in pieces that can be fetched one by one, and its share of the file's index
+was counted. This made the best other file \landRivalWork\,\% smaller than SZ3 as shipped
+(median).
+
+\begin{table}[t]
+\centering\small
+\begin{adjustbox}{max width=\linewidth}
+\begin{tabular}{llrrrrrr}
+\toprule
+ & & \multicolumn{2}{c}{compact} & \multicolumn{2}{c}{standard} & \multicolumn{2}{c}{fine} \\
+\cmidrule(lr){3-4}\cmidrule(lr){5-6}\cmidrule(lr){7-8}
+variable & name & as shipped & best & as shipped & best & as shipped & best \\
+\midrule
+\tabinput{gen/tab_land_rivals.tex}
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\caption{Size of other codecs' files over \neve's on ERA5-Land, median over 12 days per
+variable. ``As shipped'': SZ3 with default settings on the field with its missing
+values. ``Best'': the smallest file within the bound from SZ3 in five configurations, ZFP
+and SPERR, after the sea was filled and the mask stored. Above 1 means \neve{} is smaller;
+ratios below 1 are in italics. Empty cells: the profile is not published for the
+variable.}
+\label{tab:landrivals}
+\end{table}
+
+Table~\ref{tab:landrivals} has both comparisons. After this work \neve{} still gave the
+smallest file in \landRivalSmallest{} of the \landRivalCases{} cases
+(\landRivalSmallestShare\,\%), and the best other file was \landRivalMedian{} times
+larger in the median case. It is ahead on temperature, humidity, wind, pressure, soil
+and snow, by factors of \landRivalAheadLow{} to \landRivalAheadHigh, with one exception:
+the third soil layer at the compact bound, where the two are level
+(\landRivalSoilThree). It is behind on downward thermal and solar radiation at both
+bounds (\landRivalRadLow{} to \landRivalRadHigh), and on rain and snowfall at the compact
+and standard bounds. The rain and snowfall cases are not like for like. The files that
+beat \neve{} there turn \landRivalWetLow{} to \landRivalWetHigh\,\% of the dry points
+wet and move the day's global total by \landRivalWetTotalMedian\,\% in the median case
+and up to \landRivalWetTotal\,\%, where \neve{} stores the map of dry points exactly at
+every bound and pays for it in bytes. At the fine bound, where that map is a smaller
+share of the file, \neve{} is ahead on rain (\landRivalRainFine).
+
+SPERR was the best of the others in \landRivalBestSperr{} cases and smaller than \neve{}
+in \landRivalSperrSmaller{} of \landRivalSperrCases, all of them on radiation, rain or
+snowfall. Its output read as 32-bit floats exceeded the bound in \landRivalSperrOver{}
+cases, by at most \landRivalSperrWorstOver\,\%, which we did not count against it. As on
+the benchmark, its mean error at a given maximum is lower than \neve's. ZFP kept the
+bound on the filled fields with room to spare (its largest error was
+\landRivalZfpSlack{} of the bound), was never the smallest, and we did not loosen its
+tolerance to use that room.
+
+On this machine, with all eight cores busy, \neve's writer encoded at
+\landRivalEncNeve\,MB/s of 32-bit floats, on two threads and with its checks, and its
+reader decoded at \landRivalDecNeve\,MB/s. SZ3 with default settings ran at
+\landRivalEncSz{} and \landRivalDecSz, ZFP at \landRivalEncZfp{} and \landRivalDecZfp,
+and SPERR, a single-threaded WebAssembly build, at \landRivalEncSperr{} and
+\landRivalDecSperr. The others' times leave out filling the sea and coding the mask.
+\neve{} is slower than SZ3 and ZFP to encode, and between them to decode.
+
+\section{Doing the same to your own data}\label{sec:own}
+
+Nothing in the design is tied to ERA5. The codec takes any array on a regular grid, the
+container of Section~\ref{sec:land} holds any two- or three-dimensional array, and the
+readers need only a server that answers range requests. A group with a large gridded
+dataset of its own, from a model run, an instrument or a survey, can do to it what we did
+to ERA5: choose a bound, cut the data for the reads its users make, and put the files
+where pieces of them can be fetched. The released package does this in three calls.
+
+\medskip\noindent\begin{minipage}{\textwidth}\small
+\begin{verbatim}
+  import neve
+  report = neve.profile_array(x, eb=0.05)         # 1. measure before committing
+  print(report.format())
+  neve.write_pack("field.nvpk", x, eb=0.05,       # 2. encode and write one file
+                  chunks=(16, 64, 64), order="spatial-major")
+  p = neve.open_pack("https://host/field.nvpk")   # 3. read pieces from anywhere
+  series = p[:, 120, 300]
+\end{verbatim}
+\end{minipage}
+
+\paragraph{Profile.} The two decisions that matter, the bound and the cut, are hard to
+guess and expensive to redo once terabytes are written, so the first step measures them on
+a sample. \code{profile\_array}, also a command
+(\code{python -m neve.profile data.npy -{}-eb 0.05}), reports the range of the data and its
+share of missing values and exact zeros; the size and the largest error of four ways of
+coding the sample (as a volume, plane by plane, with the bound relaxed away from steep
+gradients, and with a bound five times looser); and, for five ways of cutting the array
+into chunks, the requests, bytes and seconds that a series at one point, a sub-volume, a
+single plane and a full scan would cost at a stated line speed. It ends with the
+\code{write\_pack} call for each kind of use. It warns when an absolute bound is large
+against the typical value of a skewed positive field, where a relative bound is the right
+one, and when values are so small in magnitude that a change of units would help. On the
+four arrays of Table~\ref{tab:ownrecipe} it took at most \ownProfileSeconds\,s, and its
+estimate of the file size was within \ownEstWorst\,\% of the file then written.
+
+\paragraph{Write.} \code{write\_pack} takes a floating-point array and either an absolute
+bound or a pointwise relative one (\code{rtol}). Its options are the ones the two datasets
+needed: a map of bounds per cell (\code{neve.precision} builds maps that are tight where a
+field changes fast and loose where it is smooth), physical limits that decoded values may
+not cross, exact zeros beside missing values (Section~\ref{sec:land}), missing values that
+cost no bytes where a whole chunk is missing, and the coarse-first layout in two bands.
+The finished file is reread and every chunk checked against its checksum before it
+replaces an earlier one.
+
+\paragraph{Host and read.} A pack is one ordinary file, and any store that answers HTTP
+range requests will serve it: an object store, a dataset host, a static web server.
+\code{open\_pack} takes a path or a URL, reads the header and the index in one request and
+from then on fetches only the chunks a selection touches. \code{open\_pack\_xarray} gives
+the same as a lazy xarray array. For those who would rather keep a Zarr store and use only
+the codec, the package provides \code{hier2} as a Zarr version~3 codec.
+
+\begin{table}[t]
+\centering\small
+\begin{adjustbox}{max width=\textwidth}
+\begin{tabular}{lllrrrrrr}
+\toprule
+ & & & raw, & pack, & & \multicolumn{3}{c}{kB requested for} \\
+\cmidrule(lr){7-9}
+array & shape & bound & MB & MB & ratio & a point series & a sub-volume & one plane \\
+\midrule
+\tabinput{gen/tab_own_recipe.tex}
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\caption{The recipe on four arrays from outside ERA5, each written with the profiler's
+preset for series and regional reads (chunks of 16\,$\times$\,64\,$\times$\,64, a tile's
+chunks stored together along the first axis). Every decoded value was checked against its
+bound. The reads are what the reader asks a remote host for, counted from the file's
+index: a series along the first axis at the central cell, a sub-volume a quarter of each
+axis long, and the central plane. Opening a pack is one further request of
+\ownOpenKB\,kB.}
+\label{tab:ownrecipe}
+\end{table}
+
+Table~\ref{tab:ownrecipe} runs the three steps on four small arrays from other fields: a
+year of daily air temperature from the NCEP/NCAR reanalysis \cite{ncep}, salinity on thirty
+depth levels of a regional ocean model, a quarter of it land, a density cube from an
+Athena++ turbulence simulation \cite{athena}, and a slab of baryon density from the Nyx
+cosmology code in SDRBench \cite{sdrbench}, written with a relative bound because its
+values span orders of magnitude. The files are \ownRatioLow{} to \ownRatioHigh{} times
+smaller than 32-bit floats at these bounds. Cutting an array into chunks for partial reads
+costs \ownChunkCostLow{} to \ownChunkCostHigh\,\% over coding it as one piece. The last
+three columns show why the cut is worth measuring first. A profile through all thirty levels at one point of the
+ocean field is \ownRomsPointKB\,kB, but a plane at one depth is \ownRomsPlaneShare\,\% of
+the file, because a plane crosses every tile and each chunk holds sixteen levels; a
+dataset read mostly by plane should be cut thinner, and the profiler prints that
+alternative beside this one. The air-temperature grid is only 73\,$\times$\,144, six tiles,
+and a series there is \ownAirPointShare\,\% of the file. These arrays are megabytes. They
+show the procedure; the evidence that it scales is the two datasets of
+Sections~\ref{sec:dataset} and~\ref{sec:land}.
+
+\paragraph{Does the codec carry over?} ERA5 is smooth, hourly and global, and a codec
+shaped on it might do poorly elsewhere. A separate study in the project's repository
+\cite{hierstudy} set \code{hier2} against five settings of SZ3, two of HPEZ \cite{hpez}, ZFP
+and SPERR, joined in its later parts by MGARD \cite{mgard} and CliZ \cite{cliz} and, for
+integer data, by lossless integer coders, on fields from other sources, at three
+bounds per field, with every decoded value checked and a codec that missed a bound left
+out of that case. Table~\ref{tab:ownstudy} gives the outcome by source. For the first four
+sources the fields, the bounds, the competitors and the way of counting were fixed before
+the data were looked at. The others were chosen after those results were known, or are
+exploratory, and are weaker evidence.
+
+\begin{table}[t]
+\centering\small
+\begin{adjustbox}{max width=\textwidth}
+\begin{tabular}{llrrr}
+\toprule
+ & & values, & \neve{} & against the \\
+source & field & millions & smallest in & best other \\
+\midrule
+\tabinput{gen/tab_own_study.tex}
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\caption{\code{hier2} against the smallest other codec that kept the bound, case by case,
+on data other than ERA5 \cite{hierstudy}. A case is one array at one bound. The last
+column is the total of \neve's bytes against the total of the smallest others; negative is
+smaller. $^{a}$\,Pointwise relative bounds of 1, 0.1 and 0.01\,\%.
+$^{b}$\,The standard for imaging spectrometers \cite{ccsds}, in one fixed setting.
+$^{c}$\,SPERR in these rows is the weak build of Section~\ref{sec:sample}; the margins are
+upper estimates.}
+\label{tab:ownstudy}
+\end{table}
+
+We checked two things before quoting that study. It used a development interface that is
+not in the release, so we coded the \ownReproCases{} cases of the first four sources with
+the released writer, each array as one chunk: every size differs from the study's by
+\ownReproBytes{} bytes. And the study ran SPERR through the HDF5 filter that
+Section~\ref{sec:sample} found far from SPERR's best, so we ran those cases again with the
+build the benchmark ships. That build is smaller than the study's best competitor in
+\ownSperrBeatsBest{} of the \ownFrozenCases{} cases and smaller than \neve{} in
+\ownSperrBeatsNeve. With it included \neve{} gives the smallest file in \ownFrozenWins{} of
+\ownFrozenCases{} cases, where the study counted \ownFrozenWinsStudy, and needs
+\ownFrozenPct\,\% fewer bytes than the best other codec chosen case by case, where the
+study found \ownFrozenPctStudy\,\%. SPERR exceeded the bound in \ownSperrOver{} of these
+cases, by at most \ownSperrOverMax\,\%, and we counted them for it all the same. The rows
+below the first four have not had this second check.
+
+The study is as useful for where the codec does not carry over.
+\begin{itemize}\setlength{\itemsep}{1pt}
+\item \textbf{Developed turbulence.} Of the \ownFrozenLost{} cases lost among the first
+four sources, \ownFrozenLostAthena{} are Athena++ fields, where \neve{} still needs fewer
+bytes in total but is not reliably the smallest.
+\item \textbf{Integer images at tight bounds.} On 16-bit medical, microscopy and
+radiograph data \neve{} is smallest in \ownImagingWins{} of \ownImagingCases{} cases and
+needs \ownImagingPct\,\% more bytes overall; at a bound of one unit it loses all
+\ownImagingTightCases{} cases and needs \ownImagingTightPct\,\% more, because rounding the
+integers and coding them losslessly is the better method there.
+\item \textbf{A codec built for one kind of data.} On three hyperspectral scenes \neve{}
+beats the general codecs in \ownSpectraWins{} of \ownSpectraCases{} cases, and CCSDS~123
+beats \neve{} in all \ownCcsdsCases, with \ownCcsdsPct\,\% fewer bytes.
+\item \textbf{The wrong kind of bound.} With absolute bounds taken from the range of the
+Nyx fields, \neve{} gave the smallest file in \ownNyxAbsWins{} of \ownNyxAbsCases{} cases,
+and the result means little: even the tightest of those bounds is larger than most
+densities, and \ownNyxBadPct\,\% of the decoded densities came out at or below zero. The
+field needs a relative bound. With one, every value stays positive and the margin is
+\ownNyxPct\,\%.
+\item \textbf{Speed.} On \ownSpeedMB\,MB of these fields SZ3 read \ownReadSlower{} times
+faster than \neve{} on one core (\ownReadSzMBs{} against \ownReadMBs\,MB\,s$^{-1}$) and
+wrote about \ownWriteSlower{} times faster.
+\end{itemize}
+
+So on smooth floating-point fields from ocean, atmosphere, fluid and seismic sources the
+files come out a few per cent to a third smaller than the best of the general codecs, and
+on integer images at tight bounds, or against a codec made for one instrument, they do
+not. No array in that study has more than \ownMaxValuesM{} million values, and the counts
+are paired comparisons within a handful of sources, not a rate to expect on new data. That
+is the reason the recipe starts with a measurement.
+
+\section{Limits}\label{sec:limits}
+
+\begin{itemize}\setlength{\itemsep}{1pt}
+\item \textbf{Scope.} Eighteen surface variables from 1979. No pressure levels, no ensemble, nothing before
+1979. Anything that needs the upper air still needs another source.
+\item \textbf{ERA5-Land is younger.} It is partly published. The check against its
+source covers a 1\,\% sample of twenty of its thirty variables
+(Section~\ref{sec:landrivals}); the other ten, runoff among them, rest on the writer's own
+checks and a pilot of four weeks. Its coarse version is a
+subsample in space and time, so it can alias: a four-hourly sample of an hourly
+field misses the peak of the day unless the peak falls on a sampled hour.
+\item \textbf{Totals of sparse fields.} The constant that restores a total can only add.
+Where values sit just above the bound the total comes out high: runoff in ERA5-Land by
+about \landRunoffStandardOff\,\% globally at the standard profile, and by much more in
+single pieces (Section~\ref{sec:land}). Precipitation totals agree across profiles within
+\landRainAgree\,\% globally, but a single dry piece can be off by a large fraction of
+its small total.
+\item \textbf{What the bound covers.} The guarantee is on each value. Derived quantities
+are not bounded: a difference of two values can be off by twice the bound, and gradients,
+spectra and extremes of derived fields carry errors we have characterised only in
+part. The quantisation error is roughly uniform within the bound, so its mean size is
+larger than that of a wavelet coder at the same maximum.
+\item \textbf{Point reads.} A long series at one point downloads about a thousand times
+more than it uses. The layout is a compromise across maps, regions and
+training.
+\item \textbf{Whole days.} One hour costs the decoding of 24, and a block cannot be cut
+at arbitrary hours.
+\item \textbf{Tuned to hourly 0.25$^\circ$ fields.} As Section~\ref{sec:anchor} shows, the
+time prediction hurts at coarser spacing. Outside ERA5 the codec has been tried on arrays
+of a few megabytes from a dozen sources (Section~\ref{sec:own}), not on another dataset of
+this size, and it is several times slower than SZ3.
+\item \textbf{Other codecs' builds.} One build of SPERR turned out to be far from its
+best (Section~\ref{sec:sample}). SZ3 and ZFP were cross-checked against the benchmark's
+builds; EBCC and the Open-Meteo format were not. Most rows of Table~\ref{tab:ownstudy}
+still rest on the weak SPERR build.
+\item \textbf{Evidence on training} is two experiments, described with their weaknesses in
+Section~\ref{sec:proto}.
+\item \textbf{Hosting.} The data sit on a free public host. If its terms change the files
+would have to move; they are ordinary files and any server that answers range requests
+will do.
+\item \textbf{One author, no peer review yet.} The comparisons were run by the party with
+an interest in their outcome. Everything needed to rerun them is public, and the
+ClimateBenchPress run uses that benchmark's code for every number.
+\end{itemize}
+
+\section{Conclusion}
+
+The record that weather and climate work depends on does not have to live in a data
+centre to be usable. With a bound the reader chooses, files cut into tile-days, and a
+decoder fast enough to hide the cuts, eighteen variables of hourly ERA5 from 1979 become
+something a person can explore from home: megabytes and seconds for a question, minutes
+for a first trained model, and a portable drive for everything. The same design holds at
+0.1$^\circ$, where ERA5-Land adds a coarse version of the globe that arrives first. The compression that makes this possible
+was built as a means, and measured against the field it holds up better than we expected:
+smaller files than SZ3, ZFP, EBCC and the Open-Meteo format in most cases on ERA5,
+smaller than SPERR on wind and temperature, and larger than SPERR on mean sea-level
+pressure and behind it in mean error. The benchmark was also the most useful test we ran, because it found an assumption
+we had not examined. None of this is specific to ERA5. The profiler, the writer and the
+readers are released, and on small arrays from other sciences the codec kept its margin on
+smooth fields and lost it on integer images and against a specialist codec; anyone with a
+large grid of their own can measure in a few seconds which of the two they have.
+
+\section*{Availability}
+
+This paper: \doi{10.5281/zenodo.25320664}; its source is in the folder \code{paper-access} of
+the repository.
+Code (MIT): \url{https://github.com/pgodlews/neve}, version 0.6.1, also on PyPI as
+\code{neve}. It is archived at \doi{10.5281/zenodo.25108407}, which resolves to the
+latest version; version 0.6.1 is \doi{10.5281/zenodo.25302730}. Data (CC BY 4.0): \cite{nevedata} and \cite{nevelanddata}. The format specification, the
+benchmark adapter, the result files and the scripts that produce every table, figure and
+number in this paper are in the repository, and one script
+(\code{paper-access/make.py}) regenerates them. The study of other data used in
+Section~\ref{sec:own} is on the branch \code{research/hier2} of the same repository, with
+its result files and the address and checksum of every input.
+The datasets contain modified Copernicus Climate Change Service information (1979--2026).
+Neither the European Commission nor ECMWF is responsible for any use made of them.
+
+\section*{Acknowledgements}
+
+ERA5 is produced by ECMWF for the Copernicus Climate Change Service, and ARCO-ERA5 by
+Google Research; this work only repackages theirs. The authors of ClimateBenchPress made a
+benchmark that an outsider could run in an afternoon. The software, the experiments and
+this manuscript were produced with substantial help from AI coding assistants (Anthropic
+Claude, OpenAI Codex and Google Gemini). The author is responsible for the content.
+
+\begin{thebibliography}{20}
+\setlength{\itemsep}{3pt}\small
+\bibitem{era5} H. Hersbach et al. The ERA5 global reanalysis. \emph{Quarterly Journal of the Royal Meteorological Society} 146, 1999--2049 (2020). \doi{10.1002/qj.3803}.
+\bibitem{era5cds} H. Hersbach et al. ERA5 hourly data on single levels from 1940 to present. Copernicus Climate Change Service Climate Data Store (2023). \doi{10.24381/cds.adbb2d47}.
+\bibitem{arco} R. W. Carver and A. Merose. ARCO-ERA5: An analysis-ready cloud-optimized reanalysis dataset. \emph{22nd Conference on Artificial Intelligence for Environmental Science}, American Meteorological Society (2023). \url{https://github.com/google-research/arco-era5}.
+\bibitem{sz3} X. Liang et al. SZ3: A modular framework for composing prediction-based error-bounded lossy compressors. \emph{IEEE Transactions on Big Data} 9, 485--498 (2023). \doi{10.1109/TBDATA.2022.3201176}.
+\bibitem{qoz} J. Liu et al. Dynamic quality metric oriented error-bounded lossy compression for scientific datasets. \emph{SC22} (2022). \doi{10.1109/SC41404.2022.00067}.
+\bibitem{zfp} P. Lindstrom. Fixed-rate compressed floating-point arrays. \emph{IEEE Transactions on Visualization and Computer Graphics} 20, 2674--2683 (2014). \doi{10.1109/TVCG.2014.2346458}.
+\bibitem{sperr} S. Li, P. Lindstrom and J. Clyne. Lossy scientific data compression with SPERR. \emph{IEEE International Parallel and Distributed Processing Symposium}, 1007--1017 (2023). \doi{10.1109/IPDPS54959.2023.00104}.
+\bibitem{ebcc} L. Huang et al. EBCC v0.2: error bounded compression for weather and climate applications (2025, revised 2026). \href{https://arxiv.org/abs/2510.22265}{arXiv:2510.22265}.
+\bibitem{klower} M. Kl\"ower, M. Razinger, J. J. Dominguez, P. D. D\"uben and T. N. Palmer. Compressing atmospheric data into its real information content. \emph{Nature Computational Science} 1, 713--724 (2021). \doi{10.1038/s43588-021-00156-2}.
+\bibitem{cbp} T. Reichelt et al. ClimateBenchPress (v1.0): a benchmark for lossy compression of climate data. \emph{Geoscientific Model Development} 19, 5933--5960 (2026). \doi{10.5194/gmd-19-5933-2026}.
+\bibitem{safeguards} J. Tyree et al. Compression Safeguards: building trust into lossy data compression. \emph{Geoscientific Model Development} 19, 11265--11335 (2026). \doi{10.5194/gmd-19-11265-2026}.
+\bibitem{cra5} T. Han, Z. Chen, S. Guo, W. Xu and L. Bai. CRA5: Extreme compression of ERA5 for portable global climate and weather research via an efficient variational transformer (2024). \href{https://arxiv.org/abs/2405.03376}{arXiv:2405.03376}.
+\bibitem{land} J. Mu\~noz-Sabater et al. ERA5-Land: a state-of-the-art global reanalysis dataset for land applications. \emph{Earth System Science Data} 13, 4349--4383 (2021). \doi{10.5194/essd-13-4349-2021}.
+\bibitem{openmeteo} Open-Meteo. Open-Meteo file format library in C and Swift. \url{https://github.com/open-meteo/om-file-format}.
+\bibitem{nevedata} P. Godlewski. N\'ev\'e ERA5, version 1. Hugging Face (2026). \doi{10.57967/hf/12409}.
+\bibitem{hierstudy} P. Godlewski. hier2 on grids other than ERA5: result files and reproduction guide. Branch \code{research/hier2} of the N\'ev\'e repository, commit \code{a6dce27} (2026). \url{https://github.com/pgodlews/neve/tree/research/hier2}.
+\bibitem{ncep} E. Kalnay et al. The NCEP/NCAR 40-year reanalysis project. \emph{Bulletin of the American Meteorological Society} 77, 437--471 (1996). \doi{10.1175/1520-0477(1996)077<0437:TNYRP>2.0.CO;2}.
+\bibitem{athena} J. M. Stone, K. Tomida, C. J. White and K. G. Felker. The Athena++ adaptive mesh refinement framework: design and magnetohydrodynamic solvers. \emph{The Astrophysical Journal Supplement Series} 249, 4 (2020). \doi{10.3847/1538-4365/ab929b}.
+\bibitem{sdrbench} K. Zhao et al. SDRBench: scientific data reduction benchmark for lossy compressors. \emph{IEEE International Conference on Big Data}, 2716--2724 (2020). \doi{10.1109/BigData50022.2020.9378449}.
+\bibitem{hpez} J. Liu et al. High-performance effective scientific error-bounded lossy compression with auto-tuned multi-component interpolation. \emph{Proceedings of the ACM on Management of Data} 2(1), 1--27 (2024). \doi{10.1145/3639259}.
+\bibitem{mgard} Q. Gong et al. MGARD: a multigrid framework for high-performance, error-controlled data compression and refactoring. \emph{SoftwareX} 24, 101590 (2023). \doi{10.1016/j.softx.2023.101590}.
+\bibitem{cliz} Z. Jian et al. CliZ: optimizing lossy compression for climate datasets with adaptive fine-tuned data prediction. \emph{IEEE International Parallel and Distributed Processing Symposium}, 417--429 (2024). \doi{10.1109/IPDPS57955.2024.00044}.
+\bibitem{ccsds} Consultative Committee for Space Data Systems. Low-complexity lossless and near-lossless multispectral and hyperspectral image compression. Blue Book CCSDS 123.0-B-2 (2019).
+\bibitem{nevelanddata} P. Godlewski. N\'ev\'e ERA5-Land. Hugging Face (2026). \doi{10.57967/hf/12526}.
+\end{thebibliography}
+
+\appendix
+\section{Supplementary tables}
+
+\begin{table}[h]
+\centering\footnotesize
+\begin{adjustbox}{max width=\linewidth}
+\begin{tabular}{lllrrrr}
+\toprule
+example & tool & variable & MB & requests & tile-days & seconds \\
+\midrule
+\tabinput{gen/tab_costs.tex}
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\caption{Every data-reading call of the eight worked examples, in order of download size.
+A tile-day is one tile for one day. Seconds are inside the tool: fetching, decoding and
+statistics, not drawing.}
+\label{tab:costs}
+\end{table}
+
+\begin{table}[h]
+\centering\small
+\begin{adjustbox}{max width=\linewidth}
+\begin{tabular}{lrccccc}
+\toprule
+ & bound & 1 h & 3 h & 6 h & 12 h & 24 h \\
+\midrule
+\tabinput{gen/tab_spacing.tex}
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\caption{The values behind Figure~\ref{fig:spacing}: size of 21 separately coded fields
+against the same fields coded as one block, in per cent, for the two start dates (lower /
+higher). Positive: coding together is smaller.}
+\label{tab:spacing}
+\end{table}
+
+\begin{table}[h]
+\centering\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{adjustbox}{max width=\linewidth}
+\begin{tabular}{l lrr lrr lrr}
+\toprule
+ & \multicolumn{3}{c}{tier 0} & \multicolumn{3}{c}{tier 2} & \multicolumn{3}{c}{tier 4} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}\cmidrule(lr){8-10}
+ & bound & bits & ratio & bound & bits & ratio & bound & bits & ratio \\
+\midrule
+\tabinput{gen/tab_pervar.tex}
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\caption{ERA5 sample by variable. Bits: \neve's median bits per value. Ratio: total bytes
+of the best other valid codec, chosen per case, over \neve's; above 1 means \neve{} is
+smaller, and ratios below 1 are in italics.}
+\label{tab:pervar}
+\end{table}
+
+\end{document}

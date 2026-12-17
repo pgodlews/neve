@@ -1,0 +1,7 @@
+field,bound,codec,sample_setup_bytes,sample_setup_ratio,benchmark_ratio,sample_over_benchmark_size
+10u,0.062,sperr,12940214,13.479,25.182,1.868
+10u,0.062,sz3,7808771,22.337,21.700,0.971
+10u,0.062,zfp,27693168,6.298,6.265,0.995
+msl,6.0,sperr,10750261,16.225,53.193,3.278
+msl,6.0,sz3,4534450,38.466,34.343,0.893
+msl,6.0,zfp,22754136,7.666,7.617,0.994

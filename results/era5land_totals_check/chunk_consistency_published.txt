@@ -1,0 +1,54 @@
+published ro 2024-05-01:
+   global totals: {'standard': 1285.056, 'compact': 1283.3603} | pairwise % diff: {'standard-compact': np.float64(0.13196)}
+   chunks with rain 343; agree to float precision 259; standard higher in 50 chunks by +0.27510% of the global total; compact higher in 34 by +0.14314%
+   chunk lat 61.2 lon 144.0: standard total 0.8256, compact total 0.5477, standard-compact = +50.72% of the chunk
+   chunk lat 42.0 lon 288.0: standard total 0.2574, compact total 0.3904, standard-compact = -34.08% of the chunk
+   chunk lat 70.8 lon 86.4: standard total 3.6031, compact total 2.7321, standard-compact = +31.88% of the chunk
+   chunk lat 61.2 lon 163.2: standard total 0.4668, compact total 0.3865, standard-compact = +20.76% of the chunk
+   chunks with >=0.01% of the global total: 222; |standard-compact| > 1% of the chunk in 28, > 5% in 10
+published sro 2024-05-01:
+   global totals: {'standard': 399.0386, 'compact': 399.0411} | pairwise % diff: {'standard-compact': np.float64(-0.00062)}
+   chunks with rain 337; agree to float precision 334; standard higher in 1 chunks by +0.00003% of the global total; compact higher in 2 by +0.00065%
+   chunk lat 70.8 lon 316.8: standard total 0.2162, compact total 0.2185, standard-compact = -1.06% of the chunk
+   chunk lat 61.2 lon 316.8: standard total 0.0824, compact total 0.0826, standard-compact = -0.34% of the chunk
+   chunk lat 80.4 lon 153.6: standard total 0.3819, compact total 0.3818, standard-compact = +0.03% of the chunk
+   chunk lat -6.0 lon 316.8: standard total 0.0473, compact total 0.0473, standard-compact = -0.00% of the chunk
+   chunks with >=0.01% of the global total: 163; |standard-compact| > 1% of the chunk in 1, > 5% in 0
+published smlt 2024-05-01:
+   global totals: {'standard': 770.5212, 'compact': 770.5407} | pairwise % diff: {'standard-compact': np.float64(-0.00253)}
+   chunks with rain 142; agree to float precision 123; standard higher in 14 chunks by +0.00098% of the global total; compact higher in 5 by +0.00351%
+   chunk lat 61.2 lon 316.8: standard total 0.0824, compact total 0.0828, standard-compact = -0.45% of the chunk
+   chunk lat 61.2 lon 297.6: standard total 6.4080, compact total 6.4329, standard-compact = -0.39% of the chunk
+   chunk lat 80.4 lon 19.2: standard total 0.3680, compact total 0.3692, standard-compact = -0.33% of the chunk
+   chunk lat 70.8 lon 249.6: standard total 0.1757, compact total 0.1752, standard-compact = +0.26% of the chunk
+   chunks with >=0.01% of the global total: 102; |standard-compact| > 1% of the chunk in 0, > 5% in 0
+published sf 2024-05-01:
+   global totals: {'standard': 998.8092, 'compact': 998.7979} | pairwise % diff: {'standard-compact': np.float64(0.00113)}
+   chunks with rain 278; agree to float precision 276; standard higher in 2 chunks by +0.00113% of the global total; compact higher in 0 by +0.00000%
+   chunk lat -63.6 lon 336.0: standard total 1.1957, compact total 1.1845, standard-compact = +0.95% of the chunk
+   chunk lat -82.8 lon 249.6: standard total 3.0430, compact total 3.0430, standard-compact = -0.00% of the chunk
+   chunk lat -73.2 lon 259.2: standard total 3.6740, compact total 3.6740, standard-compact = +0.00% of the chunk
+   chunk lat 70.8 lon 57.6: standard total 5.8705, compact total 5.8705, standard-compact = -0.00% of the chunk
+   chunks with >=0.01% of the global total: 215; |standard-compact| > 1% of the chunk in 0, > 5% in 0
+published tp 2022-01-01:
+   global totals: {'fine': 3377.1039, 'standard': 3377.1269, 'compact': 3376.9948} | pairwise % diff: {'fine-standard': np.float64(-0.00068), 'fine-compact': np.float64(0.00323), 'standard-compact': np.float64(0.00391)}
+   chunks with rain 448; at least two profiles agree to float precision in 439; undetermined 9 (spread there 0.00401% of global total)
+   fine: stands apart in 20 chunks: surplus +0.00307%  deficit -0.00000% of the global total
+   standard: stands apart in 1 chunks: surplus +0.00001%  deficit -0.00000% of the global total
+   compact: stands apart in 0 chunks: surplus +0.00000%  deficit -0.00000% of the global total
+   chunk lat -82.8 lon 182.4: fine total 1.0392, compact total 1.0131, fine-compact = +2.57% of the chunk
+   chunk lat -82.8 lon 278.4: fine total 1.5543, compact total 1.5270, fine-compact = +1.79% of the chunk
+   chunk lat -63.6 lon 249.6: fine total 0.5803, compact total 0.5793, fine-compact = +0.18% of the chunk
+   chunk lat 70.8 lon 38.4: fine total 14.2048, compact total 14.1859, fine-compact = +0.13% of the chunk
+   chunks with >=0.01% of the global total: 279; |fine-compact| > 1% of the chunk in 2, > 5% in 0
+published tp 2022-07-01:
+   global totals: {'fine': 3855.2858, 'standard': 3855.3618, 'compact': 3855.4897} | pairwise % diff: {'fine-standard': np.float64(-0.00197), 'fine-compact': np.float64(-0.00529), 'standard-compact': np.float64(-0.00332)}
+   chunks with rain 448; at least two profiles agree to float precision in 442; undetermined 6 (spread there 0.00571% of global total)
+   fine: stands apart in 12 chunks: surplus +0.00008%  deficit -0.00003% of the global total
+   standard: stands apart in 0 chunks: surplus +0.00000%  deficit -0.00000% of the global total
+   compact: stands apart in 0 chunks: surplus +0.00000%  deficit -0.00000% of the global total
+   chunk lat 32.4 lon 0.0: fine total 0.4245, compact total 0.6372, fine-compact = -33.37% of the chunk
+   chunk lat -63.6 lon 268.8: fine total 1.8540, compact total 1.8551, fine-compact = -0.06% of the chunk
+   chunk lat -63.6 lon 259.2: fine total 5.1520, compact total 5.1499, fine-compact = +0.04% of the chunk
+   chunk lat -82.8 lon 144.0: fine total 0.4028, compact total 0.4028, fine-compact = -0.00% of the chunk
+   chunks with >=0.01% of the global total: 279; |fine-compact| > 1% of the chunk in 1, > 5% in 1

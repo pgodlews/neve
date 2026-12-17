@@ -1,0 +1,12 @@
+source (24, 721, 1440) tiles 256 wet frac 0.6538690877510659 wet quantiles 1,10,50,90: [7.18981028e-07 2.15321779e-06 2.50954181e-05 3.77841294e-04] share of wet <= 1e-5: 0.3211022581357719
+tier eb | mass_err% tiles_with_S wet_tiles_without_S deficit<0 c@floor c@cap surplus% deficit%
+real ERA5 day            tier 0 eb=0.001: -0.00062% | 256 0 0 0 0 | +0.00000 -0.00062
+real ERA5 day            tier 1 eb=0.0005: -0.00062% | 256 0 0 0 0 | +0.00000 -0.00062
+real ERA5 day            tier 2 eb=0.0001: -0.00062% | 256 0 0 0 0 | +0.00000 -0.00062
+real ERA5 day            tier 3 eb=5e-05: -0.00062% | 256 0 0 0 0 | +0.00000 -0.00062
+real ERA5 day            tier 4 eb=1e-05: +0.00250% | 256 0 3 13 0 | +0.00309 -0.00059
+same, rounded to 1e-5 m  tier 0 eb=0.001: -0.00000% | 256 0 0 8 0 | +0.00000 -0.00000
+same, rounded to 1e-5 m  tier 1 eb=0.0005: +0.00000% | 256 0 0 8 0 | +0.00000 -0.00000
+same, rounded to 1e-5 m  tier 2 eb=0.0001: -0.00000% | 256 0 0 8 0 | +0.00000 -0.00000
+same, rounded to 1e-5 m  tier 3 eb=5e-05: +0.33517% | 256 0 3 161 0 | +0.33517 -0.00000
+same, rounded to 1e-5 m  tier 4 eb=1e-05: +0.44434% | 0 256 248 0 0 | +0.44434 +0.00000

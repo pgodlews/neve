@@ -1,0 +1,12 @@
+published tp 2022-01-01:
+   global totals: {'fine': 3377.1039, 'standard': 3377.1269, 'compact': 3376.9948} | pairwise % diff: {'fine-standard': np.float64(-0.00068), 'fine-compact': np.float64(0.00323), 'standard-compact': np.float64(0.00391)}
+   chunks with rain 448; at least two profiles agree to float precision in 439; undetermined 9 (spread there 0.00401% of global total)
+   fine: stands apart in 20 chunks: surplus +0.00307%  deficit -0.00000% of the global total
+   standard: stands apart in 1 chunks: surplus +0.00001%  deficit -0.00000% of the global total
+   compact: stands apart in 0 chunks: surplus +0.00000%  deficit -0.00000% of the global total
+published tp 2022-07-01:
+   global totals: {'fine': 3855.2858, 'standard': 3855.3618, 'compact': 3855.4897} | pairwise % diff: {'fine-standard': np.float64(-0.00197), 'fine-compact': np.float64(-0.00529), 'standard-compact': np.float64(-0.00332)}
+   chunks with rain 448; at least two profiles agree to float precision in 442; undetermined 6 (spread there 0.00571% of global total)
+   fine: stands apart in 12 chunks: surplus +0.00008%  deficit -0.00003% of the global total
+   standard: stands apart in 0 chunks: surplus +0.00000%  deficit -0.00000% of the global total
+   compact: stands apart in 0 chunks: surplus +0.00000%  deficit -0.00000% of the global total

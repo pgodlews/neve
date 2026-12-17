@@ -1,0 +1,14 @@
+simulated ro 2023-05-01 (source known):
+   global totals: {'standard': 1236.5277, 'compact': 1235.944} | pairwise % diff: {'standard-compact': np.float64(0.04721)}
+   [truth known] standard: mass err +0.31327% ; chunks exact 639/343 ; surplus chunks 64 carry +0.32748% ; deficit chunks 19 carry -0.01421%
+   [truth known] compact: mass err +0.26592% ; chunks exact 702/343 ; surplus chunks 18 carry +0.27186% ; deficit chunks 2 carry -0.00594%
+   chunks with rain 343; agree to float precision 256; standard higher in 59 chunks by +0.33195% of the global total; compact higher in 28 by +0.28475%
+simulated tp from EODC 2022-01-01 (source known):
+   global totals: {'fine': 3385.8564, 'standard': 3364.245, 'compact': 3363.8782} | pairwise % diff: {'fine-standard': np.float64(0.63828), 'fine-compact': np.float64(0.64912), 'standard-compact': np.float64(0.01083)}
+   [truth known] fine: mass err +0.65338% ; chunks exact 301/437 ; surplus chunks 415 carry +0.65339% ; deficit chunks 6 carry -0.00001%
+   [truth known] standard: mass err +0.01093% ; chunks exact 708/437 ; surplus chunks 14 carry +0.01093% ; deficit chunks 0 carry -0.00000%
+   [truth known] compact: mass err +0.00003% ; chunks exact 721/437 ; surplus chunks 1 carry +0.00003% ; deficit chunks 0 carry -0.00000%
+   chunks with rain 437; at least two profiles agree to float precision in 422; undetermined 15 (spread there 0.01089% of global total)
+   fine: stands apart in 406 chunks: surplus +0.64787%  deficit -0.00000% of the global total
+   standard: stands apart in 0 chunks: surplus +0.00000%  deficit -0.00000% of the global total
+   compact: stands apart in 0 chunks: surplus +0.00000%  deficit -0.00000% of the global total

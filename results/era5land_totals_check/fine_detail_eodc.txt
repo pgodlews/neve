@@ -1,0 +1,17 @@
+/private/tmp/claude-501/s/510205274951/scratchpad/rain-fine/fine_detail.py:14: RuntimeWarning: invalid value encountered in cast
+  k = np.rint(x / 1e-5).astype(np.int64)
+area (24, 480, 1440) mass_err_pct 0.2460151048539885 max c over chunks 0.0 chunks with S 0 of 43
+min decoded value on wet cells / eb: 1.69565889107659e-06
+    k         n share_wet mean_err/eb  err_%tot | share of cells with err/eb in: -1 | (-1,0) | 0 | (0,1) | +1
+        1    418265    0.1877      0.4551    0.2553 | 0.004 0.145 0.005 0.629 0.217
+        2    184222    0.0827     -0.0333   -0.0082 | 0.002 0.500 0.063 0.434 0.001
+        3    126123    0.0566      0.0071    0.0012 | 0.002 0.494 0.007 0.481 0.016
+        4     98987    0.0444     -0.0077   -0.0010 | 0.002 0.497 0.015 0.484 0.002
+        5     82593    0.0371      0.0012    0.0001 | 0.002 0.496 0.006 0.488 0.008
+ 6-10 odd    111279    0.0499      0.0008    0.0001 | 0.002 0.496 0.006 0.491 0.006
+6-10 even    172234    0.0773     -0.0062   -0.0014 | 0.002 0.498 0.010 0.488 0.002
+  11- odd    527659    0.2368     -0.0000   -0.0000 | 0.002 0.496 0.006 0.493 0.003
+ 11- even    506908    0.2275     -0.0001   -0.0000 | 0.002 0.495 0.007 0.494 0.002
+k=1 cells decoded/eb histogram (0,.25,.5,.75,1,1.25,1.5,1.75,1.995,2.01): [0.0853, 0.0308, 0.0187, 0.0159, 0.1197, 0.1392, 0.1962, 0.1777, 0.2166]
+pack decode == loop decode: True | pack size MB 0.536976
+preview (stride 4) mass_err_pct vs subsampled source: 0.2906142698487214

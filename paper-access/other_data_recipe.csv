@@ -1,0 +1,5 @@
+name,shape,nan_fraction,eb,rtol,raw_bytes,profile_s,est_pack_bytes,chunks,order,write_s,pack_bytes,header_index_bytes,one_chunk_bytes,max_error_over_bound,open_bytes,open_requests,point_bytes,point_requests,cube_bytes,cube_requests,plane_bytes,plane_requests
+ncep_air,345x73x144,0.0000,0.05,,14506560,0.22,1315395,16x64x64,spatial-major,0.40,1385099,3520,1275406,0.999756,196608,1,541460,1,302019,2,63598,6
+roms_salt,30x191x371,0.2544,0.01,,8503320,0.09,686914,16x64x64,spatial-major,0.21,625360,1215,609668,0.999832,196608,1,46057,1,136483,2,619071,1
+athena_dens,128x128x128,0.0000,2.18499e-05,,8388608,0.11,546962,16x64x64,spatial-major,0.18,487504,1138,464317,0.998418,196608,1,117111,1,32764,1,63272,4
+nyx_density,16x512x512,0.0000,,0.01,16777216,0.03,922130,16x64x64,spatial-major,0.39,1042588,1857,1009270,0.999964,196608,1,17459,1,68744,2,1040731,1

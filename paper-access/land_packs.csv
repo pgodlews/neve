@@ -1,0 +1,3 @@
+var,chunks,sparse_chunks,header_index_bytes,base_bytes,detail_bytes,pack_bytes,order,base_order,codec
+t2m,22382,8494,1075568,13095588,214154094,228325250,spatial-major,axis0-major,hier2
+tp,22382,8494,1075716,19004063,37289916,57369695,spatial-major,axis0-major,ewd2+hier2

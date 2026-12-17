@@ -1,0 +1,30 @@
+valid cells 53108712 | wet maps identical across profiles: True | wet frac 0.5845101647353075
+global land totals (m summed over cells*hours): {'fine': np.float64(3377.1039), 'standard': np.float64(3377.1269), 'compact': np.float64(3376.9948)}
+fine vs standard: -0.00068 %   fine vs compact: +0.00323 %   standard vs compact: +0.00391 %
+
+[fine] eb=1e-05: wet cells 31042582, set to c (S) 16493330 = 53.13% of wet; mass carried by c cells 0.719% of total
+   chunks with wet cells 448, with S 440; c/eb quantiles over chunks with S (5,25,50,75,95): [0.0685, 0.0992, 0.1281, 0.1682, 0.2799]
+   chunks with S and c < 1e-7 m (c stuck at its floor, i.e. deficit <= ~0): 7; c >= 0.999 eb (capped): 1; wet chunks without S: 8
+   wet non-S decoded values: min 3.388e-21; share below eb 1.77%
+
+[standard] eb=0.0001: wet cells 31042582, set to c (S) 25420784 = 81.89% of wet; mass carried by c cells 7.530% of total
+   chunks with wet cells 448, with S 447; c/eb quantiles over chunks with S (5,25,50,75,95): [0.0092, 0.0395, 0.0863, 0.1353, 0.2139]
+   chunks with S and c < 1e-7 m (c stuck at its floor, i.e. deficit <= ~0): 1; c >= 0.999 eb (capped): 0; wet chunks without S: 1
+   wet non-S decoded values: min 2.711e-20; share below eb 2.50%
+
+[compact] eb=0.0005: wet cells 31042582, set to c (S) 29230879 = 94.16% of wet; mass carried by c cells 27.379% of total
+   chunks with wet cells 448, with S 448; c/eb quantiles over chunks with S (5,25,50,75,95): [0.0019, 0.0106, 0.0357, 0.1015, 0.1818]
+   chunks with S and c < 1e-7 m (c stuck at its floor, i.e. deficit <= ~0): 0; c >= 0.999 eb (capped): 0; wet chunks without S: 0
+   wet non-S decoded values: min 2.168e-19; share below eb 3.43%
+
+EODC grid match: valid cells in both 53108712 of 53108712 / 53108712
+   published fine vs EODC on common cells: total +0.3932 %, max |diff| 1.500e-05 (eb + 0.5e-5 = 1.50e-05), corr 0.999933
+   published standard vs EODC on common cells: total +0.3939 %, max |diff| 1.050e-04 (eb + 0.5e-5 = 1.05e-04), corr 0.997786
+   published compact vs EODC on common cells: total +0.3900 %, max |diff| 5.049e-04 (eb + 0.5e-5 = 5.05e-04), corr 0.976681
+   cells wet in the published packs (ARCO source > 1e-8 m): 31042582; of these EODC stores 0: 46.0%, 1e-5: 15.0%
+   cells dry in the published packs but > 0 in EODC: 0
+   fine: share of wet cells with source <= 1e-5 m that decoded to 0 and got c: 53.1%
+   EODC level 0 (46.0% of wet): fine decode mean 1.514e-06, median 1.349e-06; mean(fine - EODC) = +0.151 eb
+   EODC level 1 (15.0% of wet): fine decode mean 8.499e-06, median 2.840e-06; mean(fine - EODC) = -0.150 eb
+   EODC level 2 (6.7% of wet): fine decode mean 2.029e-05, median 2.000e-05; mean(fine - EODC) = +0.029 eb
+   EODC level 3 (4.1% of wet): fine decode mean 2.957e-05, median 2.959e-05; mean(fine - EODC) = -0.043 eb

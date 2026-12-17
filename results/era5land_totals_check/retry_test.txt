@@ -1,0 +1,15 @@
+tp fine eb=1e-05 from eodc_tp_2022-01-01.npy
+   max halvings 0: mass err +0.65338% | max |err| 1.0000 eb | chunks re-encoded 416/451 | pack 3.806 MB | worst chunk-total error among chunks >=0.01% of total: 42.346% | verify ok (722)
+   max halvings 1: mass err -0.01573% | max |err| 1.0000 eb | chunks re-encoded 416/451 | pack 4.681 MB | worst chunk-total error among chunks >=0.01% of total: 3.321% | verify ok (722)
+   max halvings 2: mass err -0.00756% | max |err| 1.0000 eb | chunks re-encoded 416/451 | pack 4.863 MB | worst chunk-total error among chunks >=0.01% of total: 2.186% | verify ok (722)
+   max halvings 4: mass err -0.00144% | max |err| 1.0000 eb | chunks re-encoded 416/451 | pack 5.908 MB | worst chunk-total error among chunks >=0.01% of total: 0.209% | verify ok (722)
+ro standard eb=1e-05 from cds_ro_2023-05-01.npy
+   max halvings 0: mass err +0.31327% | max |err| 1.0000 eb | chunks re-encoded 77/448 | pack 2.343 MB | worst chunk-total error among chunks >=0.01% of total: 23.406% | verify ok (722)
+   max halvings 1: mass err +0.00165% | max |err| 1.0000 eb | chunks re-encoded 77/448 | pack 2.463 MB | worst chunk-total error among chunks >=0.01% of total: 4.626% | verify ok (722)
+   max halvings 2: mass err +0.00224% | max |err| 1.0000 eb | chunks re-encoded 77/448 | pack 2.544 MB | worst chunk-total error among chunks >=0.01% of total: 0.777% | verify ok (722)
+   max halvings 4: mass err +0.00044% | max |err| 1.0000 eb | chunks re-encoded 77/448 | pack 2.670 MB | worst chunk-total error among chunks >=0.01% of total: 0.063% | verify ok (722)
+ro compact eb=0.0001 from cds_ro_2023-05-01.npy
+   max halvings 0: mass err +0.26592% | max |err| 1.0000 eb | chunks re-encoded 20/448 | pack 1.039 MB | worst chunk-total error among chunks >=0.01% of total: 14.304% | verify ok (722)
+   max halvings 1: mass err +0.00643% | max |err| 1.0000 eb | chunks re-encoded 20/448 | pack 1.061 MB | worst chunk-total error among chunks >=0.01% of total: 1.864% | verify ok (722)
+   max halvings 2: mass err +0.00034% | max |err| 1.0000 eb | chunks re-encoded 20/448 | pack 1.066 MB | worst chunk-total error among chunks >=0.01% of total: 0.776% | verify ok (722)
+   max halvings 4: mass err +0.00020% | max |err| 1.0000 eb | chunks re-encoded 20/448 | pack 1.067 MB | worst chunk-total error among chunks >=0.01% of total: 0.056% | verify ok (722)
