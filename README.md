@@ -2,6 +2,7 @@
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25108407.svg)](https://doi.org/10.5281/zenodo.25108407)
 [![Dataset DOI](https://img.shields.io/badge/dataset%20DOI-10.57967%2Fhf%2F12409-blue)](https://doi.org/10.57967/hf/12409)
+[![Paper DOI](https://img.shields.io/badge/paper%20DOI-10.5281%2Fzenodo.25320664-blue)](https://doi.org/10.5281/zenodo.25320664)
 
 [![Total column water vapour over the Atlantic and North America on a globe, drawn from the Névé ERA5 dataset. Across the bottom: "A névé is snow that has been compressed but has not yet turned to ice: smaller, still recognisably snow, not the original. That is what these data are: not lossless, but never further from their source than they say."](https://raw.githubusercontent.com/pgodlews/neve/main/docs/hero.jpg)](https://pgodlews.github.io/neve/globe/?source=era5&var=tcwv&date=2024-10-09&hour=12&sun=lighting&shade=0.15&opacity=0.95&orbit=0&lines=0.45#13/-68/2.6)
 
@@ -33,6 +34,10 @@ this repository:
 * `neve-mcp`: an MCP server that lets AI assistants answer weather questions from the
   data ([below](#asking-an-ai-assistant-mcp)).
 * The file format, byte by byte: [`FORMAT.md`](https://github.com/pgodlews/neve/blob/main/FORMAT.md); what changed: [`CHANGELOG.md`](https://github.com/pgodlews/neve/blob/main/CHANGELOG.md).
+* The paper, *Névé: error-bounded ERA5 that a laptop and a home connection can use*
+  ([PDF](https://github.com/pgodlews/neve/blob/main/paper-access/neve-paper.pdf),
+  [doi:10.5281/zenodo.25320664](https://doi.org/10.5281/zenodo.25320664)), with its source and the
+  scripts that rebuild every number in it: [`paper-access/`](https://github.com/pgodlews/neve/tree/main/paper-access).
 
 ## Install
 
@@ -390,3 +395,12 @@ resolves to the latest version (each release also has its own DOI on Zenodo).
 Cite the Névé ERA5 dataset through its DOI,
 [10.57967/hf/12409](https://doi.org/10.57967/hf/12409) (version 1 on Hugging Face), and
 please also cite ERA5 (Hersbach et al., 2020).
+Cite the Névé ERA5-Land dataset through its DOI,
+[10.57967/hf/12526](https://doi.org/10.57967/hf/12526), and please also cite ERA5-Land
+(Muñoz-Sabater et al., 2021).
+
+The design, the measurements behind it and the comparison with other codecs are described
+in the paper:
+
+> P. Godlewski. *Névé: error-bounded ERA5 that a laptop and a home connection can use.*
+> Preprint, Zenodo (2026). [doi:10.5281/zenodo.25320664](https://doi.org/10.5281/zenodo.25320664)
