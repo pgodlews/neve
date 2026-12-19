@@ -310,6 +310,35 @@ def test_profiler_exact_zero_recipe():
     assert "exact-zero" not in {r.name for r in neve.profile_array(field + 1.0, eb=0.01).recipes}
 
 
+def test_profiler_samples_every_height_slab():
+    # Voxel-like 3-D grid: a dense ground band, sparse canopy, empty air above.
+    rng = np.random.default_rng(3)
+    vox = np.zeros((48, 256, 256), np.float32)
+    vox[:2] = rng.poisson(3.0, size=(2, 256, 256))
+    canopy = rng.random((14, 256, 256)) < 0.05
+    vox[2:16][canopy] = rng.integers(1, 4, size=int(canopy.sum()))
+    samples, weights = profile._sample_chunks(vox, (16, 64, 64), 16 * 16 * 64 * 64)
+    assert len(samples) == 16
+    # every 16-layer slab is represented, and the weights cover the whole chunk grid
+    assert abs(sum(weights) - 3 * 4 * 4) < 1e-6
+    # a layer-index field shows which slab each pick came from: all three are there
+    marks = np.ascontiguousarray(np.broadcast_to(np.arange(48, dtype=np.float32)[:, None, None], vox.shape))
+    picked, _ = profile._sample_chunks(marks, (16, 64, 64), 16 * 16 * 64 * 64)
+    assert {int(s3[0, 0, 0]) // 16 for s3 in picked} == {0, 1, 2}
+    tops = [s3 for s3 in samples if not s3.any()]
+    assert tops and len(tops) < len(samples)  # the empty air is sampled, but does not take every pick
+
+    rep = neve.profile_array(vox, eb=0.49, max_sample_values=16 * 16 * 64 * 64)
+    assert rep.sample_chunks == 16 and "spread over the array" in rep.format()
+    est = {r.name: r for r in rep.recipes}["hier2-3d"].ratio
+    import tempfile, os
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, "v.nvpk")
+        neve.write_pack(p, vox, eb=0.49, chunks="auto")
+        real = vox.nbytes / os.path.getsize(p)
+    assert abs(est / real - 1) < 0.25, (est, real)
+
+
 @pytest.mark.parametrize("stride", [4, 2])
 def test_progressive_roundtrip_rust_and_numba_parity(tmp_path, stride):
     """Progressive two-band NVPK: verify coarse preview accuracy, full accuracy,

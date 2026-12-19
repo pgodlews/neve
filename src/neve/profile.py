@@ -98,6 +98,7 @@ class ProfileReport:
     recipes: list[RecipeResult]
     layouts: list[LayoutTradeoff]
     recommendations: dict[str, str]
+    sample_chunks: int = 1  # chunks of `sample_shape` measured, spread over the array
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -115,7 +116,9 @@ class ProfileReport:
         ]
         if s.adjacent_plane_corr is not None:
             lines.append(f"- **Adjacent-plane correlation (axis 0):** `{s.adjacent_plane_corr:.4f}`")
-        lines.append(f"- **Sample measured:** `{self.sample_shape}` | **Network model:** "
+        sample_txt = (f"`{self.sample_shape}`" if self.sample_chunks <= 1 else
+                      f"{self.sample_chunks} chunks of `{self.sample_shape}`, spread over the array")
+        lines.append(f"- **Sample measured:** {sample_txt} | **Network model:** "
                      f"`{self.bandwidth_mbps:.0f} Mbps`, `{self.rtt_ms:.0f} ms` RTT")
 
         if self.warnings:
@@ -197,6 +200,69 @@ def _take_sample(arr3: np.ndarray, rank: int, max_values: int = 131_072) -> np.n
     return np.ascontiguousarray(arr3[mid(t, ct), mid(y, side), mid(x, side)])
 
 
+def _morton2(ny: int, nx: int) -> list[tuple[int, int]]:
+    return [(iy, ix) for _, iy, ix in cloudpack.chunk_coords_in_order((1, ny, nx), "morton")]
+
+
+def _sample_chunks(
+    arr3: np.ndarray, chunks3: tuple[int, int, int], max_values: int,
+) -> tuple[list[np.ndarray], list[float]]:
+    """Whole pack chunks spread over the array, and the weight each one stands for.
+
+    Each chunk is encoded on its own, as `write_pack` encodes it, so the estimate measures
+    the pack itself rather than a centre window. Slabs of chunks along axis 0 (heights,
+    levels, time) are strata: when there are no more slabs than chunks to measure, every
+    slab gets at least one chunk and the rest go where values vary most (Neyman
+    allocation on each slab's standard deviation), so near-empty air above a canopy or a
+    dense ground layer cannot dominate by chance. Within a slab, chunks are taken at
+    regular steps along a Morton walk of the plane. A chunk's weight is the number of
+    chunks it stands for; sizes are added up with these weights.
+    """
+    if arr3.size <= max_values:
+        return [np.ascontiguousarray(arr3)], [1.0]
+    t, y, x = arr3.shape
+    gt, gy, gx = ((d + c - 1) // c for d, c in zip(arr3.shape, chunks3))
+    plane = _morton2(gy, gx)
+    n = min(gt * len(plane), max(4, max_values // max(1, math.prod(chunks3))))
+
+    def take(it, iy, ix):
+        t0, t1 = cloudpack._chunk_bounds(t, chunks3[0], it)
+        y0, y1 = cloudpack._chunk_bounds(y, chunks3[1], iy)
+        x0, x1 = cloudpack._chunk_bounds(x, chunks3[2], ix)
+        return np.ascontiguousarray(arr3[t0:t1, y0:y1, x0:x1])
+
+    if gt > n:
+        # More slabs than chunks to measure: one chunk from each of n evenly spaced slabs,
+        # walking the plane so successive picks sit in different places.
+        picks = [(int((i + 0.5) * gt / n), plane[int((i + 0.5) * len(plane) / n)]) for i in range(n)]
+        return [take(it, iy, ix) for it, (iy, ix) in picks], [gt * len(plane) / n] * n
+
+    # Allocation across slabs: one each, the rest by size x spread of values.
+    spread = []
+    for it in range(gt):
+        t0, t1 = cloudpack._chunk_bounds(t, chunks3[0], it)
+        sub = arr3[t0:t1, ::4, ::4]
+        fin = sub[np.isfinite(sub)]
+        spread.append(float(fin.std()) if fin.size else 0.0)
+    alloc = [1] * gt
+    extra = n - gt
+    total = sum(spread)
+    if extra > 0:
+        shares = [extra * (sp / total if total > 0 else 1.0 / gt) for sp in spread]
+        add = [int(math.floor(v)) for v in shares]
+        left = extra - sum(add)
+        for i in sorted(range(gt), key=lambda i: shares[i] - add[i], reverse=True)[:left]:
+            add[i] += 1
+        alloc = [min(len(plane), a + b) for a, b in zip(alloc, add)]
+    samples, weights = [], []
+    for it, k in enumerate(alloc):
+        for j in range(k):
+            iy, ix = plane[int((j + 0.5) * len(plane) / k)]
+            samples.append(take(it, iy, ix))
+            weights.append(len(plane) / k)
+    return samples, weights
+
+
 def _compute_stats(arr: np.ndarray, arr3: np.ndarray) -> DataStats:
     nan_mask = np.isnan(arr3)
     nan_frac = float(nan_mask.mean())
@@ -246,52 +312,69 @@ def _compute_stats(arr: np.ndarray, arr3: np.ndarray) -> DataStats:
 def _measure_recipe(
     name: str,
     description: str,
-    sample3: np.ndarray,
+    samples: list[np.ndarray],
     full_n: int,
     *,
+    weights: list[float] | None = None,
     eb: float | None = None,
     rtol: float | None = None,
-    ebmap: np.ndarray | None = None,
+    ebmaps: list[np.ndarray] | None = None,
     slices_2d: bool = False,
     encode_fn,
     notes: str = "",
 ) -> RecipeResult:
+    """Encode each sampled chunk on its own and add up bytes and errors (sizes weighted)."""
     t0 = time.perf_counter()
-    if rtol is not None:
-        rtol_f, signed, offset = _relative.forward_params(sample3, rtol)
-        log_s, log_eb = _relative.encode_log(sample3, rtol_f, signed, offset)
-        blob, dec_log = encode_fn(log_s, log_eb, method="hier2", return_decoded=True)
-        dec = _relative.decode_log(dec_log, signed, offset)
-        _relative.verify_relative(sample3, dec, rtol_f)
-        nbytes = len(blob)
-    elif slices_2d and sample3.shape[0] > 1:
-        blobs = []
-        decs = []
-        for i in range(sample3.shape[0]):
-            sub_map = None if ebmap is None else (ebmap[i] if ebmap.ndim == 3 else ebmap)
-            b, d = encode_fn(sample3[i:i + 1], eb, method="hier2", ebmap=sub_map, return_decoded=True)
-            blobs.append(b)
-            decs.append(d)
-        nbytes = sum(len(b) for b in blobs) + 24 * len(blobs)
-        dec = np.concatenate(decs, axis=0)
-    else:
-        blob, dec = encode_fn(sample3, eb, method="hier2", ebmap=ebmap, return_decoded=True)
-        nbytes = len(blob)
+    nbytes = 0
+    n_vals = 0
+    w_bytes = 0.0
+    w_vals = 0.0
+    max_err = 0.0
+    sq_err = 0.0
+    n_valid = 0
+    n_zero = 0
+    n_zero_kept = 0
+    for k, sample3 in enumerate(samples):
+        ebmap = None if ebmaps is None else ebmaps[k]
+        before = nbytes
+        if rtol is not None:
+            rtol_f, signed, offset = _relative.forward_params(sample3, rtol)
+            log_s, log_eb = _relative.encode_log(sample3, rtol_f, signed, offset)
+            blob, dec_log = encode_fn(log_s, log_eb, method="hier2", return_decoded=True)
+            dec = _relative.decode_log(dec_log, signed, offset)
+            _relative.verify_relative(sample3, dec, rtol_f)
+            nbytes += len(blob)
+        elif slices_2d and sample3.shape[0] > 1:
+            decs = []
+            for i in range(sample3.shape[0]):
+                sub_map = None if ebmap is None else (ebmap[i] if ebmap.ndim == 3 else ebmap)
+                b, d = encode_fn(sample3[i:i + 1], eb, method="hier2", ebmap=sub_map, return_decoded=True)
+                nbytes += len(b) + 24
+                decs.append(d)
+            dec = np.concatenate(decs, axis=0)
+        else:
+            blob, dec = encode_fn(sample3, eb, method="hier2", ebmap=ebmap, return_decoded=True)
+            nbytes += len(blob)
+        valid = np.isfinite(sample3)
+        if valid.any():
+            err = dec[valid].astype(np.float64) - sample3[valid].astype(np.float64)
+            max_err = max(max_err, float(np.max(np.abs(err))))
+            sq_err += float(np.sum(err * err))
+            n_valid += int(valid.sum())
+        zero = valid & (sample3 == 0)
+        n_zero += int(zero.sum())
+        n_zero_kept += int((dec[zero] == 0).sum())
+        n_vals += int(sample3.size)
+        w = 1.0 if weights is None else float(weights[k])
+        w_bytes += w * (nbytes - before)
+        w_vals += w * sample3.size
     dt_ms = (time.perf_counter() - t0) * 1000.0
 
-    valid = np.isfinite(sample3)
-    if valid.any():
-        err = dec[valid].astype(np.float64) - sample3[valid].astype(np.float64)
-        max_err = float(np.max(np.abs(err)))
-        rmse = float(np.sqrt(np.mean(err * err)))
-    else:
-        max_err = rmse = 0.0
-    zero = valid & (sample3 == 0)
-    zeros_kept = float((dec[zero] == 0).mean()) if zero.any() else None
-
-    sample_raw = int(sample3.size) * 4
-    bpv = 8.0 * nbytes / sample3.size
-    ratio = sample_raw / nbytes if nbytes else 0.0
+    rmse = math.sqrt(sq_err / n_valid) if n_valid else 0.0
+    zeros_kept = n_zero_kept / n_zero if n_zero else None
+    sample_raw = n_vals * 4
+    bpv = 8.0 * w_bytes / w_vals
+    ratio = 32.0 / bpv if bpv else 0.0
     est_full = int(round(bpv * full_n / 8.0))
     return RecipeResult(
         name=name,
@@ -430,13 +513,17 @@ def profile_array(
     adaptive_quantile: float = 0.9,
     bandwidth_mbps: float = 100.0,
     rtt_ms: float = 40.0,
-    max_sample_values: int = 131_072,
+    max_sample_values: int = 4_194_304,
     encoder: str | None = None,
 ) -> ProfileReport:
     """Inspect a 2-D or 3-D scientific grid and evaluate compression + network trade-offs.
 
     If neither `eb` nor `rtol` is provided, defaults to `eb = 0.001 * span`
     (0.1% of the field's dynamic range).
+
+    Sizes are measured on whole `chunks="auto"` pack chunks spread evenly over the array
+    (about `max_sample_values` values in all), each encoded on its own as `write_pack`
+    would; an array no larger than that is measured whole.
     """
     if np.ma.isMaskedArray(x):
         raise TypeError("fill masked values with NaN before profiling")
@@ -475,7 +562,8 @@ def profile_array(
             f"rescaling units (e.g. kg/kg -> g/kg) can improve compression ratio."
         )
 
-    sample3 = _take_sample(arr3, arr_f.ndim, max_values=max_sample_values)
+    auto_c = cloudpack._normalize_chunks(tuple(int(d) for d in arr3.shape), arr_f.ndim, "auto")
+    samples, sample_weights = _sample_chunks(arr3, auto_c, max_sample_values)
     enc_name = _backend.encoder(encoder)
     if enc_name == "rust":
         from . import rust_encode
@@ -488,13 +576,13 @@ def profile_array(
     bpv_2d: float | None = None
 
     if eb is not None:
-        if arr_f.ndim == 3 and sample3.shape[0] > 1:
+        if arr_f.ndim == 3 and samples[0].shape[0] > 1:
             r3 = _measure_recipe(
-                "hier2-3d", "Uniform eb, 3-D joint chunks", sample3, arr3.size,
+                "hier2-3d", "Uniform eb, 3-D joint chunks", samples, arr3.size, weights=sample_weights,
                 eb=eb, encode_fn=encode_fn,
             )
             r2 = _measure_recipe(
-                "hier2-2d-slices", "Uniform eb, independent 2-D planes (ct=1)", sample3, arr3.size,
+                "hier2-2d-slices", "Uniform eb, independent 2-D planes (ct=1)", samples, arr3.size, weights=sample_weights,
                 eb=eb, slices_2d=True, encode_fn=encode_fn,
             )
             diff_pct = (r2.bpv - r3.bpv) / max(r2.bpv, 1e-9) * 100.0
@@ -517,7 +605,7 @@ def profile_array(
             bpv_3d, bpv_2d = r3.bpv, r2.bpv
         else:
             r2 = _measure_recipe(
-                "hier2-2d", "Uniform eb, 2-D hier2", sample3, arr3.size,
+                "hier2-2d", "Uniform eb, 2-D hier2", samples, arr3.size, weights=sample_weights,
                 eb=eb, encode_fn=encode_fn, notes="Baseline 2-D grid",
             )
             recipes.append(r2)
@@ -526,17 +614,20 @@ def profile_array(
         # Adaptive surface-aware varbound recipe (top 10% steep gradients at fine=eb, rest at coarse)
         if adaptive_factor > 1.0 and stats.span > 0:
             coarse_eb = eb * float(adaptive_factor)
-            s_for_map = sample3[0] if arr_f.ndim == 2 else sample3
             try:
-                ebmap_s = precision.surface_bounds(
-                    s_for_map, coarse=coarse_eb, fine=eb, quantile=adaptive_quantile,
-                )
-                protected_pct = float((ebmap_s <= eb * 1.000001).mean()) * 100.0
+                ebmaps = [
+                    precision.surface_bounds(
+                        s3[0] if arr_f.ndim == 2 else s3, coarse=coarse_eb, fine=eb, quantile=adaptive_quantile,
+                    )
+                    for s3 in samples
+                ]
+                protected_pct = (float(sum(int((m <= eb * 1.000001).sum()) for m in ebmaps))
+                                 / max(1, sum(m.size for m in ebmaps)) * 100.0)
                 r_adapt = _measure_recipe(
                     "adaptive-surface",
                     f"varbound: fine={eb:.3g} on top {(1 - adaptive_quantile) * 100:.0f}% gradients, "
                     f"coarse={coarse_eb:.3g} elsewhere",
-                    sample3, arr3.size, eb=coarse_eb, ebmap=ebmap_s, encode_fn=encode_fn,
+                    samples, arr3.size, weights=sample_weights, eb=coarse_eb, ebmaps=ebmaps, encode_fn=encode_fn,
                     notes=f"{protected_pct:.1f}% cells at fine bound, rest at {adaptive_factor:g}× eb",
                 )
                 recipes.append(r_adapt)
@@ -547,7 +638,7 @@ def profile_array(
         if stats.span > 0:
             r_ml = _measure_recipe(
                 "hier2-5x-coarse", f"Coarser ML/exploration tier (eb={5 * eb:.3g})",
-                sample3, arr3.size, eb=5.0 * eb, encode_fn=encode_fn,
+                samples, arr3.size, weights=sample_weights, eb=5.0 * eb, encode_fn=encode_fn,
                 notes="5× looser bound (often lossless for downstream ML/exploration)",
             )
             recipes.append(r_ml)
@@ -560,7 +651,7 @@ def profile_array(
 
             r_ez = _measure_recipe(
                 "exact-zero", "Uniform eb, exact zeros kept at 0.0 (EWD2 wet/dry mask)",
-                sample3, arr3.size, eb=eb, encode_fn=_ez_encode,
+                samples, arr3.size, weights=sample_weights, eb=eb, encode_fn=_ez_encode,
             )
             base = recipes[0]
             saving = (base.bpv - r_ez.bpv) / max(base.bpv, 1e-9) * 100.0
@@ -583,7 +674,7 @@ def profile_array(
         try:
             r_rel = _measure_recipe(
                 f"hier2-rtol-{try_rtol:g}", f"Pointwise relative error <= {try_rtol * 100:.3g}%",
-                sample3, arr3.size, rtol=try_rtol, encode_fn=encode_fn,
+                samples, arr3.size, weights=sample_weights, rtol=try_rtol, encode_fn=encode_fn,
                 notes="Preserves dynamic range & positivity across orders of magnitude",
             )
             recipes.append(r_rel)
@@ -673,7 +764,8 @@ def profile_array(
 
     return ProfileReport(
         stats=stats,
-        sample_shape=tuple(int(d) for d in (sample3.shape[1:] if arr_f.ndim == 2 else sample3.shape)),
+        sample_shape=tuple(int(d) for d in (samples[0].shape[1:] if arr_f.ndim == 2 else samples[0].shape)),
+        sample_chunks=len(samples),
         eb=eb,
         rtol=rtol,
         bandwidth_mbps=float(bandwidth_mbps),

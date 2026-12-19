@@ -11,6 +11,16 @@ Decoded values of published data never change within a major version; see
   small non-zero values, and suggests the `write_pack` call. On the Environment Agency's
   vegetation height map (82% zeros, 1 cm bound), the plain bound returned 6% of the zeros as
   0; `exact_zero` kept all of them in 30% fewer bytes.
+- **Profiler: samples whole chunks, stratified along axis 0.** Sizes used to come from
+  one centre window: 16 planes of a 3-D array and a 362×362 square. On patchy fields and
+  voxel grids that was out by up to 2× (LiDAR voxel counts: 496× predicted, 282× real).
+  The profiler now encodes whole `chunks="auto"` chunks on their own, as `write_pack`
+  does. They are spread along a Morton walk of each plane, with axis-0 slabs as strata:
+  every slab is sampled, the rest of the budget goes where values vary most (Neyman
+  allocation), and sizes are weighted back. The default budget is now about 4 M values
+  (`max_sample_values`, 64 chunks; about 2 s per array). On EA LiDAR rasters and voxel
+  grids, predictions came within ±4% of the real packs, against −26% to +98% before.
+  `ProfileReport.sample_chunks` gives the number of chunks measured.
 
 ## neve 0.6.1, neve-mcp 0.6.1 (2026-12-16)
 
