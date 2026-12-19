@@ -69,6 +69,15 @@ Decoded values of published data never change within a major version; see
   metres out in places; with pyproj installed, `engine="auto"` uses it, and with its
   OSTN15 grid that is about 0.1 m. `read_geotiff` reads north-up GeoTIFFs, including the
   Environment Agency's, with their Grid.
+- **Network profiler** (`neve.profile_network`, `python -m neve.netprofile`;
+  [NETPROFILE.md](NETPROFILE.md)). From one pack's header and index it works out what a
+  monthly workload costs to serve from Hugging Face (the default), Cloudflare R2, AWS S3 +
+  CloudFront, Azure Blob + Front Door or Oracle Object Storage: requests, bytes, cache fills
+  (1 MiB on Cloudflare, 8 MB plus prefetch on Azure), the Hugging Face `/resolve/` quota,
+  AWS flat plans and a modelled time per query. It recommends reader settings per host and,
+  for several hosts, one chunk size, pack size and alignment with what each host gives up.
+  `--measure` times real range reads: on an ERA5 month pack, reusing the Hub's CDN URL
+  instead of resolving every request took a whole-map read from 4.5 s to 1.7 s.
 
 ## neve 0.6.1, neve-mcp 0.6.1 (2026-12-16)
 

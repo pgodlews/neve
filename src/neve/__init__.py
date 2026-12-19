@@ -37,3 +37,9 @@ def profile_array(*args, **kwargs):
     """Inspect a 2-D or 3-D grid and report compression & retrieval trade-offs."""
     from .profile import profile_array as _profile_array
     return _profile_array(*args, **kwargs)
+
+
+def profile_network(*args, **kwargs):
+    """What serving a pack costs on each host (Hugging Face by default), and how to read and lay it out there."""
+    from .netprofile import profile_network as _profile_network
+    return _profile_network(*args, **kwargs)

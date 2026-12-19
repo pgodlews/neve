@@ -260,6 +260,7 @@ finished:
 | `src/neve/bench.py` | Runs codecs × tiers over 24-hour chunks in parallel, verifies, writes one CSV per (variable, day). |
 | `src/neve/report.py` | Turns the CSVs into the pick-and-mix tables in `REPORT.md`. |
 | `src/neve/dataset.py`, `pack.py` | Reading: `open_dataset` and month packs. |
+| `src/neve/netprofile.py` | Serving costs per host (Hugging Face, Cloudflare, AWS, Azure, Oracle) and reader and layout advice for each ([NETPROFILE.md](NETPROFILE.md)). |
 | `src/neve/training.py` | Training data: `NeveDataset` (PyTorch) and `NeveStream` (NumPy). |
 | `notebooks/` | Google Colab training recipes (PyTorch & JAX/Optax, with Google Drive autosave and auto-shutdown). |
 | `src/neve/backend.py` | Chooses the decoder (Rust when installed, else numba) and the encoder (numba unless `NEVE_ENCODER=rust`). |
