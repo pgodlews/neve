@@ -3,7 +3,13 @@
 Decoded values of published data never change within a major version; see
 [DESIGN.md](DESIGN.md#dataset-versioning-adopted-2026-12-11).
 
-## Unreleased
+## neve 0.7.0, neve-mcp 0.7.0, neve-rs 0.5.0 (2026-12-19)
+
+Reading packs by place (`neve.geo`), a network profiler (`neve.profile_network`), and a
+faster, more accurate size profiler. `neve-rs` 0.5.0 adds the Rust side of `neve.geo`; the
+decoder and encoder are unchanged. No format change, and published data are unchanged.
+`neve` 0.7.0 works with `neve-rs` 0.4 or 0.5; `neve-mcp` 0.7.0 follows `neve` 0.7.0 with
+its tools unchanged.
 
 - **`neve.geo` in Rust (neve-rs 0.5.0).** A new crate, `rust/neve-geo` (no
   dependencies), does the built-in coordinate conversions, grid references and catalogue
