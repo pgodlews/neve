@@ -285,6 +285,31 @@ def test_profiler_diagnostics_and_cli(tmp_path, capsys):
     assert len(parsed["layouts"]) >= 4
 
 
+def test_profiler_exact_zero_recipe():
+    # Canopy-like 2-D field: mostly exact zeros, smooth positive patches elsewhere.
+    rng = np.random.default_rng(5)
+    yy, xx = np.mgrid[0:256, 0:256]
+    field = np.zeros((256, 256), np.float32)
+    for _ in range(12):
+        cy, cx, r = rng.uniform(0, 256), rng.uniform(0, 256), rng.uniform(8, 24)
+        d = np.hypot(yy - cy, xx - cx)
+        field = np.maximum(field, np.where(d < r, 20.0 * (1 - d / r), 0.0).astype(np.float32))
+    assert (field == 0).mean() > 0.5
+    rep = neve.profile_array(field, eb=0.01)
+    by = {r.name: r for r in rep.recipes}
+    assert "exact-zero" in by
+    ez = by["exact-zero"]
+    assert ez.zeros_kept == 1.0 and ez.max_error <= 0.01 * (1 + 1e-6)
+    assert by["hier2-2d"].zeros_kept is not None and by["hier2-2d"].zeros_kept < 0.99
+    assert any("exact_zero=True" in w for w in rep.warnings)
+    assert any("exact_zero=True" in v for v in rep.recommendations.values())
+    assert "exact-zero" in rep.format()
+
+    # Signed field or one without zeros: no exact-zero recipe.
+    assert "exact-zero" not in {r.name for r in neve.profile_array(field - 1.0, eb=0.01).recipes}
+    assert "exact-zero" not in {r.name for r in neve.profile_array(field + 1.0, eb=0.01).recipes}
+
+
 @pytest.mark.parametrize("stride", [4, 2])
 def test_progressive_roundtrip_rust_and_numba_parity(tmp_path, stride):
     """Progressive two-band NVPK: verify coarse preview accuracy, full accuracy,

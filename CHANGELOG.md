@@ -3,6 +3,15 @@
 Decoded values of published data never change within a major version; see
 [DESIGN.md](DESIGN.md#dataset-versioning-adopted-2026-12-11).
 
+## Unreleased
+
+- **Profiler: exact zeros.** When at least 5% of a non-negative field is exactly 0,
+  `neve.profile_array` measures an `exact-zero` recipe (`exact_zero=True`) and reports how
+  many zeros the plain recipe returns as 0. It also warns when a uniform bound turns them into
+  small non-zero values, and suggests the `write_pack` call. On the Environment Agency's
+  vegetation height map (82% zeros, 1 cm bound), the plain bound returned 6% of the zeros as
+  0; `exact_zero` kept all of them in 30% fewer bytes.
+
 ## neve 0.6.1, neve-mcp 0.6.1 (2026-12-16)
 
 A writer fix for exact-zero cloud packs (last entry). No format change, and published data

@@ -21,8 +21,10 @@ from typing import Any
 import numpy as np
 
 from . import _relative, backend as _backend, cloudpack, pack as _e5pack, precision, safe
+from . import wetdry as _wetdry
 
 _DECODE_MB_S_ESTIMATE = 160.0  # conservative single-worker Rust range decode rate (decimal MB/s)
+_EXACT_ZERO_MIN_FRACTION = 0.05  # exact zeros this common get an exact_zero recipe
 
 
 @dataclass
@@ -57,6 +59,7 @@ class RecipeResult:
     rmse: float
     encode_ms: float
     notes: str = ""
+    zeros_kept: float | None = None  # share of the sample's exact zeros that decode as exactly 0
 
 
 @dataclass
@@ -283,6 +286,8 @@ def _measure_recipe(
         rmse = float(np.sqrt(np.mean(err * err)))
     else:
         max_err = rmse = 0.0
+    zero = valid & (sample3 == 0)
+    zeros_kept = float((dec[zero] == 0).mean()) if zero.any() else None
 
     sample_raw = int(sample3.size) * 4
     bpv = 8.0 * nbytes / sample3.size
@@ -300,6 +305,7 @@ def _measure_recipe(
         rmse=rmse,
         encode_ms=dt_ms,
         notes=notes,
+        zeros_kept=zeros_kept,
     )
 
 
@@ -546,6 +552,31 @@ def profile_array(
             )
             recipes.append(r_ml)
 
+        # Exact zeros (e.g. no vegetation, dry cells): a uniform bound returns most of them as
+        # small non-zero values; exact_zero keeps them at 0.0 and usually takes fewer bytes.
+        if stats.zero_fraction >= _EXACT_ZERO_MIN_FRACTION and stats.finite_min >= 0.0:
+            def _ez_encode(s3, bound, method="hier2", ebmap=None, return_decoded=False, **_):
+                return _wetdry.compress_v2(s3, bound, encode_fn=encode_fn, return_decoded=return_decoded)
+
+            r_ez = _measure_recipe(
+                "exact-zero", "Uniform eb, exact zeros kept at 0.0 (EWD2 wet/dry mask)",
+                sample3, arr3.size, eb=eb, encode_fn=_ez_encode,
+            )
+            base = recipes[0]
+            saving = (base.bpv - r_ez.bpv) / max(base.bpv, 1e-9) * 100.0
+            r_ez.notes = (f"{saving:.1f}% smaller than `{base.name}`" if saving >= 0
+                          else f"{-saving:.1f}% larger than `{base.name}`") + "; every zero stays 0.0"
+            recipes.append(r_ez)
+            kept = base.zeros_kept
+            if kept is not None and kept < 0.99:
+                base.notes = (base.notes + "; " if base.notes else "") + f"{kept * 100:.0f}% of zeros decode as 0"
+                warnings_list.append(
+                    f"{stats.zero_fraction * 100:.1f}% of values are exactly 0, but a uniform eb returns only "
+                    f"{kept * 100:.0f}% of them as 0 (the rest become values within ±eb). "
+                    f"`exact_zero=True` keeps every zero and measures {abs(saving):.1f}% "
+                    f"{'fewer' if saving >= 0 else 'more'} bytes on the sample."
+                )
+
     # Relative mode (always measured if requested, OR auto-added for skewed positive fields)
     try_rtol = rtol if rtol is not None else (0.001 if (stats.all_positive and stats.p50 > 0 and stats.span > 20 * stats.p50) else None)
     if try_rtol is not None:
@@ -628,6 +659,11 @@ def profile_array(
     else:
         recs["Tiled 2-D regional reads over HTTP/S3"] = (
             f"neve.write_pack('out.nvpk', x, {bound_arg}, chunks={auto_c[1:]}, order='morton')"
+        )
+    if any(r.name == "exact-zero" for r in recipes):
+        ez_chunks = auto_c[1:] if arr_f.ndim == 2 else auto_c
+        recs["Exact zeros kept (no vegetation, dry cells)"] = (
+            f"neve.write_pack('out.nvpk', x, eb={eb:g}, exact_zero=True, chunks={ez_chunks}, order='morton')"
         )
     if any(r.name == "adaptive-surface" for r in recipes) and eb is not None:
         recs["Adaptive surface-preserving compression"] = (
