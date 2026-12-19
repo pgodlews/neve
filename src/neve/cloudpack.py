@@ -282,6 +282,7 @@ def write_pack(
     encoder: str | None = None,
     threads: int = 1,
     verify: bool = True,
+    geo=None,
 ) -> dict[str, Any]:
     """Compress a 2-D or 3-D array into a generic cloud-native `NVPK` pack file.
 
@@ -296,7 +297,16 @@ def write_pack(
     encoded again with half the bound, at most `mass_retries` times
     (`neve.wetdry.compress_v2`). Such a chunk is within a tighter bound than the pack
     states; readers need nothing new. `mass_retries=0` turns this off.
+
+    `geo` (a `neve.geo.Grid`) says where the last two axes lie on the ground; it is stored
+    as `attrs["geo"]` and gives the opened pack `pack.geo` (CLOUD_PACK.md, section 9).
     """
+    if geo is not None:
+        if tuple(int(v) for v in geo.shape) != tuple(np.shape(x)[-2:]):
+            raise ValueError(f"geo shape {tuple(geo.shape)} does not match the array's last two axes {np.shape(x)[-2:]}")
+        if geo.levels is not None and (np.ndim(x) != 3 or len(geo.levels) != np.shape(x)[0]):
+            raise ValueError("geo levels must match axis 0 of a 3-D array")
+        attrs = {**(attrs or {}), "geo": geo.to_attrs()}
     if np.ma.isMaskedArray(x):
         raise TypeError("fill masked values with NaN before writing a pack")
     arr = np.asarray(x)
@@ -644,13 +654,18 @@ class CloudPack:
     if the installed extension predates v4).
     """
 
-    def __init__(self, src, *, backend: str | None = None):
+    def __init__(self, src, *, backend: str | None = None, size: int | None = None):
+        """`size`, the file's length in bytes if already known (a catalogue records it),
+        saves the HEAD request a remote open would otherwise make."""
         self.src = src
         self.backend = _backend.resolve(backend)
         self._lock = threading.Lock()
         self.local = _e5pack._local_file(src) is not None
         fs, path = _e5pack.url_to_fs(src)
-        self.f = fs.open(path, "rb", cache_type="none")
+        if size is not None and not self.local and "http" in getattr(fs, "protocol", ()):
+            self.f = fs.open(path, "rb", cache_type="none", size=int(size))
+        else:
+            self.f = fs.open(path, "rb", cache_type="none")
         self._ranged = None if self.local else getattr(self.f, "_fetch_range", None)
         size = getattr(self.f, "size", None)
         self._size: int | None = int(size) if isinstance(size, (int, np.integer)) and size >= 0 else None
@@ -1211,6 +1226,18 @@ class CloudPack:
 
     def __getitem__(self, key) -> np.ndarray:
         return self.read(key)
+
+    @property
+    def geo(self):
+        """Place-based reading (`neve.geo.GeoPack`), if the pack has attrs["geo"]; else None."""
+        g = self.__dict__.get("_geo", False)
+        if g is False:
+            g = None
+            if isinstance(self.attrs.get("geo"), dict):
+                from .geo import GeoPack, Grid
+                g = GeoPack(self, Grid.from_attrs(self.attrs["geo"]))
+            self.__dict__["_geo"] = g
+        return g
 
     def to_xarray(self, *, preview: bool = False, name: str | None = None, coords=None):
         """Return an `xarray.DataArray` view (eager 1-GET preview or lazy Dask full-res)."""

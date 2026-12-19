@@ -13,7 +13,8 @@ with `rank = 2` in the header. Below, `shape3`, `chunks3` are the 3-D forms
 
 Sections: 1 file layout and size limits, 2 header, 3 chunk index, 4 storage orders,
 5 chunk blobs and error-bound modes, 6 progressive packs, 7 the `EWD2` exact-zero
-wrapper, 8 what a reader must check.
+wrapper, 8 what a reader must check, 9 place on the ground (`attrs.geo`) and catalogues of
+many packs.
 
 ---
 
@@ -487,3 +488,54 @@ this repository: `ValueError` from `neve.cloudpack.CloudPack`, and an error valu
 never a panic, from the Rust `neve_decode::cloudpack::CloudPack`). The Rust reader
 reads `abs` and `adaptive` packs; it refuses `rel` packs, because it has no inverse
 transform, and `neve.cloudpack.CloudPack` reads those itself on every backend.
+
+---
+
+## 9. Place on the ground (`attrs.geo`) and catalogues
+
+Optional. A pack whose last two axes are a map grid says so in `header["attrs"]["geo"]`
+(`write_pack(..., geo=neve.geo.Grid(...))` writes it):
+
+```json
+"geo": {
+  "crs": "EPSG:27700",
+  "transform": [529000.0, 1.0, 0.0, 182400.0, 0.0, -1.0],
+  "shape": [3000, 3000],
+  "pixel": "area",
+  "levels": {"edges": [0, 0.25, 0.5, 1, 2, 4], "units": "m", "reference": "height above the EA 1 m DTM"}
+}
+```
+
+- `transform` is GDAL's geotransform `[x0, dx, 0, y0, 0, dy]`: cell `(row, col)` covers
+  `x0 + col*dx .. x0 + (col+1)*dx` and `y0 + row*dy .. y0 + (row+1)*dy`. Rotated grids
+  are not supported (the two zeros). `dy` is negative when row 0 is the north edge.
+- `pixel` is `"area"`: values describe cells, not points at cell corners.
+- `shape` equals the pack's last two dimensions.
+- `levels` (3-D packs only) gives the edges of the layers along axis 0, which may be uneven:
+  layer `i` spans `edges[i] .. edges[i+1]`.
+
+Readers that do not know `geo` ignore it; it changes no bytes outside the header.
+
+`neve.geo` reads by place: `pack.geo.sample(x, y, crs=...)`, `pack.geo.read(bbox, crs=...)`,
+`pack.geo.plan(...)`, `pack.geo.chunks(...)`. A point or box outside `bounds` is answered
+from the header without a request, and an empty chunk (index length 0) is never fetched.
+Each sampled point is `ok`, `nodata` (inside, but NaN) or `not_covered`.
+
+### Catalogues
+
+Many packs that share a CRS and cell size (for example one per 10 km grid square) are
+listed in a manifest, `catalog.json`, written by `neve.geo.write_catalog`:
+
+```json
+{"neve_catalog": 1, "crs": "EPSG:27700", "cell": [1.0, -1.0],
+ "tiles": {"TQ3080": {"href": "TQ3080.nvpk", "bounds": [530000, 180000, 531000, 181000],
+                      "shape": [1000, 1000], "bytes": 335392, "geo": {"...": "as above"}}},
+ "attrs": {}}
+```
+
+`href` is relative to the manifest unless it is a full URL. A reader fetches the manifest
+once and then knows where data exists. A place with no tile is `not_covered` with no
+request, rather than a 404 that CDNs and Hugging Face often do not cache. A listed tile
+that the server does not have is an error (the manifest is out of date), not a gap.
+`bytes` lets the reader open a tile with one range request instead of a HEAD and a GET.
+

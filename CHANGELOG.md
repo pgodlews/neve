@@ -21,6 +21,27 @@ Decoded values of published data never change within a major version; see
   (`max_sample_values`, 64 chunks; about 2 s per array). On EA LiDAR rasters and voxel
   grids, predictions came within ±4% of the real packs, against −26% to +98% before.
   `ProfileReport.sample_chunks` gives the number of chunks measured.
+- **`neve.geo`: reading packs by place.** A pack can say where it lies
+  (`write_pack(..., geo=Grid(...))`, stored as `attrs["geo"]`, CLOUD_PACK.md section 9),
+  and then `pack.geo` samples points, reads boxes, plans their cost and lists their chunks
+  in map coordinates, longitude/latitude or a British National Grid reference. 3-D packs
+  can carry uneven layer edges (`Levels`), so a height or height range picks layers.
+  `to_xarray()` gets x/y (and level) coordinates from it.
+- **Misses cost nothing.** A point or box outside a pack is answered from the header
+  already read. Results say `ok`, `nodata` (inside, no value) or `not_covered`;
+  `on_missing` picks NaN padding, clipping or `NotCovered` for boxes. A `Catalog` (one
+  JSON manifest over many packs, `write_catalog` / `open_catalog`) answers places with no
+  tile without asking the server, mosaics boxes across tiles, and opens a tile in one
+  request instead of two (`CloudPack(size=...)` skips the HEAD). A tile listed but gone
+  from the server is reported as an out-of-date manifest, not as a gap.
+- Coordinates without new dependencies: British National Grid references (`bng_ref`,
+  `bng_parse`, `bng_tile`, including 5 km quadrants such as TQ38SW) and conversions
+  between longitude/latitude and the British National Grid, Irish Transverse Mercator,
+  UTM and web Mercator (Krüger series; within 1 mm of the Ordnance Survey worked example
+  and of pyproj). WGS84 to British National Grid uses the OS Helmert datum shift, a few
+  metres out in places; with pyproj installed, `engine="auto"` uses it, and with its
+  OSTN15 grid that is about 0.1 m. `read_geotiff` reads north-up GeoTIFFs, including the
+  Environment Agency's, with their Grid.
 
 ## neve 0.6.1, neve-mcp 0.6.1 (2026-12-16)
 

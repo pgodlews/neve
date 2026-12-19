@@ -45,6 +45,11 @@ def to_xarray(
     import xarray as xr
 
     dims = pack.axes
+    if coords is None and pack.geo is not None:  # place coordinates from attrs["geo"]
+        g = pack.geo.grid
+        coords = {dims[-1]: g.x, dims[-2]: g.y}
+        if g.levels is not None and len(dims) == 3:
+            coords[dims[0]] = g.levels.centres
     var_name = name or pack.attrs.get("var") or pack.attrs.get("name") or "data"
     attrs = dict(pack.attrs)
     attrs.setdefault("neve_format", pack.header.get("format", "nvpk-1"))
