@@ -29,11 +29,18 @@ Helmert, which is a few metres out in places. For metre-level grids where that m
 install pyproj and let it fetch the OSTN15 grid (`pyproj.network.set_network_enabled(True)`,
 or `projsync --file uk_os_OSTN15_NTv2_OSGBtoETRS.tif`); it is then within about 0.1 m.
 Eastings and northings themselves never go through a datum shift.
+
+Speed: with neve-rs 0.5 or later installed (`pip install "neve[fast]"`), the built-in
+engine, the array forms of grid references (`bng_refs`, `bng_tiles`, `bng_parse_many`)
+and catalogue lookups run in Rust on all cores, 5-40x faster on large arrays. Without
+it they run in NumPy and agree with the Rust results to rounding (well under a
+micrometre). NEVE_GEO_RUST=0 in the environment turns the Rust path off.
 """
 from __future__ import annotations
 
 import json
 import math
+import os
 import posixpath
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Sequence
@@ -44,12 +51,28 @@ __all__ = [
     "OK", "NODATA", "NOT_COVERED", "STATUS_NAMES", "NotCovered",
     "Grid", "Levels", "Samples", "Window", "GeoPack", "Catalog",
     "transform", "to_lonlat", "from_lonlat", "transform_bbox", "supported_crs",
-    "bng_ref", "bng_parse", "bng_tile",
+    "bng_ref", "bng_parse", "bng_tile", "bng_refs", "bng_tiles", "bng_parse_many",
     "write_catalog", "open_catalog", "read_geotiff",
 ]
 
 OK, NODATA, NOT_COVERED = 0, 1, 2
 STATUS_NAMES = {OK: "ok", NODATA: "nodata", NOT_COVERED: "not_covered"}
+
+_USE_RUST = os.environ.get("NEVE_GEO_RUST", "1").strip() != "0"
+
+
+def _rs():
+    """neve_rs when it has the geo functions (neve-rs 0.5 or later) and they are not
+    turned off (NEVE_GEO_RUST=0), else None."""
+    if not _USE_RUST:
+        return None
+    from . import backend
+    m = backend.neve_rs()
+    return m if m is not None and getattr(m, "HAS_GEO", False) else None
+
+
+def _f64(a) -> np.ndarray:
+    return np.ascontiguousarray(a, dtype=np.float64).ravel()
 
 
 class NotCovered(LookupError):
@@ -246,6 +269,25 @@ def _builtin_from_lonlat(lon, lat, crs: str):
     return tm.forward(lon, lat)
 
 
+def _epsg_code(crs: str) -> int | None:
+    if crs.startswith("EPSG:") and crs[5:].isdigit() and int(crs[5:]) < 2**32:
+        return int(crs[5:])
+    return None
+
+
+def _rust_transform(x, y, src: str, dst: str):
+    """The built-in engine in Rust, or None when neve_rs lacks it or a CRS is not built in."""
+    rs = _rs()
+    a, b = _epsg_code(src), _epsg_code(dst)
+    if rs is None or a is None or b is None or not (rs.geo_supported(a) and rs.geo_supported(b)):
+        return None
+    shape = np.broadcast_shapes(x.shape, y.shape)
+    ox, oy = rs.geo_transform(_f64(np.broadcast_to(x, shape)), _f64(np.broadcast_to(y, shape)), a, b)
+    if shape == ():
+        return ox[0], oy[0]
+    return ox.reshape(shape), oy.reshape(shape)
+
+
 def _pyproj():
     try:
         import pyproj  # noqa: F401
@@ -273,6 +315,9 @@ def transform(x, y, src, dst, *, engine: str = "auto"):
         t = pp.Transformer.from_crs(src, dst, always_xy=True)
         ox, oy = t.transform(x, y)
         return np.asarray(ox, float), np.asarray(oy, float)
+    fast = _rust_transform(x, y, src, dst)
+    if fast is not None:
+        return fast
     lon, lat = _builtin_to_lonlat(x, y, src)
     return _builtin_from_lonlat(lon, lat, dst)
 
@@ -371,6 +416,53 @@ def bng_tile(easting, northing, size: int = 10000) -> str:
     if digits is None:
         raise ValueError("size must be 100000, 10000, 5000, 1000, 100, 10 or 1")
     return bng_ref(easting, northing, digits, sep="")
+
+
+def _each_point(f, n):
+    out = []
+    for i in range(n):
+        try:
+            out.append(f(i))
+        except ValueError as e:
+            raise ValueError(f"point {i}: {e}") from None
+    return out
+
+
+def bng_refs(eastings, northings, digits: int = 10, sep: str = " ") -> list[str]:
+    """`bng_ref` for many points: a list of references. Raises ValueError naming the first
+    point outside the grid."""
+    e, n = np.broadcast_arrays(np.asarray(eastings, float), np.asarray(northings, float))
+    rs = _rs()
+    if rs is not None:
+        return rs.geo_bng_refs(_f64(e), _f64(n), int(digits), str(sep))
+    if digits not in (0, 2, 4, 6, 8, 10):
+        raise ValueError("digits must be 0, 2, 4, 6, 8 or 10")
+    e, n = e.ravel(), n.ravel()
+    return _each_point(lambda i: bng_ref(e[i], n[i], digits, sep), e.size)
+
+
+def bng_tiles(eastings, northings, size: int = 10000) -> list[str]:
+    """`bng_tile` for many points: a list of square names."""
+    e, n = np.broadcast_arrays(np.asarray(eastings, float), np.asarray(northings, float))
+    rs = _rs()
+    if rs is not None:
+        if int(size) not in (100000, 10000, 5000, 1000, 100, 10, 1):
+            raise ValueError("size must be 100000, 10000, 5000, 1000, 100, 10 or 1")
+        return rs.geo_bng_tiles(_f64(e), _f64(n), int(size))
+    e, n = e.ravel(), n.ravel()
+    return _each_point(lambda i: bng_tile(e[i], n[i], size), e.size)
+
+
+def bng_parse_many(refs: Iterable[str]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """`bng_parse` for many references: arrays of south-west eastings, northings and square
+    sizes. (The Rust path reads ASCII digits only.)"""
+    refs = [str(r) for r in refs]
+    rs = _rs()
+    if rs is not None:
+        return rs.geo_bng_parse(refs)
+    v = _each_point(lambda i: bng_parse(refs[i]), len(refs))
+    a = np.array(v, float).reshape(-1, 3)
+    return a[:, 0].copy(), a[:, 1].copy(), a[:, 2].copy()
 
 
 # --------------------------------------------------------------------------------------
@@ -862,6 +954,8 @@ class Catalog:
         self._open: dict[str, Any] = {}
         # regular, aligned tiles (the usual case) are found by arithmetic; others by a scan
         self._lookup = None
+        self._keys = None
+        self._rs_index = None
         if len(b):
             w, h = b[:, 2] - b[:, 0], b[:, 3] - b[:, 1]
             ox, oy = b[:, 0].min(), b[:, 1].min()
@@ -870,6 +964,8 @@ class Catalog:
                 if np.allclose(kx, np.round(kx)) and np.allclose(ky, np.round(ky)):
                     self._lookup = (ox, oy, w[0], h[0],
                                     {(int(round(a)), int(round(c))): i for i, (a, c) in enumerate(zip(kx, ky))})
+                    self._keys = (np.array([int(round(a)) for a in kx], np.int64),
+                                  np.array([int(round(c)) for c in ky], np.int64))
 
     def __repr__(self):
         return f"<Catalog {len(self.names)} tiles, {self.crs}>"
@@ -903,12 +999,23 @@ class Catalog:
         out = np.full(X.size, -1, np.int64)
         if not len(self._b):
             return out
+        rs = _rs()
+        if rs is not None:
+            if self._rs_index is None:
+                if self._lookup is not None:
+                    ox, oy, w, h, _ = self._lookup
+                    self._rs_index = rs.GeoTileIndex.regular(float(ox), float(oy), float(w), float(h), *self._keys)
+                else:
+                    self._rs_index = rs.GeoTileIndex.irregular(np.ascontiguousarray(self._b, np.float64))
+            return self._rs_index.lookup(_f64(X), _f64(Y))
         if self._lookup is not None:
             ox, oy, w, h, table = self._lookup
-            kx = np.floor((X - ox) / w).astype(np.int64)
-            ky = np.floor((Y - oy) / h).astype(np.int64)
-            for i in range(X.size):
-                out[i] = table.get((int(kx[i]), int(ky[i])), -1)
+            fx, fy = np.floor((X - ox) / w), np.floor((Y - oy) / h)
+            # NaN or infinite coordinates are in no tile (casting them to int is undefined)
+            ok = np.flatnonzero(np.isfinite(fx) & np.isfinite(fy) & (np.abs(fx) < 9e15) & (np.abs(fy) < 9e15))
+            kx, ky = fx[ok].astype(np.int64), fy[ok].astype(np.int64)
+            for j, i in enumerate(ok):
+                out[i] = table.get((int(kx[j]), int(ky[j])), -1)
             return out
         b = self._b
         for i in range(len(b)):
@@ -1021,13 +1128,19 @@ class Catalog:
 
     def to_geojson(self, *, engine: str = "auto") -> dict:
         """Tile outlines as GeoJSON in longitude/latitude, for a web map of coverage."""
+        b = self._b
+        if not len(b):
+            return {"type": "FeatureCollection", "features": []}
+        # every outline at once: 11 points per edge, one conversion for all tiles
+        t = np.linspace(0, 1, 11)[None, :]
+        x0, y0, x1, y1 = (b[:, i:i + 1] for i in range(4))
+        one = np.ones_like(t)
+        xs = np.concatenate([x0 + (x1 - x0) * t, x1 * one, x1 + (x0 - x1) * t, x0 * one], axis=1)
+        ys = np.concatenate([y0 * one, y0 + (y1 - y0) * t, y1 * one, y1 + (y0 - y1) * t], axis=1)
+        lon, lat = to_lonlat(xs, ys, self.crs, engine=engine)
+        rings = np.stack([np.round(lon, 7), np.round(lat, 7)], axis=-1).tolist()
         feats = []
-        for n, b in zip(self.names, self._b):
-            t = np.linspace(0, 1, 11)
-            xs = np.concatenate([b[0] + (b[2] - b[0]) * t, np.full(11, b[2]), b[2] + (b[0] - b[2]) * t, np.full(11, b[0])])
-            ys = np.concatenate([np.full(11, b[1]), b[1] + (b[3] - b[1]) * t, np.full(11, b[3]), b[3] + (b[1] - b[3]) * t])
-            lon, lat = to_lonlat(xs, ys, self.crs, engine=engine)
-            ring = [[round(float(a), 7), round(float(c), 7)] for a, c in zip(lon, lat)]
+        for n, ring in zip(self.names, rings):
             ring.append(ring[0])
             feats.append({"type": "Feature", "properties": {"tile": n, "bytes": self.manifest["tiles"][n].get("bytes")},
                           "geometry": {"type": "Polygon", "coordinates": [ring]}})

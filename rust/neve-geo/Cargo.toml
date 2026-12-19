@@ -1,0 +1,19 @@
+[package]
+name = "neve-geo"
+version = "0.5.0"
+edition = "2021"
+description = "Coordinate conversions, British National Grid references and tile lookup for Neve packs (the Rust side of neve.geo)"
+license = "MIT"
+publish = false
+
+[lib]
+name = "neve_geo"
+path = "src/lib.rs"
+
+# No dependencies: plain f64 maths and std threads, so the crate also builds for WebAssembly.
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1

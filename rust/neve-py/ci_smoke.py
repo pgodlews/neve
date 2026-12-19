@@ -6,6 +6,9 @@ encoder fixture cases and compare each blob's SHA-256 with the Python encoder's
 (cases.json), and check that zstd level 19 writes the golden bytes (pyzstd's, the
 bytes the published data were written with). Needs numpy and pyzstd.
 
+Coordinates (builds that have them): the Ordnance Survey worked example through the
+British National Grid, and a grid reference round trip.
+
 usage: python ci_smoke.py rust/neve-decode/tests/fixtures [rust/neve-encode/tests/fixtures]
 """
 import hashlib, json, pathlib, sys
@@ -74,4 +77,16 @@ if len(sys.argv) > 2:
             print("ENCODER MISMATCH", c["name"])
     bad += n_ok != len(cases)
     print(f"encoder: {n_ok} of {len(cases)} fixture cases byte-identical to the Python encoder")
+if getattr(neve_rs, "HAS_GEO", False):
+    # OS guide C.1: OSGB36 52d39'27.2531"N 1d43'4.5177"E is E 651409.903 N 313177.270.
+    # Through WGS84 (Helmert both ways) the grid point comes back within a centimetre.
+    e, n = np.array([651409.903]), np.array([313177.270])
+    lon, lat = neve_rs.geo_transform(e, n, 27700, 4326)
+    e2, n2 = neve_rs.geo_transform(lon, lat, 4326, 27700)
+    geo_ok = abs(e2[0] - e[0]) < 0.01 and abs(n2[0] - n[0]) < 0.01 and 1.7 < lon[0] < 1.73 and 52.6 < lat[0] < 52.67
+    refs = neve_rs.geo_bng_refs(np.array([530425.0]), np.array([180800.0]))
+    pe, pn, ps = neve_rs.geo_bng_parse(refs + ["TQ38SW"])
+    geo_ok &= refs == ["TQ 30425 80800"] and list(pe) == [530425.0, 530000.0] and list(ps) == [1.0, 5000.0]
+    bad += not geo_ok
+    print(f"geo: {'ok' if geo_ok else 'WRONG'}")
 sys.exit(1 if bad else 0)

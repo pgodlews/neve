@@ -28,10 +28,19 @@ try:                                    # the encoder (neve-encode), in builds t
 except ImportError:
     HAS_ENCODER = False
 
+try:                                    # coordinate helpers (neve-geo), from 0.5.0
+    from ._neve_rs import (HAS_GEO, GeoTileIndex, geo_bng_parse, geo_bng_refs, geo_bng_tiles,
+                           geo_supported, geo_transform)
+except ImportError:
+    HAS_GEO = False
+
 __all__ = ["Pack", "CloudPack", "decode_into", "decode_blobs", "decode_progressive_bases",
            "decode_progressive_full", "default_threads", "tiles", "IntegrityError",
            "HAS_VOXEL_BOUNDS", "LAT", "LON", "lat_rows", "lon_cols", "NY", "NX", "__version__",
            "HAS_ENCODER"]
+if HAS_GEO:
+    __all__ += ["HAS_GEO", "GeoTileIndex", "geo_transform", "geo_supported", "geo_bng_refs",
+                "geo_bng_tiles", "geo_bng_parse"]
 if HAS_ENCODER:
     __all__ += ["encode_safe", "encode_progressive", "encode_wetdry", "encode_day",
                 "zstd_version", "zstd_compress19"]

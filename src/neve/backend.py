@@ -180,6 +180,15 @@ def python_zstd_problem():
     return _zstd_check[key]
 
 
+def measuring_encoder(name=None):
+    """The encoder for code that only measures sizes (the profiler): as `encoder()`, but
+    when nothing is chosen (no name, set_encoder or NEVE_ENCODER) "rust" wherever it
+    works, since both encoders write the same bytes and Rust releases the GIL."""
+    if name or _forced_enc or os.environ.get("NEVE_ENCODER", "").strip():
+        return encoder(name)
+    return "rust" if rust_encoder_problem() is None else encoder(None)
+
+
 def rust_encoder_problem():
     """Why the Rust encoder cannot be used here (a string), or None if it can."""
     m = neve_rs()

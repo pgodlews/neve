@@ -4,6 +4,9 @@ Python bindings (PyO3) to [`neve-decode`](https://github.com/pgodlews/neve/tree/
 compressed ERA5 format, and [`neve-encode`](https://github.com/pgodlews/neve/tree/main/rust/neve-encode), its encoder. Values are
 bit-identical to the Python reference decoder and blobs byte-identical to the Python
 encoder; every call releases the GIL and works on its tile-day blobs in parallel.
+From 0.5.0 it also carries [`neve-geo`](https://github.com/pgodlews/neve/tree/main/rust/neve-geo),
+the fast path of `neve.geo` (coordinate conversions, British National Grid references,
+catalogue tile lookup).
 
 `neve` picks it up automatically when installed (`pip install "neve[fast]"`; on Intel
 Macs `neve` installs it by default, in place of numba); set
@@ -57,6 +60,17 @@ copied in logical order; `decode_into` refuses an `out` that is not C-contiguous
 
 Every encode decodes its blob again (digest checked) unless `verify=False`.
 `encode_day` uses one thread by default (the build runs a process per variable).
+
+Coordinates (`neve.geo` uses these when they are present; `NEVE_GEO_RUST=0` turns them off):
+
+```python
+lon, lat = neve_rs.geo_transform(e, n, 27700, 4326)      # float64 arrays, EPSG codes
+neve_rs.geo_supported(32630)                              # 4326 4258 27700 2157 3857, UTM
+neve_rs.geo_bng_refs(e, n, 10, " ")                       # ["TQ 30425 80800", ...]
+neve_rs.geo_bng_tiles(e, n, 5000)                         # ["TQ38SW", ...]
+e, n, size = neve_rs.geo_bng_parse(["TQ3080", "TQ38SW"])
+idx = neve_rs.GeoTileIndex.irregular(bounds).lookup(x, y)  # tile of each point, -1 for none
+```
 
 ## Platforms and licences
 

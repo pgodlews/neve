@@ -259,7 +259,7 @@ dependencies = [
 
 [[package]]
 name = "neve-decode"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "clap",
  "serde_json",
@@ -268,7 +268,7 @@ dependencies = [
 
 [[package]]
 name = "neve-encode"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "neve-decode",
  "sha2",
@@ -277,11 +277,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "neve-geo"
+version = "0.5.0"
+
+[[package]]
 name = "neve-py"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "neve-decode",
  "neve-encode",
+ "neve-geo",
  "numpy",
  "pyo3",
 ]

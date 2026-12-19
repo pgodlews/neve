@@ -2195,7 +2195,7 @@ provides-extras = ["reference", "fast", "mcp", "encode"]
 
 [[package]]
 name = "neve-rs"
-version = "0.4.0"
+version = "0.5.0"
 source = { directory = "rust/neve-py" }
 dependencies = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },

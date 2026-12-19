@@ -1,8 +1,8 @@
 [package]
 name = "neve-py"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
-description = "Python bindings (PyO3) for neve-decode and neve-encode, the Rust decoder and encoder of the Neve compressed ERA5 format"
+description = "Python bindings (PyO3) for neve-decode, neve-encode and neve-geo, the Rust decoder and encoder of the Neve compressed ERA5 format"
 license = "MIT"
 publish = false
 
@@ -13,6 +13,7 @@ crate-type = ["cdylib"]
 [dependencies]
 neve-decode = { path = "../neve-decode" }
 neve-encode = { path = "../neve-encode" }
+neve-geo = { path = "../neve-geo" }
 pyo3 = { version = "0.30", features = ["abi3-py311", "extension-module"] }
 numpy = "0.30"
 

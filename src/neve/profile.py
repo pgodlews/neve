@@ -12,9 +12,11 @@ Usage (CLI):
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 import json
 import math
+import os
 import time
 from typing import Any
 
@@ -322,21 +324,17 @@ def _measure_recipe(
     slices_2d: bool = False,
     encode_fn,
     notes: str = "",
+    threads: int = 1,
 ) -> RecipeResult:
-    """Encode each sampled chunk on its own and add up bytes and errors (sizes weighted)."""
+    """Encode each sampled chunk on its own and add up bytes and errors (sizes weighted).
+    With threads > 1 the chunks are encoded in parallel (worth it with the Rust encoder,
+    which releases the GIL); the totals are added in chunk order, so they are the same."""
     t0 = time.perf_counter()
-    nbytes = 0
-    n_vals = 0
-    w_bytes = 0.0
-    w_vals = 0.0
-    max_err = 0.0
-    sq_err = 0.0
-    n_valid = 0
-    n_zero = 0
-    n_zero_kept = 0
-    for k, sample3 in enumerate(samples):
+
+    def one(k: int):
+        sample3 = samples[k]
         ebmap = None if ebmaps is None else ebmaps[k]
-        before = nbytes
+        nbytes = 0
         if rtol is not None:
             rtol_f, signed, offset = _relative.forward_params(sample3, rtol)
             log_s, log_eb = _relative.encode_log(sample3, rtol_f, signed, offset)
@@ -356,18 +354,42 @@ def _measure_recipe(
             blob, dec = encode_fn(sample3, eb, method="hier2", ebmap=ebmap, return_decoded=True)
             nbytes += len(blob)
         valid = np.isfinite(sample3)
+        c_max = c_sq = 0.0
+        c_valid = 0
         if valid.any():
             err = dec[valid].astype(np.float64) - sample3[valid].astype(np.float64)
-            max_err = max(max_err, float(np.max(np.abs(err))))
-            sq_err += float(np.sum(err * err))
-            n_valid += int(valid.sum())
+            c_max = float(np.max(np.abs(err)))
+            c_sq = float(np.sum(err * err))
+            c_valid = int(valid.sum())
         zero = valid & (sample3 == 0)
-        n_zero += int(zero.sum())
-        n_zero_kept += int((dec[zero] == 0).sum())
-        n_vals += int(sample3.size)
+        return nbytes, c_max, c_sq, c_valid, int(zero.sum()), int((dec[zero] == 0).sum())
+
+    if threads > 1 and len(samples) > 1:
+        with ThreadPoolExecutor(min(threads, len(samples))) as ex:
+            parts = list(ex.map(one, range(len(samples))))
+    else:
+        parts = [one(k) for k in range(len(samples))]
+
+    nbytes = 0
+    n_vals = 0
+    w_bytes = 0.0
+    w_vals = 0.0
+    max_err = 0.0
+    sq_err = 0.0
+    n_valid = 0
+    n_zero = 0
+    n_zero_kept = 0
+    for k, (c_bytes, c_max, c_sq, c_valid, c_zero, c_kept) in enumerate(parts):
+        nbytes += c_bytes
+        max_err = max(max_err, c_max)
+        sq_err += c_sq
+        n_valid += c_valid
+        n_zero += c_zero
+        n_zero_kept += c_kept
+        n_vals += int(samples[k].size)
         w = 1.0 if weights is None else float(weights[k])
-        w_bytes += w * (nbytes - before)
-        w_vals += w * sample3.size
+        w_bytes += w * c_bytes
+        w_vals += w * samples[k].size
     dt_ms = (time.perf_counter() - t0) * 1000.0
 
     rmse = math.sqrt(sq_err / n_valid) if n_valid else 0.0
@@ -564,12 +586,14 @@ def profile_array(
 
     auto_c = cloudpack._normalize_chunks(tuple(int(d) for d in arr3.shape), arr_f.ndim, "auto")
     samples, sample_weights = _sample_chunks(arr3, auto_c, max_sample_values)
-    enc_name = _backend.encoder(encoder)
+    enc_name = _backend.measuring_encoder(encoder)
     if enc_name == "rust":
         from . import rust_encode
         encode_fn = rust_encode.compress
     else:
         encode_fn = safe.compress
+    # Rust encodes release the GIL, so sampled chunks are encoded in parallel
+    threads = (os.cpu_count() or 1) if enc_name == "rust" else 1
 
     recipes: list[RecipeResult] = []
     bpv_3d: float | None = None
@@ -579,11 +603,11 @@ def profile_array(
         if arr_f.ndim == 3 and samples[0].shape[0] > 1:
             r3 = _measure_recipe(
                 "hier2-3d", "Uniform eb, 3-D joint chunks", samples, arr3.size, weights=sample_weights,
-                eb=eb, encode_fn=encode_fn,
+                eb=eb, encode_fn=encode_fn, threads=threads,
             )
             r2 = _measure_recipe(
                 "hier2-2d-slices", "Uniform eb, independent 2-D planes (ct=1)", samples, arr3.size, weights=sample_weights,
-                eb=eb, slices_2d=True, encode_fn=encode_fn,
+                eb=eb, slices_2d=True, encode_fn=encode_fn, threads=threads,
             )
             diff_pct = (r2.bpv - r3.bpv) / max(r2.bpv, 1e-9) * 100.0
             if diff_pct > 2.0:
@@ -606,7 +630,7 @@ def profile_array(
         else:
             r2 = _measure_recipe(
                 "hier2-2d", "Uniform eb, 2-D hier2", samples, arr3.size, weights=sample_weights,
-                eb=eb, encode_fn=encode_fn, notes="Baseline 2-D grid",
+                eb=eb, encode_fn=encode_fn, threads=threads, notes="Baseline 2-D grid",
             )
             recipes.append(r2)
             bpv_3d = bpv_2d = r2.bpv
@@ -627,7 +651,7 @@ def profile_array(
                     "adaptive-surface",
                     f"varbound: fine={eb:.3g} on top {(1 - adaptive_quantile) * 100:.0f}% gradients, "
                     f"coarse={coarse_eb:.3g} elsewhere",
-                    samples, arr3.size, weights=sample_weights, eb=coarse_eb, ebmaps=ebmaps, encode_fn=encode_fn,
+                    samples, arr3.size, weights=sample_weights, eb=coarse_eb, ebmaps=ebmaps, encode_fn=encode_fn, threads=threads,
                     notes=f"{protected_pct:.1f}% cells at fine bound, rest at {adaptive_factor:g}× eb",
                 )
                 recipes.append(r_adapt)
@@ -638,7 +662,7 @@ def profile_array(
         if stats.span > 0:
             r_ml = _measure_recipe(
                 "hier2-5x-coarse", f"Coarser ML/exploration tier (eb={5 * eb:.3g})",
-                samples, arr3.size, weights=sample_weights, eb=5.0 * eb, encode_fn=encode_fn,
+                samples, arr3.size, weights=sample_weights, eb=5.0 * eb, encode_fn=encode_fn, threads=threads,
                 notes="5× looser bound (often lossless for downstream ML/exploration)",
             )
             recipes.append(r_ml)
@@ -651,7 +675,7 @@ def profile_array(
 
             r_ez = _measure_recipe(
                 "exact-zero", "Uniform eb, exact zeros kept at 0.0 (EWD2 wet/dry mask)",
-                samples, arr3.size, weights=sample_weights, eb=eb, encode_fn=_ez_encode,
+                samples, arr3.size, weights=sample_weights, eb=eb, encode_fn=_ez_encode, threads=threads,
             )
             base = recipes[0]
             saving = (base.bpv - r_ez.bpv) / max(base.bpv, 1e-9) * 100.0
@@ -674,7 +698,7 @@ def profile_array(
         try:
             r_rel = _measure_recipe(
                 f"hier2-rtol-{try_rtol:g}", f"Pointwise relative error <= {try_rtol * 100:.3g}%",
-                samples, arr3.size, weights=sample_weights, rtol=try_rtol, encode_fn=encode_fn,
+                samples, arr3.size, weights=sample_weights, rtol=try_rtol, encode_fn=encode_fn, threads=threads,
                 notes="Preserves dynamic range & positivity across orders of magnitude",
             )
             recipes.append(r_rel)

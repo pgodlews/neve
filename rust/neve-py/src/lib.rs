@@ -11,6 +11,11 @@
 //! Encoding (`encode_safe`, `encode_wetdry`, `encode_day`) is `neve-encode`: blobs
 //! byte-identical to the Python/numba encoder (`neve.safe.compress`,
 //! `neve.wetdry.compress`, `neve.build.encode_day`). `neve.rust_encode` wraps these.
+//!
+//! The `geo_*` functions and `GeoTileIndex` are `neve-geo` (see `geo.rs`): coordinate
+//! conversions, British National Grid references and catalogue tile lookup for `neve.geo`.
+
+mod geo;
 
 use std::borrow::Cow;
 use std::path::PathBuf;
@@ -917,6 +922,7 @@ fn _neve_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(encode_day, m)?)?;
     m.add_function(wrap_pyfunction!(zstd_version, m)?)?;
     m.add_function(wrap_pyfunction!(zstd_compress19, m)?)?;
+    geo::register(m)?;
     m.add("IntegrityError", m.py().get_type::<IntegrityError>())?;
     m.add("HAS_VOXEL_BOUNDS", true)?;
     m.add("NY", NY)?;

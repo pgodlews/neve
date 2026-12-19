@@ -213,10 +213,11 @@ jobs:
       - run: python -m pip install . pytest && python -m pip install --no-index --find-links dist neve-rs
       - name: the Rust encoder is enabled
         run: python -c "from neve import backend; p = backend.rust_encoder_problem(); assert p is None, p; print('Rust encoder enabled')"
-      - run: python -m pytest -q tests/test_backend.py tests/test_training.py tests/test_rust_encoder.py tests/test_versions.py tests/test_safe.py tests/test_wetdry.py
+      - run: python -m pytest -q tests/test_backend.py tests/test_training.py tests/test_rust_encoder.py tests/test_versions.py tests/test_safe.py tests/test_wetdry.py tests/test_geo.py tests/test_geo_rust.py
       # the decoder's malformed-input tests and the encoder's byte-identity fixtures, without Python
       - run: cargo test --release --locked --manifest-path rust/neve-decode/Cargo.toml
       - run: cargo test --release --locked --manifest-path rust/neve-encode/Cargo.toml
+      - run: cargo test --release --locked --manifest-path rust/neve-geo/Cargo.toml
 
   publish:
     if: startsWith(github.ref, 'refs/tags/neve-rs-v')

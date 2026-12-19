@@ -1,7 +1,7 @@
 [project]
 name = "neve-rs"
-version = "0.4.0"
-description = "Fast Rust decoder and encoder for Névé ERA5 month packs (Python bindings to neve-decode and neve-encode)"
+version = "0.5.0"
+description = "Fast Rust decoder, encoder and coordinate helpers for Névé packs (Python bindings to neve-decode, neve-encode and neve-geo)"
 requires-python = ">=3.11"
 license = "MIT"
 # the MIT licence, and the licences of the Rust crates compiled in (zstd's BSD among

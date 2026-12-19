@@ -5,6 +5,33 @@ Decoded values of published data never change within a major version; see
 
 ## Unreleased
 
+- **`neve.geo` in Rust (neve-rs 0.5.0).** A new crate, `rust/neve-geo` (no
+  dependencies), does the built-in coordinate conversions, grid references and catalogue
+  tile lookups on all cores; `neve.geo` uses it when neve-rs 0.5 or later is installed and
+  falls back to NumPy otherwise (`NEVE_GEO_RUST=0` forces NumPy). The two agree to
+  rounding (under 1e-10 degrees and 1e-6 m, checked in `tests/test_geo_rust.py`). Timed
+  on an 18-core Apple M5 Max, NumPy against Rust: British National Grid to WGS84 for 1 M
+  points 285 to 38 ms, WGS84 to UTM 117 to 8 ms; 100 k grid references 64 to 3.5 ms;
+  a catalogue tile lookup for 1 M points 149 to 0.4 ms, and 174 to 0.1 ms for 100 k
+  points over 2,000 irregular tiles.
+- New array forms of the grid-reference helpers: `bng_refs`, `bng_tiles` (lists of
+  strings) and `bng_parse_many` (arrays of eastings, northings and sizes). They name the
+  first bad point in their ValueError. The one-point functions are unchanged.
+- `Catalog.to_geojson` converts every tile outline in one call: 1.1 s to 0.14 s for
+  9,100 tiles without Rust, 0.05 s with it. Coordinates are rounded with NumPy, which can
+  differ from Python's `round` in the seventh decimal.
+- Fix: a point with a NaN coordinate could be put in a tile by a regular catalogue on
+  ARM machines (NaN cast to an integer gives 0 there). It is now in no tile on every
+  platform, in both paths.
+- **Profiler: about 5x faster.** `profile_array` measures with the Rust encoder whenever
+  it works and no encoder was chosen (`encoder=`, `set_encoder` or `NEVE_ENCODER` still
+  decide when given; both encoders write the same bytes), and encodes the sampled chunks
+  in parallel. Sizes and errors are unchanged; `encode_ms` is now wall time. A 4000×4000
+  array: 2.2 s to 0.44 s.
+- neve's extras and its Intel-Mac dependency now accept neve-rs 0.4 or 0.5
+  (`>=0.4,<0.6`). All Rust crates move to 0.5.0 together; only `neve-py` and the new
+  `neve-geo` changed.
+
 - **Profiler: exact zeros.** When at least 5% of a non-negative field is exactly 0,
   `neve.profile_array` measures an `exact-zero` recipe (`exact_zero=True`) and reports how
   many zeros the plain recipe returns as 0. It also warns when a uniform bound turns them into

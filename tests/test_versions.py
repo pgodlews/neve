@@ -76,8 +76,8 @@ def test_claude_plugin_agrees_with_release():
 def test_neve_rs_versions_agree():
     py = toml("rust/neve-py/pyproject.toml")["project"]["version"]
     crates = {c: toml(f"rust/{c}/Cargo.toml")["package"]["version"]
-              for c in ("neve-py", "neve-decode", "neve-encode", "neve-wasm")}
-    assert py == "0.4.0"
+              for c in ("neve-py", "neve-decode", "neve-encode", "neve-wasm", "neve-geo")}
+    assert py == "0.5.0"
     assert set(crates.values()) == {py}, crates
     # each crate's own lock file records the version of the path crates it builds
     for c in crates:
@@ -91,13 +91,13 @@ def test_neve_rs_versions_agree():
 
 
 def test_extras_admit_this_neve_rs():
-    """neve[fast] and neve[mcp] require neve-rs >=0.4,<0.5; the neve-rs in this tree
+    """neve[fast] and neve[mcp] require neve-rs >=0.4,<0.6; the neve-rs in this tree
     must satisfy it (bump both together). neve-rs stays optional: a core dependency only on
     Intel Macs, where numba has no current wheels."""
     proj = toml("pyproject.toml")["project"]
     py = tuple(int(x) for x in toml("rust/neve-py/pyproject.toml")["project"]["version"].split("."))
     core = [d for d in proj["dependencies"] if d.startswith("neve-rs")]
-    assert core == ["neve-rs>=0.4,<0.5; sys_platform == 'darwin' and platform_machine == 'x86_64'"]
+    assert core == ["neve-rs>=0.4,<0.6; sys_platform == 'darwin' and platform_machine == 'x86_64'"]
     for extra in ("fast", "mcp"):
         (req,) = [d for d in proj["optional-dependencies"][extra] if d.startswith("neve-rs")]
         a, b, c, d = map(int, re.fullmatch(r"neve-rs>=(\d+)\.(\d+),<(\d+)\.(\d+)", req).groups())
