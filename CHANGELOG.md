@@ -9,7 +9,7 @@ Reading packs by place (`neve.geo`), a network profiler (`neve.profile_network`)
 faster, more accurate size profiler. `neve-rs` 0.5.0 adds the Rust side of `neve.geo`; the
 decoder and encoder are unchanged. No format change, and published data are unchanged.
 `neve` 0.7.0 works with `neve-rs` 0.4 or 0.5; `neve-mcp` 0.7.0 follows `neve` 0.7.0 with
-its tools unchanged.
+its tools unchanged, and the Claude plugin pins `neve[mcp]==0.7.0`.
 
 - **`neve.geo` in Rust (neve-rs 0.5.0).** A new crate, `rust/neve-geo` (no
   dependencies), does the built-in coordinate conversions, grid references and catalogue

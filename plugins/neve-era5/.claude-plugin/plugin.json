@@ -1,7 +1,7 @@
 {
   "name": "neve-era5",
   "displayName": "Névé ERA5",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "description": "Past weather and climate anywhere on Earth since 1979: hourly 0.25° ERA5 time series, regional means, maps, animations, storm tracks, climatologies and anomalies from the Névé dataset on Hugging Face, with the measured download cost of every answer.",
   "author": {
     "name": "Piotr Godlewski",
