@@ -3,6 +3,13 @@
 Decoded values of published data never change within a major version; see
 [DESIGN.md](DESIGN.md#dataset-versioning-adopted-2026-12-11).
 
+## Unreleased
+
+- Fix: `pip install neve` could not read a pack or catalogue from an `https://` URL
+  (`ImportError: HTTPFileSystem requires "requests" and "aiohttp"`): neve now depends on
+  `fsspec[http]`, which brings `aiohttp`. `hf://` paths and local files were not affected.
+  Present since 0.6.0.
+
 ## neve 0.7.0, neve-mcp 0.7.0, neve-rs 0.5.0 (2026-12-19)
 
 Reading packs by place (`neve.geo`), a network profiler (`neve.profile_network`), and a

@@ -19,7 +19,8 @@ dependencies = [
   "pandas",
   "xarray",
   "dask>=2026.11.0",
-  "fsspec",
+  # [http]: aiohttp, so open_pack / open_catalog can read https:// URLs
+  "fsspec[http]",
   "huggingface-hub>=2.7.0",
   "pyzstd",
   # numba (and llvmlite) stopped shipping Intel macOS wheels after 0.62.1, so there the
