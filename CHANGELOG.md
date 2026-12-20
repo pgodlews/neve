@@ -3,7 +3,9 @@
 Decoded values of published data never change within a major version; see
 [DESIGN.md](DESIGN.md#dataset-versioning-adopted-2026-12-11).
 
-## Unreleased
+## neve 0.7.1, neve-mcp 0.7.1 (2026-12-20)
+
+A dependency fix; no code, format or data change. `neve-rs` stays at 0.5.0.
 
 - Fix: `pip install neve` could not read a pack or catalogue from an `https://` URL
   (`ImportError: HTTPFileSystem requires "requests" and "aiohttp"`): neve now depends on
