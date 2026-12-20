@@ -47,7 +47,7 @@ Every tool is read-only. Pictures and CSVs are written to `~/.cache/neve-mcp/out
 ## Requirements
 
 [`uv`](https://docs.astral.sh/uv/) on your `PATH` and Python 3.11 or newer. The server runs
-from this plugin's `uv.lock` (packages `neve[mcp]` 0.7.0 from PyPI), so the first start
+from this plugin's `uv.lock` (packages `neve[mcp]` 0.7.1 from PyPI), so the first start
 downloads its dependencies. No account or API key is needed; an optional `HF_TOKEN` raises
 Hugging Face rate limits.
 

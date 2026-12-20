@@ -12,7 +12,7 @@
       "name": "neve-era5",
       "source": "./plugins/neve-era5",
       "description": "Hourly 0.25° ERA5 weather and climate since 1979: series, maps, animations, storm tracks and anomalies, with the measured cost of every answer.",
-      "version": "0.7.0",
+      "version": "0.7.1",
       "category": "data",
       "keywords": ["ERA5", "weather", "climate"]
     }

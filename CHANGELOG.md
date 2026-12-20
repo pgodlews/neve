@@ -11,6 +11,7 @@ A dependency fix; no code, format or data change. `neve-rs` stays at 0.5.0.
   (`ImportError: HTTPFileSystem requires "requests" and "aiohttp"`): neve now depends on
   `fsspec[http]`, which brings `aiohttp`. `hf://` paths and local files were not affected.
   Present since 0.6.0.
+- The Claude plugin pins `neve[mcp]==0.7.1`; its lock now has `neve-rs` 0.5.0.
 
 ## neve 0.7.0, neve-mcp 0.7.0, neve-rs 0.5.0 (2026-12-19)
 
