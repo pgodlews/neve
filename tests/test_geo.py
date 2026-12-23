@@ -340,7 +340,9 @@ def test_catalog_points_on_tile_edges_match_one_pack(tmp_path, monkeypatch, crs,
     s = cat.sample(x0 + c * cell, y0 - r * cell)
     inside = (r < 2 * n) & (c < 2 * n)
     if crs == "EPSG:4326":  # x0 + c * cell is not exact in degrees: a corner may round to a neighbour
-        assert s.ok[(r > 0) & (c > 0) & inside].all()
+        assert s.ok[inside].all()
+        row, col = np.divmod(np.rint(s.values.ravel()[inside]), 2 * n)
+        assert np.abs(row - r[inside]).max() <= 1 and np.abs(col - c[inside]).max() <= 1
         return
     assert np.array_equal(s.ok, inside)
     np.testing.assert_allclose(s.values.ravel()[inside], a[r[inside], c[inside]], atol=0.011)
