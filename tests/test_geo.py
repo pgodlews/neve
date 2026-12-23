@@ -310,3 +310,37 @@ def test_read_geotiff(tmp_path):
     tifffile.imwrite(p2, a, extratags=[(34264, 12, 16, (1.0, 0, 0, 529000.0, 0, -1.0, 0, 182400.0, 0, 0, 0, 0, 0, 0, 0, 1)),
                                         (34735, 3, len(geokeys), geokeys)])
     assert geo.read_geotiff(p2)[1] == geo.Grid("EPSG:27700", 529000, 182400, 1, -1, (30, 40))
+
+
+@pytest.mark.parametrize("crs,x0,y0,cell", [("EPSG:27700", 400000.0, 300000.0, 100.0), ("EPSG:4326", -1.05, 52.05, 0.1),
+                                            ("ESRI:54052", 1_024_000.0, 6_313_000.0, 250.0)])
+@pytest.mark.parametrize("shifted", [False, True])  # aligned tiles, and ones only a scan can find
+@pytest.mark.parametrize("rust", [True, False])
+def test_catalog_points_on_tile_edges_match_one_pack(tmp_path, monkeypatch, crs, x0, y0, cell, shifted, rust):
+    """Every cell corner of a 2 x 2 block of tiles reads the same as from one pack of the area."""
+    if not rust:
+        monkeypatch.setattr(geo, "_rs", lambda: None)
+    elif geo._rs() is None:
+        pytest.skip("needs neve_rs")
+    n = 8
+    a = np.arange(4 * n * n, dtype=np.float32).reshape(2 * n, 2 * n)
+    whole = geo.Grid(crs, x0, y0, cell, -cell, a.shape)
+    neve.write_pack(tmp_path / "all.nvpk", a, eb=0.01, chunks=(4, 4), geo=whole)
+    cut = n + 2 if shifted else n
+    packs = {}
+    for name, rows, cols in (("nw", slice(0, cut), slice(0, n)), ("ne", slice(0, cut), slice(n, 2 * n)),
+                             ("sw", slice(cut, 2 * n), slice(0, n)), ("se", slice(cut, 2 * n), slice(n, 2 * n))):
+        packs[name] = str(tmp_path / f"{name}.nvpk")
+        neve.write_pack(packs[name], a[rows, cols], eb=0.01, chunks=(4, 4), geo=whole.sub(rows, cols))
+    geo.write_catalog(tmp_path / "c.json", packs)
+    cat = geo.open_catalog(str(tmp_path / "c.json"))
+    assert (cat._lookup is None) == shifted
+    k = np.arange(2 * n + 1)
+    r, c = (v.ravel() for v in np.meshgrid(k, k, indexing="ij"))
+    s = cat.sample(x0 + c * cell, y0 - r * cell)
+    inside = (r < 2 * n) & (c < 2 * n)
+    if crs == "EPSG:4326":  # x0 + c * cell is not exact in degrees: a corner may round to a neighbour
+        assert s.ok[(r > 0) & (c > 0) & inside].all()
+        return
+    assert np.array_equal(s.ok, inside)
+    np.testing.assert_allclose(s.values.ravel()[inside], a[r[inside], c[inside]], atol=0.011)

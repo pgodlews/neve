@@ -951,16 +951,22 @@ class Catalog:
         self.names = sorted(manifest["tiles"])
         b = np.array([manifest["tiles"][n]["bounds"] for n in self.names], float).reshape(-1, 4)
         self._b = b
+        # A point on a shared edge belongs to the cell east/south of it (Grid.cell), so to the
+        # tile east/south too. The lookups take the lower edge as inside and the upper one as
+        # outside, so on north-up tiles they work in -y, where the north edge is the lower one.
+        self._flip = manifest.get("cell", (1, -1))[1] < 0
+        q = b[:, [0, 3, 2, 1]] * [1, -1, 1, -1] if self._flip else b
+        self._q = q
         self._open: dict[str, Any] = {}
         # regular, aligned tiles (the usual case) are found by arithmetic; others by a scan
         self._lookup = None
         self._keys = None
         self._rs_index = None
         if len(b):
-            w, h = b[:, 2] - b[:, 0], b[:, 3] - b[:, 1]
-            ox, oy = b[:, 0].min(), b[:, 1].min()
+            w, h = q[:, 2] - q[:, 0], q[:, 3] - q[:, 1]
+            ox, oy = q[:, 0].min(), q[:, 1].min()
             if np.allclose(w, w[0]) and np.allclose(h, h[0]):
-                kx, ky = (b[:, 0] - ox) / w[0], (b[:, 1] - oy) / h[0]
+                kx, ky = (q[:, 0] - ox) / w[0], (q[:, 1] - oy) / h[0]
                 if np.allclose(kx, np.round(kx)) and np.allclose(ky, np.round(ky)):
                     self._lookup = (ox, oy, w[0], h[0],
                                     {(int(round(a)), int(round(c))): i for i, (a, c) in enumerate(zip(kx, ky))})
@@ -999,6 +1005,8 @@ class Catalog:
         out = np.full(X.size, -1, np.int64)
         if not len(self._b):
             return out
+        if self._flip:
+            Y = -Y
         rs = _rs()
         if rs is not None:
             if self._rs_index is None:
@@ -1006,7 +1014,7 @@ class Catalog:
                     ox, oy, w, h, _ = self._lookup
                     self._rs_index = rs.GeoTileIndex.regular(float(ox), float(oy), float(w), float(h), *self._keys)
                 else:
-                    self._rs_index = rs.GeoTileIndex.irregular(np.ascontiguousarray(self._b, np.float64))
+                    self._rs_index = rs.GeoTileIndex.irregular(np.ascontiguousarray(self._q, np.float64))
             return self._rs_index.lookup(_f64(X), _f64(Y))
         if self._lookup is not None:
             ox, oy, w, h, table = self._lookup
@@ -1017,7 +1025,7 @@ class Catalog:
             for j, i in enumerate(ok):
                 out[i] = table.get((int(kx[j]), int(ky[j])), -1)
             return out
-        b = self._b
+        b = self._q
         for i in range(len(b)):
             m = (out < 0) & (X >= b[i, 0]) & (X < b[i, 2]) & (Y >= b[i, 1]) & (Y < b[i, 3])
             out[m] = i
@@ -1056,7 +1064,13 @@ class Catalog:
         for i in np.unique(t[t >= 0]):
             m = t == i
             pk = self.pack(self.names[i])
-            s = pk.geo.sample(X[m], Y[m], z=z, layers=layers)
+            # the tile's own arithmetic can round a point on its edge to the row or column
+            # outside: move such points in by a millionth of a cell
+            g = pk.geo.grid
+            w, so, e, no = g.bounds
+            px, py = (np.where(np.abs(v - lo) < eps, lo + eps, np.where(np.abs(v - hi) < eps, hi - eps, v))
+                      for v, lo, hi, eps in ((X[m], w, e, 1e-6 * abs(g.dx)), (Y[m], so, no, 1e-6 * abs(g.dy))))
+            s = pk.geo.sample(px, py, z=z, layers=layers)
             if res_vals is None:
                 res_vals = np.full((X.size,) + s.values.shape[1:], np.nan, np.float32)
             res_vals[m] = s.values

@@ -3,6 +3,12 @@
 Decoded values of published data never change within a major version; see
 [DESIGN.md](DESIGN.md#dataset-versioning-adopted-2026-12-11).
 
+## Unreleased
+
+- Fix: in a catalogue, a point exactly on a tile's south edge was `not_covered`, even with a tile
+  below it. It now reads the cell south of the line, as inside a pack; a point on the north edge
+  of the northernmost tile is covered, and on the south edge of the southernmost one it is not.
+
 ## neve 0.7.1, neve-mcp 0.7.1 (2026-12-20)
 
 A dependency fix; no code, format or data change. `neve-rs` stays at 0.5.0.
