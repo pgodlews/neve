@@ -3,7 +3,7 @@
   "name": "io.github.pgodlews/neve-mcp",
   "title": "Névé ERA5",
   "description": "Query, map, and animate hourly 0.25° global ERA5 weather (1979+) from Hugging Face.",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "websiteUrl": "https://github.com/pgodlews/neve",
   "repository": {
     "url": "https://github.com/pgodlews/neve",
@@ -14,7 +14,7 @@
       "registryType": "pypi",
       "registryBaseUrl": "https://pypi.org",
       "identifier": "neve-mcp",
-      "version": "0.7.1",
+      "version": "0.7.2",
       "runtimeHint": "uvx",
       "transport": {
         "type": "stdio"

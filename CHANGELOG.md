@@ -3,7 +3,9 @@
 Decoded values of published data never change within a major version; see
 [DESIGN.md](DESIGN.md#dataset-versioning-adopted-2026-12-11).
 
-## Unreleased
+## neve 0.7.2, neve-mcp 0.7.2 (2026-12-24)
+
+A fix for catalogue lookups in `neve.geo`; no format or data change. `neve-rs` stays at 0.5.0.
 
 - Fix: in a catalogue, a point exactly on a tile's south edge was `not_covered`, even with a tile
   below it. It now reads the cell south of the line, as inside a pack; a point on the north edge
