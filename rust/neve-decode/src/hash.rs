@@ -334,6 +334,9 @@ pub fn blake2b8(data: &[u8]) -> [u8; 8] {
 
 /// BLAKE2b-64bit digest of float32 values as little-endian bytes (the blob digest).
 pub fn blake2b8_f32(values: &[f32]) -> [u8; 8] {
+    #[cfg(feature = "simd-digest")]
+    let mut h = blake2b_simd::Params::new().hash_length(8).to_state();
+    #[cfg(not(feature = "simd-digest"))]
     let mut h = Blake2b::new(8);
     let mut tmp = [0u8; 4096];
     for ch in values.chunks(1024) {
@@ -342,6 +345,11 @@ pub fn blake2b8_f32(values: &[f32]) -> [u8; 8] {
         }
         h.update(&tmp[..4 * ch.len()]);
     }
+    #[cfg(feature = "simd-digest")]
+    let d = h.finalize();
+    #[cfg(feature = "simd-digest")]
+    let d = d.as_bytes();
+    #[cfg(not(feature = "simd-digest"))]
     let d = h.finish();
     let mut o = [0u8; 8];
     o.copy_from_slice(&d);

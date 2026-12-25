@@ -58,18 +58,21 @@ impl<'a> Decoder<'a> {
 
     #[inline(always)]
     pub fn bit(&mut self, p: &mut Prob) -> u32 {
-        let mut q = (p.f as u32 + p.s as u32) >> 1;
-        q = q.clamp(48, ONE - 48);
+        // Starting at ONE/2, the updates stop at 15 or ONE-15 for f
+        // and 127 or ONE-127 for s. The mean is always in [71, ONE-71],
+        // so the format's clamp to [48, ONE-48] is an identity.
+        let q = (p.f as u32 + p.s as u32) >> 1;
         let bound = (self.range >> PB) * q;
-        let bit;
-        if self.code < bound {
-            self.range = bound;
-            bit = 0;
-        } else {
-            self.code -= bound;
-            self.range -= bound;
-            bit = 1;
-        }
+        let one = self.code >= bound;
+        let bit = one as u32;
+        self.code -= if one { bound } else { 0 };
+        self.range = if one { self.range - bound } else { bound };
+        // Fold the rounding into the numerator. For N=16 or 128,
+        // p - floor(p/N) = floor(((N-1)*p + N-1)/N), while the zero
+        // update uses ONE in place of N-1.
+        let (f, s) = (p.f as u32, p.s as u32);
+        p.f = ((15 * f + if one { 15 } else { ONE }) >> 4) as u16;
+        p.s = ((127 * s + if one { 127 } else { ONE }) >> 7) as u16;
         while self.range < TOP {
             self.range <<= 8;
             let b = if self.pos < self.buf.len() {
@@ -79,13 +82,6 @@ impl<'a> Decoder<'a> {
             };
             self.pos += 1;
             self.code = (self.code << 8) | b as u32;
-        }
-        if bit == 0 {
-            p.f += ((ONE - p.f as u32) >> 4) as u16;
-            p.s += ((ONE - p.s as u32) >> 7) as u16;
-        } else {
-            p.f -= p.f >> 4;
-            p.s -= p.s >> 7;
         }
         bit
     }
@@ -223,9 +219,13 @@ pub fn residual(d: &mut Decoder, p: &mut [Prob], l: &ResLayout, c: usize, sctx: 
     if d.bit(&mut p[c]) == 1 {
         return 0;
     }
-    let neg = d.bit(&mut p[l.s0 + c * l.nsign + sctx]) == 1;
-    let mut k = 0usize;
+    let neg = d.bit(&mut p[l.s0 + c * l.nsign + sctx]);
     let eb = l.e0 + c * 64;
+    // The common +/-1 case has no mantissa.
+    if d.bit(&mut p[eb]) == 0 {
+        return 1 - 2 * neg as i64;
+    }
+    let mut k = 1usize;
     while k < 63 && d.bit(&mut p[eb + k]) == 1 {
         k += 1;
     }
@@ -235,7 +235,7 @@ pub fn residual(d: &mut Decoder, p: &mut [Prob], l: &ResLayout, c: usize, sctx: 
         // Python: for j in k-1..=0, model index k*64 + (k-1-j) = k*64 + i
         m = m.wrapping_shl(1) | d.bit(&mut p[mb + i]) as i64;
     }
-    if neg {
+    if neg == 1 {
         m.wrapping_neg()
     } else {
         m
@@ -323,6 +323,34 @@ mod tests {
                 v,
                 "value {i}"
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod probability_tests {
+    use super::*;
+
+    #[test]
+    fn updates_match_encoder_at_extremes() {
+        for first in [0, 1] {
+            let mut enc = Encoder::new();
+            let mut p = Prob::default();
+            let mut trace = Vec::new();
+            for i in 0..20000 {
+                let b = first ^ ((i / 5000) % 2);
+                enc.bit(&mut p, b);
+                trace.push((b, p));
+            }
+            let buf = enc.finish();
+            let mut dec = Decoder::new(&buf);
+            let mut p = Prob::default();
+            for (b, expected) in trace {
+                assert_eq!(dec.bit(&mut p), b);
+                assert_eq!((p.f, p.s), (expected.f, expected.s));
+                assert!((15..=32753).contains(&p.f));
+                assert!((127..=32641).contains(&p.s));
+            }
         }
     }
 }

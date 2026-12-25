@@ -11,7 +11,7 @@ name = "_neve_rs"
 crate-type = ["cdylib"]
 
 [dependencies]
-neve-decode = { path = "../neve-decode" }
+neve-decode = { path = "../neve-decode", features = ["simd-digest"] }
 neve-encode = { path = "../neve-encode" }
 neve-geo = { path = "../neve-geo" }
 pyo3 = { version = "0.30", features = ["abi3-py311", "extension-module"] }
