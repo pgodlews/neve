@@ -41,6 +41,10 @@ def crates(crate_dir, target):
 def licence_files(p):
     root = pathlib.Path(p["manifest_path"]).parent
     files = [f for f in sorted(root.iterdir()) if f.is_file() and f.name.upper().startswith(NAMES)]
+    # The published crate omits the repository's root MIT licence.
+    # Upstream commit 47714dc3c424e82213d7f2eb4a833e3843017be5, file LICENSE.
+    if not files and p["name"] == "blake2b_simd" and p["version"] == "1.0.5":
+        files.append(pathlib.Path(__file__).parent / "licenses" / "blake2b_simd-1.0.5.LICENSE")
     if p["name"] == "zstd-sys":
         files.append(root / "zstd" / "LICENSE")
     return files

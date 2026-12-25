@@ -547,9 +547,11 @@ pub fn decode_shaped(
         }
     }
     let nan = f32::from_bits(0x7FC0_0000); // numpy's canonical float32 NaN
-    for (v, &m) in y.iter_mut().zip(&mask) {
-        if m {
-            *v = nan;
+    if !s.mask.is_empty() {
+        for (v, &m) in y.iter_mut().zip(&mask) {
+            if m {
+                *v = nan;
+            }
         }
     }
     if !s.outliers.is_empty() {

@@ -2,10 +2,11 @@
 //! (neve/hier2.py, the production codec) and `varbound` (neve/varbound.py: hier2 with
 //! per-value rules and a per-grid-point bound map).
 //!
-//! The three share one traversal; `MODE` selects the differences at compile time.
+//! The three share a general traversal; `MODE` selects the differences at compile time.
 //! The traversal is also generic over the range coder's direction ([`rc::Coder`]):
 //! [`decode`] runs it with the decoder, [`encode`] with the encoder, so encoder and
-//! decoder cannot drift apart.
+//! decoder cannot drift apart. A specialised decoder for regular, unmasked
+//! HIER2 planes is tested against that traversal, including consumed lengths.
 //! Every floating-point expression is written in the same order as the Python/numba
 //! source (no fused multiply-add, no reassociation), which is what makes the output
 //! bit-identical.
@@ -231,6 +232,23 @@ pub fn decode<const MODE: u8>(
     x: &mut [f64],
 ) -> crate::Result<usize> {
     check_lengths(shape, mask, ebmap, x)?;
+    // A dense 2D tile has no temporal predictor. The regular lattice also
+    // excludes partial strides and the special wrap at 1440 columns.
+    let (nt, ny, nx) = shape;
+    if MODE == HIER2
+        && nt == 1
+        && (S..=4096).contains(&nx)
+        && (S..=4096).contains(&ny)
+        && nx != 1440
+        && nx % S == 0
+        && ny % S == 0
+        && lo == f64::NEG_INFINITY
+        && hi == f64::INFINITY
+        && (1e-12..=1e6).contains(&eb)
+        && !mask.contains(&true)
+    {
+        return plane(payload, ny, nx, eb, x);
+    }
     Ok(run::<MODE, _>(
         Decoder::new(payload),
         shape,
@@ -874,5 +892,216 @@ fn level_pass<const MODE: u8, const PASS: usize, C: Coder>(
             y += ys;
         }
         t += ts;
+    }
+}
+
+// For nonnegative finite g, seven inner thresholds of gb() are exactly
+// powers of two, from 2^-2 to 2^4. Counting crossed exponents avoids
+// seven comparisons without approximating the roughness or changing ties.
+#[inline(always)]
+fn rough(g: f64) -> usize {
+    let k = (g.to_bits() >> 52) as usize;
+    (k.clamp(1020, 1027) - 1020) + (g >= 0.1) as usize + (g >= 40.0) as usize
+}
+
+// Dense, unbounded HIER2 only. The limits in decode() keep even an i64
+// residual below 2e25 in magnitude. At most 65536 anchors, then eight
+// passes with interpolation coefficients of absolute sum <= 2, keep
+// values far within the generic +/-1e308 clamps and squared errors finite.
+// No change to floating-point operation order or to the entropy stream.
+fn plane(payload: &[u8], ny: usize, nx: usize, eb: f64, x: &mut [f64]) -> crate::Result<usize> {
+    let mut dec = Decoder::new(payload);
+    let lay = layout(HIER2);
+    let mut p = rc::probs(lay.nprob);
+    let step = 2.0 * eb;
+    for y in (0..ny).step_by(S) {
+        for j in (0..nx).step_by(S) {
+            let i = y * nx + j;
+            let pred = if j >= S {
+                x[i - S]
+            } else if y >= S {
+                x[i - S * nx]
+            } else {
+                0.0
+            };
+            let r = rc::residual(&mut dec, &mut p, &lay.res, lay.nc - 1, 0);
+            x[i] = pred + r as f64 * step;
+        }
+    }
+    let g = Grid {
+        tn: 1,
+        yn: ny,
+        xn: nx,
+        yx: ny * nx,
+        per: false,
+    };
+    let mut row = crate::blob::alloc(nx / 2, (0.0, 0.0, 0usize))?;
+    for lvl in 0..S.ilog2() as usize {
+        let s = S >> lvl;
+        plane_pass::<1>(
+            &mut dec,
+            &mut p,
+            x,
+            &g,
+            s,
+            (lvl * NP + 1) * NG,
+            step,
+            &mut row,
+        );
+        plane_pass::<2>(
+            &mut dec,
+            &mut p,
+            x,
+            &g,
+            s,
+            (lvl * NP + 2) * NG,
+            step,
+            &mut row,
+        );
+    }
+    Ok(dec.position())
+}
+
+// All neighbours are from a previous pass. Prepare one row of predictors
+// before running the serial range coder and error feedback. Only the
+// unchanging part is moved, so feedback still sees strict raster order.
+#[allow(clippy::too_many_arguments)]
+fn plane_pass<const PASS: usize>(
+    dec: &mut Decoder,
+    p: &mut [Prob],
+    x: &mut [f64],
+    g: &Grid,
+    s: usize,
+    base: usize,
+    step: f64,
+    buffer: &mut [(f64, f64, usize)],
+) {
+    let h = s / 2;
+    let (y0, ys, x0) = if PASS == 1 { (h, s, 0) } else { (0, h, h) };
+    let n = if PASS == 1 { g.yn } else { g.xn };
+    let mut e0 = 1e-3;
+    let mut e1 = 1e-3;
+    let lay = layout(HIER2);
+
+    for y in (y0..g.yn).step_by(ys) {
+        let len = g.xn / s;
+        let begin = y * g.xn + x0;
+        let stride = if PASS == 1 { g.xn * h } else { h };
+        // Vertical neighbours are available for entire rows. Horizontally,
+        // the first point and the last two may lack a neighbour.
+        let interior = if PASS == 1 {
+            if y >= 3 * h && y + 3 * h < n {
+                0..len
+            } else {
+                0..0
+            }
+        } else {
+            1..len.saturating_sub(2).max(1)
+        };
+        for j0 in (0..interior.start).chain(interior.end..len) {
+            let j = x0 + j0 * s;
+            let i = y * g.xn + j;
+            let u = if PASS == 1 { y } else { j };
+            let (ha, hc, hd) = (u >= 3 * h, u + h < n, u + 3 * h < n);
+            let (a, b, c, d) = fetch::<PASS>(x, i, j, h, g, ha, hc, hd);
+            let (cub, lin) = interp(a, b, c, d, ha, hc, hd);
+            let gg = if hc {
+                ((b - c).abs() * 0.5 + (cub - lin).abs() * 2.0) / step
+            } else {
+                (cub - lin).abs() / step + 1.0
+            };
+            let cc = base + rough(gg);
+            buffer[j0] = (cub, lin, cc);
+        }
+        if !interior.is_empty() {
+            let pos = begin + interior.start * s;
+            let extent = (interior.len() - 1) * s + 1;
+            let a = &x[pos - 3 * stride..][..extent];
+            let b = &x[pos - stride..][..extent];
+            let c = &x[pos + stride..][..extent];
+            let d = &x[pos + 3 * stride..][..extent];
+            for (j, out) in buffer[interior].iter_mut().enumerate() {
+                let i = j * s;
+                let (cub, lin) = interp(a[i], b[i], c[i], d[i], true, true, true);
+                let gg = ((b[i] - c[i]).abs() * 0.5 + (cub - lin).abs() * 2.0) / step;
+                *out = (cub, lin, base + rough(gg));
+            }
+        }
+        let mut i = begin;
+        for &(cub, lin, cc) in &buffer[..len] {
+            let w0 = 1.0 / (e0 * e0);
+            let w1 = 1.0 / (e1 * e1);
+            let pred = (w0 * cub + w1 * lin) / (w0 + w1);
+            let r = rc::residual(dec, p, &lay.res, cc, 0);
+            let v = pred + r as f64 * step;
+            x[i] = v;
+            i += s;
+            e0 = 0.98 * e0 + 0.02 * (v - cub).abs() + 1e-12;
+            e1 = 0.98 * e1 + 0.02 * (v - lin).abs() + 1e-12;
+        }
+    }
+}
+
+#[cfg(test)]
+mod plane_tests {
+    use super::*;
+
+    #[test]
+    fn bucket_ties_and_neighbors() {
+        for t in [0.1_f64, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 40.0] {
+            for bits in t.to_bits() - 1..=t.to_bits() + 1 {
+                let v = f64::from_bits(bits);
+                assert_eq!(rough(v), gb(v));
+            }
+        }
+        for v in [0.0, f64::MIN_POSITIVE, f64::MAX] {
+            assert_eq!(rough(v), gb(v));
+        }
+    }
+
+    #[test]
+    fn dense_planes_match_general_decoder() {
+        let rules = Rules::default();
+        let (lo, hi) = (f64::NEG_INFINITY, f64::INFINITY);
+        for (ny, nx) in [
+            (16, 16),
+            (16, 256),
+            (256, 16),
+            (32, 48),
+            (48, 96),
+            (256, 256),
+        ] {
+            let shape = (1, ny, nx);
+            let mask = vec![false; ny * nx];
+            for eb in [1e-12, 0.005, 0.02, 0.1, 1e6] {
+                let mut x: Vec<_> = (0..ny * nx)
+                    .map(|i| (i as f64 * 0.013).sin() * 110.0 + ((i * 11) % 23) as f64 * 0.07)
+                    .collect();
+                let stream = encode::<HIER2>(shape, &mask, eb, lo, hi, &rules, None, &mut x);
+                for bytes in [&stream[..], &stream[..stream.len() / 2], &[]] {
+                    let mut reference = vec![0.; x.len()];
+                    let consumed = run::<HIER2, _>(
+                        Decoder::new(bytes),
+                        shape,
+                        &mask,
+                        eb,
+                        lo,
+                        hi,
+                        &rules,
+                        None,
+                        &mut reference,
+                    )
+                    .position();
+                    let mut got = vec![f64::NAN; x.len()];
+                    let actual =
+                        decode::<HIER2>(bytes, shape, &mask, eb, lo, hi, &rules, None, &mut got)
+                            .unwrap();
+                    assert_eq!(actual, consumed);
+                    for (i, (a, b)) in reference.iter().zip(&got).enumerate() {
+                        assert_eq!(a.to_bits(), b.to_bits(), "{shape:?} at {i} with eb {eb}");
+                    }
+                }
+            }
+        }
     }
 }
